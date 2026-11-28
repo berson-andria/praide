@@ -123,6 +123,7 @@ Recent projects are stored in the application data directory as a device-local h
 - [x] **Python runner and SDK (runs, steps, proposals):** services implemented.
 - [x] **Bundled default workflow:** code implemented; real model/app trial unverified.
 - [x] **Task and Note Management:** Rust services, stores, Angular facades, and task/note screens.
+- [x] **Output panel:** Git and Language Server channels with level filter and per-channel clear.
 - [ ] **Run and step timeline:** services done, UI in progress (run view is an empty shell).
 - [ ] **Patch review:** services done, UI in progress (services only; no feature screen).
 - [ ] **Proposal inbox and planning view:** services done, UI in progress (services only; no feature screen).

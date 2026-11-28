@@ -242,6 +242,7 @@ Last updated: 2026-11-24
 │   │   │   │   │   ├── git-client.service.ts
 │   │   │   │   │   ├── git-dialog.service.ts
 │   │   │   │   │   ├── git-diff.service.ts
+│   │   │   │   │   ├── git-output.ts
 │   │   │   │   │   └── git.service.ts
 │   │   │   │   ├── ui/
 │   │   │   │   │   ├── git-dialogs.ts
@@ -261,6 +262,7 @@ Last updated: 2026-11-24
 │   │   │   │   │   └── note-view.ts
 │   │   │   │   └── note.service.ts
 │   │   │   ├── output/
+│   │   │   │   ├── output-view.ts
 │   │   │   │   ├── output.format.ts
 │   │   │   │   ├── output.model.ts
 │   │   │   │   ├── output.service.ts
@@ -489,7 +491,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Secrets | - | - | `src-tauri/src/commands/secrets.rs` | - | - | `src/app/feature/setting/model-setting/models-settings.ts` | - | `docs/domains/settings.md` |
 | Git | - | - | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
 | LSP | - | - | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts` | - | `docs/domains/lsp.md` |
-| Output | - | - | - | - | - | `src/app/feature/output/output.service.ts`<br>`src/app/feature/output/output.model.ts`<br>`src/app/feature/output/output.format.ts` | - | `docs/domains/output.md` |
+| Output | - | - | - | - | - | `src/app/feature/output/output.service.ts`<br>`src/app/feature/output/output.model.ts`<br>`src/app/feature/output/output.format.ts`<br>`src/app/feature/output/output-view.ts`<br>`src/app/feature/output/output.ts`<br>`src/app/feature/git/services/git-output.ts` | - | `docs/domains/output.md` |
 | Terminal | - | - | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
 | Search | `src-tauri/src/types/search.rs` | - | `src-tauri/src/commands/search.rs` | `src/app/feature/search/search.service.ts` | - | - | - | `docs/domains/search.md` |
 | Explorer and nodes | `src-tauri/src/types/workspace_node.rs` | `src-tauri/src/services/fs.rs` | `src-tauri/src/commands/fs.rs` | `src/app/core/services/file-system/file-system.service.ts` | `src/app/core/store/node.store.ts` | - | - | `docs/domains/explorer.md`<br>`docs/domains/nodes.md` |
