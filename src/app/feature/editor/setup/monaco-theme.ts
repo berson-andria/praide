@@ -285,6 +285,18 @@ function buildRules(mode: Mode, t: Record<string, string>): Monaco.editor.IToken
     { token: 'variable.defaultLibrary', foreground: p.yellow },
     { token: 'modifier', foreground: p.keyword },
     { token: 'memberOperatorOverload', foreground: p.keyword },
+    //log
+    { token: 'log.time', foreground: comment },
+    { token: 'log.trace', foreground: comment },
+    { token: 'log.trace.text', foreground: comment },
+    { token: 'log.debug', foreground: p.escape },
+    { token: 'log.debug.text', foreground: comment },
+    { token: 'log.info', foreground: p.blue },
+    { token: 'log.info.text', foreground: fg },
+    { token: 'log.warn', foreground: p.yellow, fontStyle: 'bold' },
+    { token: 'log.warn.text', foreground: p.yellow },
+    { token: 'log.error', foreground: p.red, fontStyle: 'bold' },
+    { token: 'log.error.text', foreground: p.red },
   ];
 }
 

@@ -82,3 +82,36 @@ export async function registerExtraLanguages(monaco: typeof Monaco): Promise<voi
     monaco.languages.setLanguageConfiguration(id, html.conf);
   }
 }
+export const LOG_LANGUAGE_ID = 'praide-log';
+
+/**
+ * Colors the line format written by formatEntry (output.format.ts):  HH:mm:ss.SSS [level] message
+ * Continuation lines of a multi-line message start with spaces and keep the default color.
+ * The level word decides the colors; the rest of the line takes the level's color for warn/error.
+ */
+const logTokens: Monaco.languages.IMonarchLanguage = {
+  defaultToken: '',
+  tokenPostfix: '.praidelog',
+  tokenizer: {
+    root: [
+      [/^\d{2}:\d{2}:\d{2}\.\d{3}/, 'log.time'],
+      [/\[trace\]/, { token: 'log.trace', next: '@afterTrace' }],
+      [/\[debug\]/, { token: 'log.debug', next: '@afterDebug' }],
+      [/\[info\]/, { token: 'log.info', next: '@afterInfo' }],
+      [/\[warn\]/, { token: 'log.warn', next: '@afterWarn' }],
+      [/\[error\]/, { token: 'log.error', next: '@afterError' }],
+    ],
+    afterTrace: [[/.*$/, { token: 'log.trace.text', next: '@pop' }]],
+    afterDebug: [[/.*$/, { token: 'log.debug.text', next: '@pop' }]],
+    afterInfo: [[/.*$/, { token: 'log.info.text', next: '@pop' }]],
+    afterWarn: [[/.*$/, { token: 'log.warn.text', next: '@pop' }]],
+    afterError: [[/.*$/, { token: 'log.error.text', next: '@pop' }]],
+  },
+};
+
+/** Safe to call any number of times. */
+export function registerLogLanguage(monaco: typeof Monaco): void {
+  if (monaco.languages.getLanguages().some((l) => l.id === LOG_LANGUAGE_ID)) return;
+  monaco.languages.register({ id: LOG_LANGUAGE_ID });
+  monaco.languages.setMonarchTokensProvider(LOG_LANGUAGE_ID, logTokens);
+}
