@@ -4,6 +4,7 @@ import { LspMonitor } from './lsp-monitor.service';
 import { NodeStore } from '../../store/node.store';
 import { DiagnosticsService, ProblemInput, Severity } from '../diagnostics.service';
 import { OutputService } from '../../../feature/output/output.service';
+import type { ServerStatus } from './lsp-monitor.service';
 
 /**
  * LSP positions: raw LSP is 0-based, the editor (Monaco) is 1-based.
@@ -14,14 +15,13 @@ const LINE_OFFSET = 0;
 const COLUMN_OFFSET = 0;
 
 const OWNER_PREFIX = 'lsp:';
-export const LSP_CHANNEL = 'Language Servers';
 
 export type Tone = 'ok' | 'busy' | 'error' | 'idle';
 
 /**
  * Connects the LSP monitor to the tooling panel. It replaces the console.log effects:
  *   diagnosticsByFile -> Problems      (DiagnosticsService)
- *   events            -> Output        (channel "Language Servers")
+ *   events            -> Output        (channel 'lsp')
  *   serverList        -> status bar    (servers / tone / summaryTitle)
  * Inject it once at startup (IdeShell does).
  */
@@ -58,7 +58,7 @@ export class LspBridgeService {
   private lastEvent: unknown;
 
   constructor() {
-    this.output.show(LSP_CHANNEL); // the channel exists (and is selectable) before the first event
+    // Channels are static; no output.show() call needed here.
 
     // 1. Diagnostics -> Problems. One bulk update per publishDiagnostics; files that were cleared disappear.
     effect(() => {
@@ -82,7 +82,8 @@ export class LspBridgeService {
       untracked(() => this.diagnostics.syncOwners(OWNER_PREFIX, entries));
     });
 
-    // 2. Lifecycle events -> Output. Appends every event since the last run (the console version only logged the newest).
+    // 2. Lifecycle events -> Output channel 'lsp'.
+    // Appends every new event; level is 'error' for failed/crashed, otherwise 'info'.
     effect(() => {
       const events = this.lsp.events();
 
@@ -97,11 +98,12 @@ export class LspBridgeService {
       this.lastEvent = events.at(-1);
 
       untracked(() => {
-        const time = new Date().toLocaleTimeString([], { hour12: false });
         for (const e of fresh) {
+          const level = isErrorStatus(e.status) ? 'error' : 'info';
           this.output.append(
-            LSP_CHANNEL,
-            `${time}  ${e.serverId}  →  ${e.status}${e.message ? `: ${e.message}` : ''}`,
+            'lsp',
+            level,
+            `${e.serverId}  →  ${e.status}${e.message ? `: ${e.message}` : ''}`,
           );
         }
       });
@@ -110,11 +112,15 @@ export class LspBridgeService {
 
   /** Status bar click: show the Language Servers log. */
   openLog(): void {
-    this.output.show(LSP_CHANNEL);
+    this.output.show('lsp');
   }
 }
 
 // ----------------------------------------------------------------------------- mapping helpers
+function isErrorStatus(status: ServerStatus): boolean {
+  return status === 'failed' || status === 'crashed';
+}
+
 function toSeverity(raw: unknown): Severity {
   if (typeof raw === 'number') return raw === 1 ? 'error' : raw === 2 ? 'warning' : 'info'; // LSP numeric severities
   const s = String(raw ?? '').toLowerCase();

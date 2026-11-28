@@ -15,6 +15,7 @@ Last updated: 2026-11-24
 │   │   ├── lsp.md
 │   │   ├── model.md
 │   │   ├── nodes.md
+│   │   ├── output.md
 │   │   ├── patches.md
 │   │   ├── proposals.md
 │   │   ├── runs.md
@@ -34,10 +35,6 @@ Last updated: 2026-11-24
 │   └── docs-tree.mjs
 ├── sdk/
 │   └── python/
-│       ├── praide/
-│       │   ├── __pycache__/
-│       │   │   └── __init__.cpython-312.pyc
-│       │   └── __init__.py
 │       ├── examples/
 │       │   ├── ask.py
 │       │   ├── edit_file.py
@@ -45,23 +42,15 @@ Last updated: 2026-11-24
 │       │   ├── propose.py
 │       │   ├── propose_split.py
 │       │   └── steps.py
+│       ├── praide/
+│       │   └── __init__.py
 │       ├── templates/
 │       │   ├── blank.py
 │       │   ├── edit-file.py
 │       │   └── steps.py
 │       ├── tests/
-│       │   ├── __pycache__/
-│       │   │   └── test_default_workflow.cpython-313.pyc
 │       │   └── test_default_workflow.py
 │       └── workflows/
-│           ├── __pycache__/
-│           │   ├── context.cpython-312.pyc
-│           │   ├── context.cpython-313.pyc
-│           │   ├── main.cpython-313.pyc
-│           │   ├── parse.cpython-312.pyc
-│           │   ├── parse.cpython-313.pyc
-│           │   ├── prompts.cpython-312.pyc
-│           │   └── prompts.cpython-313.pyc
 │           ├── context.py
 │           ├── main.py
 │           ├── parse.py
@@ -111,7 +100,6 @@ Last updated: 2026-11-24
 │   │   │   │   │   ├── work-api.service.ts
 │   │   │   │   │   ├── work-events.ts
 │   │   │   │   │   └── work-sync.service.ts
-│   │   │   │   ├── close-handler.service.ts
 │   │   │   │   ├── diagnostics.service.ts
 │   │   │   │   ├── layout.service.ts
 │   │   │   │   ├── message.service.ts
@@ -244,6 +232,7 @@ Last updated: 2026-11-24
 │   │   │   │   ├── parser/
 │   │   │   │   │   ├── blame.parser.ts
 │   │   │   │   │   ├── branch.parser.ts
+│   │   │   │   │   ├── check-ignore.parser.ts
 │   │   │   │   │   ├── git-types.ts
 │   │   │   │   │   ├── log.parser.ts
 │   │   │   │   │   └── status.parser.ts
@@ -272,6 +261,8 @@ Last updated: 2026-11-24
 │   │   │   │   │   └── note-view.ts
 │   │   │   │   └── note.service.ts
 │   │   │   ├── output/
+│   │   │   │   ├── output.format.ts
+│   │   │   │   ├── output.model.ts
 │   │   │   │   ├── output.service.ts
 │   │   │   │   └── output.ts
 │   │   │   ├── problems/
@@ -464,6 +455,7 @@ Last updated: 2026-11-24
 │   └── tauri.conf.json
 ├── tests/
 │   ├── frontend-services.test.ts
+│   ├── output.test.ts
 │   ├── project-startup.test.ts
 │   └── workspace-state.test.ts
 ├── .gitignore
@@ -497,12 +489,13 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Secrets | - | - | `src-tauri/src/commands/secrets.rs` | - | - | `src/app/feature/setting/model-setting/models-settings.ts` | - | `docs/domains/settings.md` |
 | Git | - | - | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
 | LSP | - | - | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts` | - | `docs/domains/lsp.md` |
+| Output | - | - | - | - | - | `src/app/feature/output/output.service.ts`<br>`src/app/feature/output/output.model.ts`<br>`src/app/feature/output/output.format.ts` | - | `docs/domains/output.md` |
 | Terminal | - | - | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
 | Search | `src-tauri/src/types/search.rs` | - | `src-tauri/src/commands/search.rs` | `src/app/feature/search/search.service.ts` | - | - | - | `docs/domains/search.md` |
 | Explorer and nodes | `src-tauri/src/types/workspace_node.rs` | `src-tauri/src/services/fs.rs` | `src-tauri/src/commands/fs.rs` | `src/app/core/services/file-system/file-system.service.ts` | `src/app/core/store/node.store.ts` | - | - | `docs/domains/explorer.md`<br>`docs/domains/nodes.md` |
 | Tabs and editor | - | - | - | - | `src/app/core/store/tab.store.ts` | `src/app/core/services/command/app-commands.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/feature/editor/editor.commands.ts`<br>`src/app/feature/editor/services/editor.service.ts`<br>`src/app/feature/editor/services/model-source.service.ts` | - | `docs/domains/tabs.md`<br>`docs/domains/editor.md` |
 | Diagnostics | - | - | `src-tauri/src/commands/diagnostics.rs` | `src/app/core/services/diagnostics.service.ts` | - | `src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md#diagnostics` |
-| Anything else | - | - | - | `src/app/core/services/tauri/tauri-bridge.service.ts` | - | `src/app/core/services/close-handler.service.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/dialog/dialog.service.ts`<br>`src/app/core/services/layout.service.ts`<br>`src/app/core/services/message.service.ts`<br>`src/app/core/services/monitoring.service.ts`<br>`src/app/core/services/notification/notification.service.ts`<br>`src/app/core/services/persistance.service.ts`<br>`src/app/core/services/replace.service.ts`<br>`src/app/core/services/tauri/tauri-boot.service.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/feature/chat/chat.service.ts`<br>`src/app/feature/output/output.service.ts` | - | - |
+| Anything else | - | - | - | `src/app/core/services/tauri/tauri-bridge.service.ts` | - | `src/app/core/services/close-handler.service.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/dialog/dialog.service.ts`<br>`src/app/core/services/layout.service.ts`<br>`src/app/core/services/message.service.ts`<br>`src/app/core/services/monitoring.service.ts`<br>`src/app/core/services/notification/notification.service.ts`<br>`src/app/core/services/persistance.service.ts`<br>`src/app/core/services/replace.service.ts`<br>`src/app/core/services/tauri/tauri-boot.service.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/feature/chat/chat.service.ts` | - | - |
 | Uncategorized | `src-tauri/src/types/mod.rs` | `src-tauri/src/services/mod.rs`<br>`src-tauri/src/services/service_error.rs`<br>`src-tauri/src/services/storage/mod.rs` | `src-tauri/src/commands/mod.rs` | - | - | - | - | - |
 
 ## Logic in the wrong layer

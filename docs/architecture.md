@@ -52,6 +52,13 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   approval keeps automated suggestions from becoming project changes without
   review.
 
+## Output logs
+
+- Output logs (Git, LSP lifecycle events, future producers) are ephemeral Angular-owned
+  UI state, not project data. They are never persisted so there is no sync concern and
+  no risk of stale data surviving a restart. The ring buffer cap (5 000 entries per channel)
+  keeps memory bounded without coordination with Rust.
+
 ## Superseded decisions
 
 - Task records in Git -> ignored by default: branch switches removed them.

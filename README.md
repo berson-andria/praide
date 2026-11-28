@@ -172,6 +172,7 @@ cargo test
 - [Models and Settings](docs/domains/settings.md)
 - [Model Broker](docs/domains/model.md)
 - [Notes and Tasks](docs/domains/tasks-notes.md)
+- [Output](docs/domains/output.md)
 - [Patches](docs/domains/patches.md)
 - [Proposals](docs/domains/proposals.md)
 - [Runs](docs/domains/runs.md)

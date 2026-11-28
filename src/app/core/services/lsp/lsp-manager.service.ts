@@ -61,7 +61,6 @@ export class LspManager {
   async init(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
-    console.log('lsp init');
 
     const monaco = (this.monaco = await this.editorService.load());
     monaco.editor.onDidCreateModel((m) => void this.attach(m));

@@ -126,7 +126,7 @@ export class OutputPanel {
 
   protected onChannel(event: Event): void {
     this.stickToBottom = true;
-    this.output.active.set((event.target as HTMLSelectElement).value);
+    this.output.active.set((event.target as HTMLSelectElement).value as import('./output.model').OutputChannelId);
   }
 
   protected onScroll(): void {

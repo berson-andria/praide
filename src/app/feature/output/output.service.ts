@@ -1,73 +1,136 @@
-import { Injectable, WritableSignal, computed, signal } from '@angular/core';
+import { Injectable, Signal, WritableSignal, computed, signal } from '@angular/core';
+import { formatEntry } from './output.format';
+import { OUTPUT_CHANNELS, OutputChannelId, OutputEntry, OutputLevel, levelRank } from './output.model';
 
-const MAX_LINES = 5000;
+const MAX_ENTRIES = 5000;
 
 interface Channel {
-  lines: string[];
-  /** bumped (at most once per frame) when lines change, so streaming output does not re-render per line */
-  rev: WritableSignal<number>;
+  entries: OutputEntry[];
+  seq: number;
+  /** Bumped at most once per animation frame when entries change. */
+  version: WritableSignal<number>;
+  /** Bumped immediately on clear(). */
+  epoch: WritableSignal<number>;
   scheduled: boolean;
 }
 
+function makeChannel(): Channel {
+  return { entries: [], seq: 0, version: signal(0), epoch: signal(0), scheduled: false };
+}
+
 /**
- * Named output channels ("Engine", "Git", "Agent"...). Anything can append:
- *   output.append('Engine', 'model loaded');
- * To bring it into view: tooling.open('output') after output.show('Engine').
+ * Output channels for in-IDE log display. Angular-owned, in-memory only.
+ * NEVER persisted: no localStorage, no PersistenceService, no Tauri store, no file writes.
+ *
+ * Channels are static (defined in output.model.ts). Adding a channel = one entry in OUTPUT_CHANNELS.
+ * The only write path is append(); reads are synchronous via read().
+ * version(channel) is bumped at most once per animation frame; epoch(channel) is bumped immediately on clear().
  */
 @Injectable({ providedIn: 'root' })
 export class OutputService {
-  private readonly channels = new Map<string, Channel>();
+  private readonly channels = new Map<OutputChannelId, Channel>(
+    OUTPUT_CHANNELS.map(({ id }) => [id, makeChannel()]),
+  );
 
-  readonly names = signal<string[]>([]);
-  readonly active = signal<string | null>(null);
+  /** Currently selected channel. */
+  readonly active: WritableSignal<OutputChannelId> = signal<OutputChannelId>('git');
 
+  /** Minimum level shown in the active panel. */
+  readonly minLevel: WritableSignal<OutputLevel> = signal<OutputLevel>('info');
+
+  /**
+   * Temporary compat signal for the existing OutputPanel template.
+   * Slice 2 removes this.
+   */
   readonly activeText = computed(() => {
-    const name = this.active();
-    const channel = name ? this.channels.get(name) : undefined;
-    if (!channel) return '';
-    channel.rev(); // dependency
-    return channel.lines.join('\n');
+    const ch = this.channelOf(this.active());
+    ch.version(); // reactive dependency
+    const minRank = levelRank(this.minLevel());
+    return ch.entries
+      .filter((e) => levelRank(e.level) >= minRank)
+      .map((e) => formatEntry(e))
+      .join('\n');
   });
 
-  /** Appends whole lines (a trailing newline is ignored). */
-  append(name: string, text: string): void {
-    const channel = this.ensure(name);
-    const parts = text.replace(/\r\n/g, '\n').split('\n');
-    if (parts.at(-1) === '') parts.pop();
-    for (const line of parts) channel.lines.push(line);
-    if (channel.lines.length > MAX_LINES) channel.lines.splice(0, channel.lines.length - MAX_LINES);
-    this.schedule(channel);
-  }
-
-  show(name: string): void {
-    this.ensure(name);
-    this.active.set(name);
-  }
-
-  clear(name: string | null = this.active()): void {
-    const channel = name ? this.channels.get(name) : undefined;
-    if (!channel) return;
-    channel.lines.length = 0;
-    channel.rev.update((v) => v + 1);
-  }
-
-  private ensure(name: string): Channel {
-    let channel = this.channels.get(name);
-    if (!channel) {
-      channel = { lines: [], rev: signal(0), scheduled: false };
-      this.channels.set(name, channel);
-      this.names.update((n) => [...n, name]);
-      if (this.active() === null) this.active.set(name);
+  /**
+   * The ONLY write path. Appends a new entry.
+   * Empty messages are ignored. seq is monotonically increasing per channel.
+   * @param time defaults to Date.now()
+   */
+  append(channel: OutputChannelId, level: OutputLevel, message: string, time = Date.now()): void {
+    if (!message) return;
+    const ch = this.channelOf(channel);
+    ch.seq += 1;
+    const entry: OutputEntry = { seq: ch.seq, time, level, message };
+    ch.entries.push(entry);
+    if (ch.entries.length > MAX_ENTRIES) {
+      ch.entries.splice(0, ch.entries.length - MAX_ENTRIES);
     }
-    return channel;
+    this.scheduleVersionBump(ch);
   }
 
-  private schedule(channel: Channel): void {
-    if (channel.scheduled) return;
-    channel.scheduled = true;
-    requestAnimationFrame(() => {
-      channel.scheduled = false;
-      channel.rev.update((v) => v + 1);
-    });
+  /**
+   * Returns entries with seq > afterSeq, oldest first.
+   * Synchronous and always current.
+   */
+  read(channel: OutputChannelId, afterSeq = 0): readonly OutputEntry[] {
+    const ch = this.channelOf(channel);
+    if (afterSeq === 0) return ch.entries.slice();
+    // entries are stored in seq order; binary search for the cutoff
+    const start = ch.entries.findIndex((e) => e.seq > afterSeq);
+    return start < 0 ? [] : ch.entries.slice(start);
+  }
+
+  /**
+   * Signal bumped at most once per animation frame when entries are added.
+   * Use to react to new content without re-rendering on every append.
+   */
+  version(channel: OutputChannelId): Signal<number> {
+    return this.channelOf(channel).version.asReadonly();
+  }
+
+  /**
+   * Signal bumped immediately when clear() is called on this channel.
+   * A view should rebuild when this changes.
+   */
+  epoch(channel: OutputChannelId): Signal<number> {
+    return this.channelOf(channel).epoch.asReadonly();
+  }
+
+  /** Clears ONLY the specified channel; bumps epoch immediately. */
+  clear(channel: OutputChannelId): void {
+    const ch = this.channelOf(channel);
+    ch.entries.length = 0;
+    ch.seq = 0;
+    ch.epoch.update((v) => v + 1);
+    ch.version.update((v) => v + 1);
+  }
+
+  /** Switches the active channel. */
+  show(channel: OutputChannelId): void {
+    this.active.set(channel);
+  }
+
+  // -------------------------------------------------------------------------
+
+  private channelOf(id: OutputChannelId): Channel {
+    // All valid ids are pre-populated; this should never be missing.
+    return this.channels.get(id)!;
+  }
+
+  private scheduleVersionBump(ch: Channel): void {
+    if (ch.scheduled) return;
+    ch.scheduled = true;
+    // Guard against Node.js test environments where requestAnimationFrame is absent.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        ch.scheduled = false;
+        ch.version.update((v) => v + 1);
+      });
+    } else {
+      // Synchronous fallback for test environments (Node.js / jsdom without rAF).
+      ch.scheduled = false;
+      ch.version.update((v) => v + 1);
+    }
   }
 }
