@@ -30,24 +30,28 @@ export async function pullRebasePipeline(ctx: GitPipelineContext): Promise<void>
 }
 
 export async function pullFromPipeline(ctx: GitPipelineContext): Promise<void> {
-  const remote = await ctx.dialogs.pickRemote('Pull from', await ctx.git.remotes(), 'Next');
-  if (!remote) return;
-
   await ctx.git.loadBranches();
-  const remoteBranches = ctx.git
-    .branchList()
-    .filter((b) => b.remote && b.name.startsWith(`${remote}/`) && !b.name.endsWith('/HEAD'));
-  const picked = await ctx.dialogs.pickBranch(`Pull from ${remote}`, remoteBranches, {
+
+  const remotes = await ctx.git.remotes();
+  const remoteBranches = ctx.git.branchList().filter((b) => b.remote && !b.name.endsWith('/HEAD'));
+
+  if (!remotes.length || !remoteBranches.length) return; // see note below
+
+  const picked = await ctx.dialogs.pickBranch('Pull from remote branch', remoteBranches, {
     submitLabel: 'Pull',
   });
   if (!picked) return;
 
-  const result = await withRecovery(ctx, () =>
-    ctx.git.pullFrom(remote, picked.slice(remote.length + 1)),
-  );
+  // Longest match wins, so remotes named "team" and "team/fork" don't collide.
+  const remote = remotes
+    .filter((r) => picked.startsWith(`${r}/`))
+    .sort((a, b) => b.length - a.length)[0];
+  if (!remote) return;
+
+  const branch = picked.slice(remote.length + 1);
+  const result = await withRecovery(ctx, () => ctx.git.pullFrom(remote, branch));
   ctx.notices.report(result, 'Pulled.');
 }
-
 /**
  * A branch with no upstream has nothing to push TO yet, and GitService.push() no longer guesses
  * one — guessing silently is exactly the kind of thing that shouldn't happen on a push. Route a
