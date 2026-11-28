@@ -4,8 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { debounceTime } from 'rxjs';
 // Adjust these paths to your folders.
 import { TauriBridgeService } from '../../../core/services/tauri/tauri-bridge.service';
+import { listen } from '@tauri-apps/api/event';
 
-import { NodeStore } from '../../../core/store/node.store';
 import { GitChangeKind } from '../parser/git-types';
 import { GitFileStatus, GitStatus, parseStatusV2, STATUS_ARGS } from '../parser/status.parser';
 import { BRANCH_FORMAT, GitBranch, parseBranches } from '../parser/branch.parser';
@@ -27,6 +27,7 @@ import {
   STASH_FORMAT,
 } from '../parser/log.parser';
 import { normalizePath } from '../../../core/services/file-system/external-watcher.utils';
+import { parseCheckIgnore } from '../parser/check-ignore.parser';
 
 export interface GitCommandOutput {
   stdout: string;
@@ -95,8 +96,7 @@ const keyOf = (path: string) => normalizePath(path).toLowerCase();
 @Injectable({ providedIn: 'root' })
 export class GitService {
   tauri = inject(TauriBridgeService);
-  store = inject(NodeStore);
-  rootPath = this.store.rootPath;
+  rootPath = signal<string | null>(null);
 
   /** Top of the repository, or null when the open folder is not inside one. */
   readonly repoRoot = signal<string | null>(null);
@@ -154,19 +154,93 @@ export class GitService {
   private refreshAgain = false;
   private mutations: Promise<unknown> = Promise.resolve();
 
+  // ───────────── ignore-state signals ─────────────
+
+  /**
+   * Absolute paths that git has confirmed as ignored.
+   * Directories are stored with a trailing slash so the same normalisation is used for
+   * ancestor look-ups in `isIgnored`.
+   */
+  readonly ignoredPaths = signal<Set<string>>(new Set());
+
+  /**
+   * Absolute paths whose ignore status has already been queried (and whose answer is therefore
+   * in `ignoredPaths` or absent from it).  Used by `ensureIgnoredChecked` to skip re-queries.
+   */
+  readonly checkedPaths = signal<Set<string>>(new Set());
+
+  /**
+   * Bumped after every `checkIgnored` call that actually reaches git, and after invalidation.
+   * Consumers (e.g. the explorer) can watch this to re-render decorated icons.
+   */
+  readonly ignoreVersion = signal(0);
+
+  /** Paths that are currently being queried; keyed by the joined sorted path string. */
+  private readonly _inFlight = new Map<string, Promise<void>>();
+
   constructor() {
-    // The open folder changed: look for a repository again.
+    // The open folder changed: look for a repository again, and clear ignore state.
     effect(() => {
       this.rootPath();
-      untracked(() => void this.refresh());
+      untracked(() => {
+        this._clearIgnoreState();
+        void this.refresh();
+      });
     });
     // Any file-system activity (including .git/index changing after a terminal `git add`).
     fsEvents$.pipe(debounceTime(500), takeUntilDestroyed()).subscribe(() => void this.refresh());
+    // When a .gitignore / .git/info/exclude / .git/config file changes, the ignore state is stale.
+    // We register a second listener on `fs:changed` (WorkspaceWatcherService has the first) so we
+    // can inspect the changed paths without touching that service or the void fsEvents$ Subject.
+    this._watchIgnoreFiles();
     (window as any).__git = () => ({
       repoRoot: this.repoRoot(),
       error: this.error(),
       status: this.status(),
     });
+  }
+
+  setup(rootPath: string | null) {
+    this.rootPath.set(rootPath);
+  }
+
+  /**
+   * Subscribe to raw `fs:changed` Tauri events to detect changes to .gitignore,
+   * .git/info/exclude, or .git/config.  When one is found, clear the ignore cache.
+   *
+   * We call `listen` from `@tauri-apps/api/event` directly (WorkspaceWatcherService does the
+   * same) so we can read the event paths.  Tauri supports multiple listeners on the same event.
+   * The unlisten function is called when the service is destroyed via a cleanup effect.
+   */
+  private _watchIgnoreFiles(): void {
+    listen<{ events: { kind: string; paths: string[] }[]; overflow: boolean }>(
+      'fs:changed',
+      ({ payload }) => {
+        const allPaths = payload.events.flatMap((e) => e.paths);
+        const relevant = allPaths.some((p) => {
+          const norm = normalizePath(p).replace(/\//g, '\\').toLowerCase();
+          return (
+            norm.endsWith('\\.gitignore') ||
+            norm.endsWith('\\info\\exclude') ||
+            norm.endsWith('\\.git\\config')
+          );
+        });
+        if (relevant) this._clearIgnoreState();
+      },
+    )
+      .then((unlisten) => {
+        // Clean up the listener when the service's injector is destroyed.
+        effect(() => () => unlisten());
+      })
+      .catch(() => {
+        /* watcher not available */
+      });
+  }
+
+  private _clearIgnoreState(): void {
+    this.ignoredPaths.set(new Set());
+    this.checkedPaths.set(new Set());
+    this.ignoreVersion.update((v) => v + 1);
   }
 
   // ───────────── running git ─────────────
@@ -266,6 +340,7 @@ export class GitService {
     this.status.set(null);
     this.error.set(error);
     this._branches.set([]);
+    this._clearIgnoreState();
   }
 
   // ───────────── explorer helpers ─────────────
@@ -321,6 +396,174 @@ export class GitService {
     const prefix = normalizePath(root) + '\\';
     if (!abs.toLowerCase().startsWith(prefix.toLowerCase())) return null;
     return abs.slice(prefix.length).replace(/\\/g, '/');
+  }
+
+  // ───────────── ignore checking ─────────────
+
+  /**
+   * Maximum paths per `git check-ignore` invocation.  Keeps stdin small and allows parallelism
+   * when the caller supplies more than CHUNK_SIZE entries.
+   */
+  private static readonly IGNORE_CHUNK_SIZE = 500;
+
+  /**
+   * Ask git which of the given paths are ignored.  Paths go to git through stdin (NUL-separated)
+   * so they are never misread as option flags, even on Windows.
+   *
+   * Input:   `{ path: string; isDirectory: boolean }[]`
+   *   – `path` is the ABSOLUTE path in the caller's preferred form (backslashes or forward slashes).
+   *   – `isDirectory: true` causes a trailing slash to be appended when the repo-relative form is
+   *     sent to git, which is required for directory-level ignore rules.
+   *
+   * Returns: a `Set` of the ABSOLUTE paths (in the caller's original form) that git reports as
+   *          ignored.
+   *
+   * Error handling:
+   *   – exit 1 + empty stdout → nothing is ignored; returns empty set, **marks paths as checked**.
+   *   – exit 128 or invocation error → git unavailable; returns empty set, does **not** mark as
+   *     checked (so the next call retries).
+   *   – not a repository → returns empty set without spawning git.
+   *
+   * Known limitation: changes to the global excludes file (core.excludesFile) are not detected.
+   */
+  async checkIgnored(entries: { path: string; isDirectory: boolean }[]): Promise<Set<string>> {
+    if (!this.isRepo() || entries.length === 0) return new Set();
+
+    const root = this.repoRoot()!;
+    const result = new Set<string>();
+
+    // Process in chunks of IGNORE_CHUNK_SIZE.
+    for (let i = 0; i < entries.length; i += GitService.IGNORE_CHUNK_SIZE) {
+      const chunk = entries.slice(i, i + GitService.IGNORE_CHUNK_SIZE);
+
+      // Build the mapping from repo-relative path → original absolute path so we can return
+      // absolute paths while only sending relative paths to git.
+      const relToAbs = new Map<string, string>();
+      const relPaths: string[] = [];
+
+      for (const entry of chunk) {
+        const rel = this.repoPathOf(entry.path);
+        if (!rel) continue; // outside the repo
+        const sent = entry.isDirectory ? `${rel}/` : rel;
+        relToAbs.set(sent, entry.path);
+        relPaths.push(sent);
+      }
+
+      if (relPaths.length === 0) continue;
+
+      // git check-ignore reads paths from stdin, one per line, NUL-terminated when -z is used.
+      const stdin = relPaths.join('\0') + '\0';
+
+      let raw: GitCommandOutput;
+      try {
+        raw = await this.runGitCommand(root, ['check-ignore', '-z', '--stdin'], undefined, stdin);
+      } catch {
+        // Invocation failure (allowlist rejection, git not found, etc.) – treat as unavailable.
+        // Do NOT mark these paths as checked.
+        continue;
+      }
+
+      // exit 128 → error (not a repo, bad git install, etc.)
+      if (raw.exitCode === 128 || (!raw.success && raw.exitCode !== 1)) {
+        // Do NOT mark paths as checked; return empty for this chunk.
+        continue;
+      }
+
+      // exit 0 or exit 1: both are "valid" answers.
+      //   exit 0 → stdout lists the ignored paths
+      //   exit 1 → nothing ignored, stdout is empty
+      const ignored = parseCheckIgnore(raw.stdout);
+      for (const rel of ignored) {
+        const abs = relToAbs.get(rel);
+        if (abs) result.add(abs);
+      }
+
+      // Mark all queried absolute paths as checked (regardless of whether they are ignored).
+      const checked = new Set(this.checkedPaths());
+      for (const entry of chunk) {
+        if (this.repoPathOf(entry.path) !== null) checked.add(entry.path);
+      }
+      this.checkedPaths.set(checked);
+    }
+
+    // Merge newly ignored paths into the signal.
+    if (result.size > 0) {
+      const existing = new Set(this.ignoredPaths());
+      for (const p of result) existing.add(p);
+      this.ignoredPaths.set(existing);
+      this.ignoreVersion.update((v) => v + 1);
+    }
+
+    return result;
+  }
+
+  /**
+   * Returns true if `absolutePath` is git-ignored, based on the signal cache.
+   *
+   * A path is considered ignored if:
+   *   1. It appears directly in `ignoredPaths`, OR
+   *   2. Any ancestor folder (with a trailing slash in its canonical form) appears in `ignoredPaths`.
+   *
+   * This means once a directory is known-ignored, all of its descendants are ignored without any
+   * additional git calls.
+   *
+   * `.git` itself is never reported as ignored by this method (git itself does not ignore it, and
+   * the directory is excluded from file reads by other means).
+   */
+  isIgnored(absolutePath: string): boolean {
+    const ignored = this.ignoredPaths();
+    if (ignored.size === 0) return false;
+
+    // Exact match (the path itself was sent to git, e.g. a file).
+    if (ignored.has(absolutePath)) return true;
+
+    // Ancestor check: walk up the path, appending a trailing slash to match directory entries.
+    const norm = normalizePath(absolutePath);
+    // Start from the second-to-last separator so we don't check the path against itself.
+    let sep = norm.lastIndexOf('\\');
+    while (sep > 0) {
+      const ancestor = norm.slice(0, sep);
+      if (ignored.has(ancestor) || ignored.has(ancestor + '\\')) return true;
+      // Also check forward-slash variant in case the caller stored it that way.
+      const ancestorFwd = ancestor.replace(/\\/g, '/');
+      if (ignored.has(ancestorFwd) || ignored.has(ancestorFwd + '/')) return true;
+      sep = norm.lastIndexOf('\\', sep - 1);
+    }
+
+    return false;
+  }
+
+  /**
+   * Checks the ignore status of a list of children (from a folder expansion) in one batch, then
+   * updates the ignore signals.
+   *
+   * Skips:
+   *   - paths already in `checkedPaths`
+   *   - paths whose ancestor is already in `ignoredPaths` (inheritance: no git call needed)
+   *
+   * De-duplicates concurrent in-flight calls for the same path set.
+   */
+  async ensureIgnoredChecked(children: { path: string; isDirectory: boolean }[]): Promise<void> {
+    if (!this.isRepo() || children.length === 0) return;
+
+    const checked = this.checkedPaths();
+    const toQuery = children.filter((c) => !checked.has(c.path) && !this.isIgnored(c.path));
+    if (toQuery.length === 0) return;
+
+    // De-duplicate: produce a stable key from the sorted paths.
+    const key = toQuery
+      .map((c) => c.path)
+      .sort()
+      .join('\0');
+
+    const existing = this._inFlight.get(key);
+    if (existing) return existing;
+
+    const job = this.checkIgnored(toQuery).then(() => {
+      this._inFlight.delete(key);
+    });
+    this._inFlight.set(key, job);
+    return job;
   }
 
   // ───────────── staging ─────────────

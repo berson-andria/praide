@@ -21,6 +21,7 @@ import {
 } from '../../shared/models/workspace-state.model';
 import { NoticeManager } from './notification/notification.service';
 import { WorkSyncService } from './tauri/work-sync.service';
+import { GitService } from '../../feature/git/services/git.service';
 
 const WORKSPACE_STATE_DIRECTORY = ['.praide', 'cache'];
 const WORKSPACE_STATE_FILE = 'workspace.json';
@@ -29,6 +30,7 @@ const SAVE_DEBOUNCE_MS = 500;
 @Injectable({ providedIn: 'root' })
 export class WorkspaceStateService {
   private readonly nodes = inject(NodeStore);
+  private readonly git = inject(GitService);
   private readonly tabs = inject(TabStore);
   private readonly tasks = inject(TaskStore);
   private readonly notes = inject(NoteStore);
@@ -52,6 +54,7 @@ export class WorkspaceStateService {
       const focusHistory = this.tabs.focusHistory();
       const diffTabs = this.tabs.diffTabs();
       if (!rootPath || loading || !this.saveEnabled()) return;
+      this.git.setup(rootPath);
 
       const { file, skippedTypes } = createWorkspaceStateFile(
         rootPath,

@@ -50,8 +50,9 @@ const ALLOWED_SUBCOMMANDS: &[&str] = &[
     "clone",  //
     "clean",  // only in the exact form `clean -f -- <paths>`, see `validate`
     "config", // only reading init.defaultBranch / user identity and setting identity, see `validate`
-    "blame",  // only `blame --porcelain [--contents -] -- <path>`, see `validate`
-    "rebase", // only `rebase <branch>` / --abort / --continue / --skip, see `validate`
+    "blame",        // only `blame --porcelain [--contents -] -- <path>`, see `validate`
+    "rebase",       // only `rebase <branch>` / --abort / --continue / --skip, see `validate`
+    "check-ignore", // only `-z --stdin`; paths go through stdin only, see `validate`
 ];
 
 /// Options that make git write arbitrary files, run programs, or inject config. Checked before any `--`.
@@ -89,8 +90,9 @@ fn validate(args: &[String], stdin: Option<&str>) -> Result<(), String> {
     if !ALLOWED_SUBCOMMANDS.contains(&subcommand) {
         return Err(format!("Git subcommand not allowed: \"{subcommand}\""));
     }
-    // Standard input exists for exactly one purpose: blaming an unsaved editor buffer.
-    if has_stdin && subcommand != "blame" {
+    // Standard input is accepted for blaming an unsaved editor buffer, and for
+    // `check-ignore --stdin` (paths are written to stdin, never as positional args).
+    if has_stdin && subcommand != "blame" && subcommand != "check-ignore" {
         return Err("This git command does not take standard input.".into());
     }
     if let Some(bad) = args
@@ -171,6 +173,28 @@ fn validate(args: &[String], stdin: Option<&str>) -> Result<(), String> {
             if !(on_disk || on_buffer) {
                 return Err(
                     "Only `git blame --porcelain [--contents -] -- <path>` is allowed.".into(),
+                );
+            }
+        }
+        // Only the read-only forms that feed paths through stdin are accepted.
+        // Positional path arguments are rejected: they might be misread as options if they start
+        // with `-`. The only allowed flags are `-z` (NUL-delimited output) and `--stdin`.
+        // `--stdin` REQUIRES stdin to be provided; the caller must supply it.
+        "check-ignore" => {
+            if !has_stdin {
+                return Err(
+                    "Only `git check-ignore -z --stdin` is allowed; paths must come from stdin."
+                        .into(),
+                );
+            }
+            // args: ["check-ignore", "-z", "--stdin"]  — exactly this, nothing else.
+            let flags_ok = args.len() == 3
+                && args[1] == "-z"
+                && args[2] == "--stdin";
+            if !flags_ok {
+                return Err(
+                    "Only `git check-ignore -z --stdin` is allowed; no other flags or paths."
+                        .into(),
                 );
             }
         }
