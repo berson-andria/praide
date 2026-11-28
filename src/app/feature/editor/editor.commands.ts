@@ -51,7 +51,6 @@ export class EditorCommands {
 
       if (diagRevealRequest) {
         const problem = diagRevealRequest.problem;
-        console.log(this.nodes.rootPath() + problem.path);
 
         this.openPathAtLine(
           this.nodes.rootPath() + '/' + problem.path,

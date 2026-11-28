@@ -75,7 +75,6 @@ export class FolderNode {
             isDirectory: !('content' in node),
           })),
         );
-        console.log(this.git.ignoredPaths());
       }
     });
   }

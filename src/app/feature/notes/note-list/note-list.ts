@@ -91,7 +91,6 @@ export class NoteList {
         ? `${note.type}: ${note.content.substring(0, 20)}...`
         : note.content.substring(0, 25);
       this.tabStore.openNote(id, label);
-      console.log(this.tabStore.openedTabs());
     }
   }
 

@@ -92,7 +92,6 @@ export class NoFolderOpen {
 
   protected path(path: string, fileName: string) {
     const folder = path.substring(0, path.lastIndexOf(fileName) - 1);
-    console.log(folder);
     return folder;
   }
 

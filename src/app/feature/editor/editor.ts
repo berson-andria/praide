@@ -29,8 +29,6 @@ export class Editor {
   activeKind = computed<'CodeEditor' | 'DiffEditor' | null>(() => {
     const type = this.tabStore.activeTabType();
 
-    console.log(type);
-
     if (type === 'CodeEditor' || type === 'DiffEditor') {
       return type;
     }

@@ -161,8 +161,6 @@ export class GitGraph {
       this.git.repoRoot();
       this.scope();
       this.git.statusVersion();
-      console.log(await this.git.primaryBranch());
-
       untracked(() => void this.sync());
     });
 

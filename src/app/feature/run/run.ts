@@ -81,7 +81,6 @@ export class RunItem {
         await this.patchService.refresh();
         const runId = this.run().runId;
         this.patches.set(this.patchService.forRun(this.run().runId)());
-        console.log(this.patches());
 
         const live = untracked(() => this.patches()!).filter((p) => p.status !== 'discarded');
         void this.collectFiles(

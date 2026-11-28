@@ -16,41 +16,6 @@ import { OutputService } from './output.service';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="bar">
-      <select
-        class="channel"
-        aria-label="Output channel"
-        [disabled]="output.names().length === 0"
-        (change)="onChannel($event)"
-      >
-        @for (name of output.names(); track name) {
-          <option [value]="name" [selected]="name === output.active()">{{ name }}</option>
-        } @empty {
-          <option>No channels</option>
-        }
-      </select>
-
-      <span class="spacer"></span>
-      <button
-        type="button"
-        class="btn"
-        [attr.aria-pressed]="locked()"
-        title="Lock scrolling"
-        (click)="locked.set(!locked())"
-      >
-        Lock
-      </button>
-      <button
-        type="button"
-        class="btn"
-        [disabled]="!output.activeText()"
-        title="Clear output"
-        (click)="output.clear()"
-      >
-        Clear
-      </button>
-    </div>
-
     @if (output.activeText()) {
       <pre #log class="log" (scroll)="onScroll()">{{ output.activeText() }}</pre>
     } @else {
