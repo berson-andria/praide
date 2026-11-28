@@ -13,6 +13,7 @@ import { GitService } from '../../../git/services/git.service';
 import { statusStyle } from '../../../git/ui/git-ui';
 import { LayoutService } from '../../../../core/services/layout.service';
 import { EditorCommands } from '../../../editor/editor.commands';
+import { indentStyle } from '../../../../shared/utils/node.utils';
 
 @Component({
   selector: 'folder-node',
@@ -112,9 +113,7 @@ export class FolderNode {
   }
 
   get indentStyle() {
-    return {
-      'padding-left': `${this.level() * this.indentMultiplier + 5}px`,
-    };
+    return indentStyle(this.level(), 10);
   }
 
   get lineIndentStyle() {

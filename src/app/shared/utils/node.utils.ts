@@ -86,7 +86,7 @@ export function resolveNewPath(input: string): NewPath {
 
 export function indentStyle(level: number, multiplier: number) {
   return {
-    'padding-left': `${level * multiplier + 5}px`,
+    'padding-left': `${level * 16 + 14}px`,
   };
 }
 

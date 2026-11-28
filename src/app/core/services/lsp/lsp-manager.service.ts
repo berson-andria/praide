@@ -40,7 +40,9 @@ export class LspManager {
         const config = this.configForServer(server);
         return { id: server.id, config, signature: JSON.stringify(config) };
       });
-      const changed = configs.filter(({ id, signature }) => this.configSignatures.get(id) !== signature);
+      const changed = configs.filter(
+        ({ id, signature }) => this.configSignatures.get(id) !== signature,
+      );
       for (const { id, signature } of configs) this.configSignatures.set(id, signature);
       untracked(() => {
         if (this.initialized) changed.forEach(({ id }) => void this.restartServer(id));
@@ -59,6 +61,7 @@ export class LspManager {
   async init(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
+    console.log('lsp init');
 
     const monaco = (this.monaco = await this.editorService.load());
     monaco.editor.onDidCreateModel((m) => void this.attach(m));

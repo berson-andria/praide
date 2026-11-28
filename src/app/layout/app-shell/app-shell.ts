@@ -57,6 +57,7 @@ import { DialogService } from '../../core/services/dialog/dialog.service';
 import { TrustSetting } from '../../shared/components/trust-setting/trust';
 import { NoEntry, NoEntryResult } from '../../shared/components/no-entry/no-entry';
 import { findNodeByPath } from '../../core/services/file-system/external-watcher.utils';
+import { LspBridgeService } from '../../core/services/lsp/lsp-bridge.service';
 
 @Component({
   selector: 'app-shell',
@@ -114,6 +115,8 @@ export class AppShell {
   readonly projectHistory = inject(ProjectHistoryService);
   readonly workflowService = inject(WorkflowService);
   readonly dialogService = inject(DialogService);
+
+  private readonly lsp = inject(LspBridgeService);
 
   protected readonly project = computed(() => {
     return this.nodeStore.rootName() ? this.nodeStore.rootName() : 'praide-ide';
