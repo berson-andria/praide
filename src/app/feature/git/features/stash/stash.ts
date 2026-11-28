@@ -14,6 +14,7 @@ import { GitService, LETTERS } from '../../services/git.service';
 import { statusLabel, statusStyle } from '../../ui/git-ui';
 import { GitDiffService } from '../../services/git-diff.service';
 import { NoticeManager } from '../../../../core/services/notification/notification.service';
+import { GitClient } from '../../services/git-client.service';
 type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitFile[] };
 
 @Component({
@@ -35,7 +36,7 @@ type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitF
               class="icon-btn"
               type="button"
               title="Stage file"
-              (click)="$event.stopPropagation()"
+              (click)="applyStash(); $event.stopPropagation()"
             >
               <ng-icon name="lucideArchiveRestore " />
             </button>
@@ -43,7 +44,7 @@ type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitF
               class="icon-btn"
               type="button"
               title="Stage file"
-              (click)="$event.stopPropagation()"
+              (click)="popStash(); $event.stopPropagation()"
             >
               <ng-icon name=" lucideHardDriveUpload" />
             </button>
@@ -51,7 +52,7 @@ type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitF
               class="icon-btn"
               type="button"
               title="Stage file"
-              (click)="$event.stopPropagation()"
+              (click)="dropStash(); $event.stopPropagation()"
             >
               <ng-icon name="lucideArchiveX " />
             </button>
@@ -226,6 +227,7 @@ type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitF
 })
 export class Stash {
   protected readonly git = inject(GitService);
+  protected readonly gitClient = inject(GitClient);
   protected readonly gitDiff = inject(GitDiffService);
   protected readonly notices = inject(NoticeManager);
   stash = input.required<GitStash>();
@@ -266,5 +268,17 @@ export class Stash {
       const error = await this.gitDiff.open(request);
       if (error) this.notices.report({ ok: false, error: error });
     }
+  }
+
+  applyStash() {
+    this.gitClient.stashAct('apply', this.stash());
+  }
+
+  popStash() {
+    this.gitClient.stashAct('pop', this.stash());
+  }
+
+  dropStash() {
+    this.gitClient.stashAct('drop', this.stash());
   }
 }
