@@ -1,4 +1,4 @@
-# Praide IDE
+# Praide
 
 > A lean, high-performance, extensible desktop IDE built with **Tauri**, **Angular**, and **Monaco Editor**, for structured, deterministic AI-assisted development.
 
