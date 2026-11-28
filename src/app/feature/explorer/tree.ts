@@ -27,6 +27,7 @@ import { NodeStore } from '../../core/store/node.store';
 import { EditorCommands } from '../editor/editor.commands';
 import { LayoutService } from '../../core/services/layout.service';
 import { TabStore } from '../../core/store/tab.store';
+import { GitService } from '../git/services/git.service';
 
 @Component({
   selector: 'file-tree',
@@ -49,6 +50,7 @@ import { TabStore } from '../../core/store/tab.store';
 })
 export class FileTree {
   readonly nodeStore = inject(NodeStore);
+  readonly git = inject(GitService);
   readonly tabStore = inject(TabStore);
   readonly commands = inject(EditorCommands);
   keys = inject(KeybindingService);
@@ -75,6 +77,15 @@ export class FileTree {
           this.scrollActiveNodeIntoView();
         }, 0);
       }
+    });
+    effect(async () => {
+      if (this.nodeStore.rootPath())
+        await this.git.ensureIgnoredChecked(
+          Object.values(this.nodeStore.rootNodes()).map((node) => ({
+            path: node.path,
+            isDirectory: !('content' in node),
+          })),
+        );
     });
   }
 

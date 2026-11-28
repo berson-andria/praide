@@ -26,8 +26,9 @@ export class FileNode {
 
   level: InputSignal<number> = input.required();
   indentMultiplier = 10;
+  file = computed(() => this.nodeStore.nodes()[this.nodeId()]);
 
-  fileBadge = computed(() => this.git.badgeFor(this.nodeStore.nodes()[this.nodeId()].path));
+  fileBadge = computed(() => this.git.badgeFor(this.file().path));
 
   isActive = computed(() => {
     return this.nodeId() == this.nodeStore.activeNodeId();
@@ -35,6 +36,7 @@ export class FileNode {
   isSelected = computed(() => this.nodeStore.selectedNodeIds().includes(this.nodeId()));
   isCut = computed(() => this.nodeStore.isCutNode(this.nodeId()));
   isRenaming = computed(() => this.nodeStore.renamingNodeId() === this.nodeId());
+  isIgnored = computed(() => this.git.isIgnored(this.file().path));
   fetched = false;
 
   statusStyle() {

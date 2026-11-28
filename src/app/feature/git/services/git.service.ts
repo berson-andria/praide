@@ -545,11 +545,12 @@ export class GitService {
    */
   async ensureIgnoredChecked(children: { path: string; isDirectory: boolean }[]): Promise<void> {
     if (!this.isRepo() || children.length === 0) return;
+    console.log('here');
 
     const checked = this.checkedPaths();
     const toQuery = children.filter((c) => !checked.has(c.path) && !this.isIgnored(c.path));
     if (toQuery.length === 0) return;
-
+    console.log(toQuery);
     // De-duplicate: produce a stable key from the sorted paths.
     const key = toQuery
       .map((c) => c.path)

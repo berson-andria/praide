@@ -23,12 +23,12 @@
         <ng-icon name="bootstrapChevronRight " />
       }
     </span>
-    <file-icon [name]="nodeStore.nodes()[this.nodeId()].name" [type]="'folder'" />
+    <file-icon [name]="folder().name" [type]="'folder'" />
     @if (isRenaming()) {
       <rename-node [nodeId]="nodeId()" />
     } @else {
-      <span class="node-name" [style.color]="statusColor()">{{
-        nodeStore.nodes()[this.nodeId()].name
+      <span class="node-name" [class.is-ignored]="isIgnored()" [style.color]="statusColor()">{{
+        folder().name
       }}</span>
       <span class="git-badge" [style.background]="statusBg()"></span>
     }

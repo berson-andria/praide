@@ -35,6 +35,8 @@ export class FolderNode {
   rowHeight: InputSignal<number> = input(22);
   maxZIndex: InputSignal<number> = input(100);
 
+  folder = computed(() => this.nodeStore.nodes()[this.nodeId()]);
+
   protected childNodes = computed(() => {
     const allNodes = Object.values(this.nodeStore.nodes());
     return allNodes.filter((node) => node.parentId === this.nodeId());
@@ -50,21 +52,31 @@ export class FolderNode {
   protected childFiles = computed(() => this.childNodes().filter((node) => 'extension' in node));
 
   uiState = computed(() => {
-    return this.nodeStore.explorerUiState()[this.nodeStore.nodes()[this.nodeId()].id];
+    return this.nodeStore.explorerUiState()[this.folder().id];
   });
   isActive = computed(() => {
-    return this.nodeStore.nodes()[this.nodeId()].id == this.nodeStore.activeNodeId();
+    return this.folder().id == this.nodeStore.activeNodeId();
   });
 
   isSelected = computed(() => this.nodeStore.selectedNodeIds().includes(this.nodeId()));
   isCut = computed(() => this.nodeStore.isCutNode(this.nodeId()));
   isRenaming = computed(() => this.nodeStore.renamingNodeId() === this.nodeId());
+  isIgnored = computed(() => this.git.isIgnored(this.folder().path));
 
-  folderBadge = computed(() => this.git.folderBadge(this.nodeStore.nodes()[this.nodeId()].path));
+  folderBadge = computed(() => this.git.folderBadge(this.folder().path));
 
   constructor() {
     effect(async () => {
-      if (this.uiState().isExpanded) await this.nodeStore.fetchFolderContents(this.nodeId());
+      if (this.uiState().isExpanded) {
+        await this.nodeStore.fetchFolderContents(this.nodeId());
+        await this.git.ensureIgnoredChecked(
+          Object.values(this.childNodes()).map((node) => ({
+            path: node.path,
+            isDirectory: !('content' in node),
+          })),
+        );
+        console.log(this.git.ignoredPaths());
+      }
     });
   }
 

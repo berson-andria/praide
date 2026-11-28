@@ -48,3 +48,6 @@
     color: white;
   }
 }
+.is-ignored {
+  color: color-mix(in srgb, var(--color-text-faint) 75%, transparent) !important;
+}

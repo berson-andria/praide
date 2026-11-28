@@ -8,11 +8,11 @@
   [style.color]="statusStyle()"
 >
   <span class="accordion"></span>
-  <file-icon [name]="nodeStore.nodes()[nodeId()].name" [type]="'file'" />
+  <file-icon [name]="file().name" [type]="'file'" />
   @if (isRenaming()) {
     <rename-node [nodeId]="nodeId()" />
   } @else {
-    <span class="node-name">{{ nodeStore.nodes()[nodeId()].name }}</span>
+    <span class="node-name" [class.is-ignored]="isIgnored()">{{ file().name }}</span>
   }
   <span class="git-letter" style="margin-left: auto; margin-right: var(--space-6)">{{
     fileBadge()?.letter
