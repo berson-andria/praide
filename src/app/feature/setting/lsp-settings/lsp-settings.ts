@@ -2,6 +2,11 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { LspInstall } from '../../../core/services/lsp/lsp-install.service';
 import { LspPreferences, pickServer } from '../../../core/services/lsp/lsp-selection';
 import {
+  availabilityLabel,
+  installNeeds,
+  languageLabel,
+} from '../../../core/services/lsp/lsp-text';
+import {
   LspAvailability,
   LspRegistry,
   LspServerInfo,
@@ -40,6 +45,7 @@ interface LanguageCard {
       .actions { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
       progress { width: 160px; height: 6px; accent-color: var(--color-action); }
       .enabled { display: flex; align-items: center; gap: var(--space-4); color: var(--color-text-faint); font-size: var(--font-size-small); }
+      .offer { margin-top: var(--space-4); padding: 0 var(--space-8); }
       input[type='radio'], input[type='checkbox'] { accent-color: var(--color-action); }
     `,
   ],
@@ -134,6 +140,14 @@ interface LanguageCard {
             </label>
           </div>
         }
+        <label class="enabled offer">
+          <input
+            type="checkbox"
+            [checked]="!isQuiet(card.id)"
+            (change)="setOffer(card.id, $any($event.target).checked)"
+          />
+          Offer to install a server when I open a {{ card.label }} file and none is installed
+        </label>
       </fieldset>
     } @empty {
       <p class="note">No language servers are registered.</p>
@@ -146,6 +160,7 @@ export class LspSettings {
   private readonly settings = inject(SettingsService);
   private readonly disabled = this.settings.get<string[]>('lsp.disabledServers');
   private readonly preferred = this.settings.get<string[]>('lsp.preferredServers');
+  private readonly dontAsk = this.settings.get<string[]>('lsp.dontAskLanguages');
 
   protected readonly checking = signal(false);
   protected readonly removeError = signal<Record<string, string>>({});
@@ -158,7 +173,7 @@ export class LspSettings {
       const picked = pickServer(id, servers, availability, prefs);
       return {
         id,
-        label: id.charAt(0).toUpperCase() + id.slice(1),
+        label: languageLabel(id),
         servers: servers.filter((s) => s.languages.includes(id)),
         active: picked && availability[picked.id]?.state === 'available' ? picked.id : undefined,
       };
@@ -198,16 +213,17 @@ export class LspSettings {
   }
 
   protected statusLabel(s: LspServerInfo): string {
-    const a = this.availability(s.id);
-    if (!a) return 'Checking…';
-    switch (a.state) {
-      case 'available':
-        return a.source === 'managed' ? 'Installed by Praide' : 'Installed';
-      case 'broken':
-        return `Found, but not working (${a.reason})`;
-      default:
-        return 'Not installed';
-    }
+    return availabilityLabel(this.availability(s.id));
+  }
+
+  /** True when Praide will not ask about this language. */
+  protected isQuiet(language: string): boolean {
+    return this.dontAsk().includes(language);
+  }
+
+  protected setOffer(language: string, offer: boolean): void {
+    const rest = this.dontAsk().filter((l) => l !== language);
+    this.save('lsp.dontAskLanguages', offer ? rest : [...rest, language]);
   }
 
   /** Praide can install it, and it is not installed. */
@@ -223,10 +239,7 @@ export class LspSettings {
 
   /** What the install needs on the machine, in words. */
   protected needs(s: LspServerInfo): string {
-    const install = s.install;
-    if (!install?.requires) return '';
-    const node = install.minNode ? ` and Node.js ${install.minNode} or newer` : '';
-    return `needs ${install.requires}${node}`;
+    return installNeeds(s);
   }
 
   protected async uninstall(id: string): Promise<void> {
@@ -245,7 +258,10 @@ export class LspSettings {
   }
 
   /** Always writes at user scope. The UI reads the effective value, so a workspace override still shows truthfully. */
-  private save(key: 'lsp.disabledServers' | 'lsp.preferredServers', value: string[]): void {
+  private save(
+    key: 'lsp.disabledServers' | 'lsp.preferredServers' | 'lsp.dontAskLanguages',
+    value: string[],
+  ): void {
     this.settings.set(key, value, 'user');
   }
 }

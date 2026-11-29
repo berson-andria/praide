@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { OutputLevel } from '../../../feature/output/output.model';
 import { OutputService } from '../../../feature/output/output.service';
+import { LspPrompt } from './lsp-prompt.service';
 import { LspRegistry } from './lsp.registry.service';
 
 export type InstallPhase =
@@ -29,6 +30,14 @@ export type InstallState =
 /** What Rust returns as the error of a cancelled install. */
 const CANCELLED = 'cancelled';
 
+/** Set by `LspManager`, which knows which servers are running. */
+export interface UninstallHooks {
+  /** Stop the server and forget its documents, so its files are not in use (Windows cannot delete a running program). */
+  stop(id: string): Promise<void>;
+  /** The files could not be removed: start the server again. */
+  resume(id: string): Promise<void>;
+}
+
 /**
  * Installs language servers into Praide's own folder and tracks it. It is not tied to any dialog or
  * page: an install keeps running if the screen that started it closes, and every screen can show it.
@@ -38,7 +47,11 @@ const CANCELLED = 'cancelled';
 export class LspInstall {
   private readonly registry = inject(LspRegistry);
   private readonly output = inject(OutputService);
+  private readonly prompt = inject(LspPrompt);
   private readonly _state = signal<Record<string, InstallState>>({});
+
+  /** Set by `LspManager.init()`. */
+  hooks?: UninstallHooks;
 
   /** By server id. */
   readonly state = this._state.asReadonly();
@@ -107,15 +120,21 @@ export class LspInstall {
 
   /** Removes what Praide installed for a server. Resolves to an error message, or null on success. */
   async uninstall(id: string): Promise<string | null> {
-    const name = this.registry.byId(id)?.name ?? id;
+    const server = this.registry.byId(id);
+    const name = server?.name ?? id;
+    // The user removed it on purpose: do not offer to install it again for its languages this session.
+    this.prompt.suppress(server?.languages ?? []);
+    await this.hooks?.stop(id).catch(() => undefined);
     try {
       await invoke('lsp_uninstall', { serverId: id });
+      // The check changes the availability; the manager then moves each language to what is left.
       await this.registry.check([id], true).catch(() => undefined);
       this.log('info', `${name}: uninstalled`);
       return null;
     } catch (error) {
       const message = typeof error === 'string' ? error : 'Could not remove the language server.';
       this.log('error', `${name}: ${message}`);
+      await this.hooks?.resume(id).catch(() => undefined);
       return message;
     }
   }

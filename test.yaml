@@ -1,0 +1,46 @@
+---
+# Comments start with a hash symbol (#)
+# Three dashes (---) optionally mark the start of a document
+
+# 1. Key-Value Pairs (Scalars)
+app_name: "Inventory Manager"   # String (quotes are optional unless special characters exist)
+version: 2.1                    # Float
+port: 8080                      # Integer
+debug_mode: false               # Boolean (true/false)
+maintainer: null                # Null value
+
+# 2. Lists / Arrays (using hyphens)
+supported_regions:
+  - us-east-1
+  - ap-south-1
+  - eu-west-1
+
+# Inline list alternative
+tags: [production, backend, api]
+
+# 3. Nested Dictionaries / Objects (using 2-space indentation)
+database:
+  host: db.example.com
+  port: 5432
+  credentials:
+    username: admin
+    password: "s3cr3t_password"
+
+# 4. List of Objects
+services:
+  - name: web-server
+    replicas: 3
+    ports:
+      - 80
+      - 443
+  - name: worker
+    replicas: 1
+
+# 5. Multi-line Strings
+description: |
+  The pipe character (|) preserves newlines.
+  Each line break stays intact when parsed.
+
+summary: >
+  The greater-than sign (>) folds newlines into spaces,
+  turning this block into a single paragraph.

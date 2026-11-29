@@ -244,6 +244,15 @@ export const SETTINGS: SettingDef[] = [
     active,
     'Ids of language servers to try first, in order. Use this to pick one when several serve the same language.',
   ),
+  setting(
+    'lsp',
+    'dontAskLanguages',
+    'string-list',
+    [],
+    'user',
+    active,
+    'Languages for which Praide does not offer to install a language server when none is installed.',
+  ),
 
   setting(
     'models',

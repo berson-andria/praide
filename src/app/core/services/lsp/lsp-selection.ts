@@ -25,15 +25,41 @@ export function pickServer(
   availability: AvailabilityMap,
   prefs: LspPreferences,
 ): LspServerInfo | undefined {
+  const candidates = candidatesFor(languageId, servers, prefs);
+  return candidates.find((s) => availability[s.id]?.state === 'available') ?? candidates[0];
+}
+
+/** The servers that may serve a language (the user's disabled ones left out): preferred first, then registry order. */
+function candidatesFor(
+  languageId: string,
+  servers: readonly LspServerInfo[],
+  prefs: LspPreferences,
+): LspServerInfo[] {
   const rank = (id: string) => {
     const at = prefs.preferred.indexOf(id);
     return at === -1 ? Number.MAX_SAFE_INTEGER : at;
   };
   // `servers` arrives best-first and sort is stable, so ties keep the registry order.
-  const candidates = servers
+  return servers
     .filter((s) => s.languages.includes(languageId) && !prefs.disabled.includes(s.id))
     .sort((a, b) => rank(a.id) - rank(b.id));
-  return candidates.find((s) => availability[s.id]?.state === 'available') ?? candidates[0];
+}
+
+/**
+ * The servers to offer when a file of this language opens, or null when there is nothing to ask:
+ * the user turned every candidate off, one can already run, or a candidate has not been checked yet.
+ */
+export function candidatesToOffer(
+  languageId: string,
+  servers: readonly LspServerInfo[],
+  availability: AvailabilityMap,
+  prefs: LspPreferences,
+): LspServerInfo[] | null {
+  const candidates = candidatesFor(languageId, servers, prefs);
+  if (candidates.length === 0) return null;
+  if (candidates.some((s) => availability[s.id] === undefined)) return null;
+  if (candidates.some((s) => availability[s.id]?.state === 'available')) return null;
+  return candidates;
 }
 
 /** What an LspClient runs: the absolute path when the server was found, else the bare program name. */
