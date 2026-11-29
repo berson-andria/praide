@@ -16,6 +16,7 @@ export interface TabState {
   focusHistory: Tab[];
   diffTabs: Record<string, DiffTab>;
   dirty: Record<string, true>;
+  highlightDirty: boolean;
 }
 
 const focused = (history: Tab[], tab: Tab): Tab[] => [
@@ -34,6 +35,7 @@ export const initialTabState: TabState = {
   focusHistory: [],
   diffTabs: {},
   dirty: {},
+  highlightDirty: false,
 };
 
 /**
@@ -43,7 +45,7 @@ export const initialTabState: TabState = {
 export const TabStore = signalStore(
   { providedIn: 'root' },
   withState<TabState>(initialTabState),
-  withComputed(({ openedTabs, focusHistory, dirty }) => ({
+  withComputed(({ openedTabs, focusHistory, dirty, highlightDirty }) => ({
     /** Currently active tab object, or null if no tabs are open. */
     activeTab: computed(() => focusHistory()[0] ?? null),
     /** Currently active tab ID, or null if no tabs are open. */
@@ -57,6 +59,7 @@ export const TabStore = signalStore(
     dirtyIds: computed(() => Object.keys(dirty())),
 
     dirtyCount: computed(() => Object.keys(dirty()).length),
+    dirtyHighlightActive: computed(() => highlightDirty() && Object.keys(dirty()).length > 0),
   })),
   withMethods((store) => ({
     isDirty: (id: string) => !!store.dirty()[id],
@@ -298,6 +301,13 @@ export const TabStore = signalStore(
 
     previousTab() {
       this.cycleTab(-1);
+    },
+    // withMethods
+    setHighlightDirty(value: boolean) {
+      patchState(store, { highlightDirty: value });
+    },
+    toggleHighlightDirty() {
+      patchState(store, (s) => ({ highlightDirty: !s.highlightDirty }));
     },
   })),
 );

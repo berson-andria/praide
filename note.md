@@ -54,10 +54,12 @@
 - workspace reset after selecting
 - documentation model, for every change made, the model will update the documentation(it is not app documetion, it's functions documention). this documention will then serve as base for coding agent. It should be coupled with git.
 
+- Git graph add tag
 - complete code map
 - update the default workflow
 - create file cpabilities in SDK
-- brainstorming/planning
+- brainstorming and planning chat
+- persist chat data
 - tree-sitter dict
 - lsp dict
 - Add dev container

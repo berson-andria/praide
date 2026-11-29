@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "servers": [
+    {
+      "id": "rust-analyzer",
+      "name": "rust-analyzer",
+      "languages": ["rust"],
+      "priority": 10,
+      "command": "rust-analyzer",
+      "args": [],
+      "verifyArgs": ["--version"],
+      "installHint": "rustup component add rust-analyzer",
+      "homepage": "https://rust-analyzer.github.io"
+    },
+    {
+      "id": "pylsp",
+      "name": "Python LSP Server (pylsp)",
+      "languages": ["python"],
+      "priority": 10,
+      "command": "pylsp",
+      "args": [],
+      "verifyArgs": ["--version"],
+      "installHint": "pip install python-lsp-server",
+      "homepage": "https://github.com/python-lsp/python-lsp-server"
+    },
+    {
+      "id": "pyright",
+      "name": "Pyright",
+      "languages": ["python"],
+      "priority": 20,
+      "command": "pyright-langserver",
+      "args": ["--stdio"],
+      "installHint": "npm install -g pyright",
+      "homepage": "https://github.com/microsoft/pyright"
+    },
+    {
+      "id": "typescript-language-server",
+      "name": "TypeScript Language Server",
+      "languages": ["typescript", "javascript"],
+      "priority": 10,
+      "command": "typescript-language-server",
+      "args": ["--stdio"],
+      "verifyArgs": ["--version"],
+      "installHint": "npm install -g typescript-language-server typescript",
+      "homepage": "https://github.com/typescript-language-server/typescript-language-server"
+    },
+    {
+      "id": "yaml-language-server",
+      "name": "YAML Language Server",
+      "languages": ["yaml"],
+      "priority": 10,
+      "command": "yaml-language-server",
+      "args": ["--stdio"],
+      "installHint": "npm install -g yaml-language-server",
+      "homepage": "https://github.com/redhat-developer/yaml-language-server"
+    },
+    {
+      "id": "docker-langserver",
+      "name": "Dockerfile Language Server",
+      "languages": ["dockerfile"],
+      "priority": 10,
+      "command": "docker-langserver",
+      "args": ["--stdio"],
+      "installHint": "npm install -g dockerfile-language-server-nodejs",
+      "homepage": "https://github.com/rcjsuen/dockerfile-language-server-nodejs"
+    }
+  ]
+}

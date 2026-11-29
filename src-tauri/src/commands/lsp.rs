@@ -9,9 +9,9 @@
 
 use std::{collections::HashMap, process::Stdio, sync::Arc};
 
+use crate::services::lsp::{detect, registry};
 use serde::Serialize;
 use tauri::{ipc::Channel, State};
-use tauri_plugin_log::log::log;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStderr, ChildStdin, ChildStdout, Command},
@@ -140,6 +140,52 @@ pub async fn lsp_stop(state: State<'_, LspState>, id: String) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// A registered language server and whether it can run here. Camel-case on the wire.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspServerInfo {
+    id: String,
+    name: String,
+    languages: Vec<String>,
+    priority: u32,
+    args: Vec<String>,
+    install_hint: String,
+    homepage: Option<String>,
+    availability: detect::Availability,
+}
+
+/// The curated language servers, best first, with what is runnable on this machine.
+/// Detection touches the disk and may run a program briefly, so it is off the async workers.
+#[tauri::command]
+pub async fn lsp_servers() -> Result<Vec<LspServerInfo>, String> {
+    let reg = registry::registry()?;
+    let jobs: Vec<_> = reg
+        .servers()
+        .iter()
+        .cloned()
+        .map(|def| {
+            tauri::async_runtime::spawn_blocking(move || {
+                let availability = detect::check(&def);
+                LspServerInfo {
+                    id: def.id,
+                    name: def.name,
+                    languages: def.languages,
+                    priority: def.priority,
+                    args: def.args,
+                    install_hint: def.install_hint,
+                    homepage: def.homepage,
+                    availability,
+                }
+            })
+        })
+        .collect();
+    let mut out = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        out.push(job.await.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
 }
 
 async fn read_loop(stdout: ChildStdout, channel: Channel<LspEvent>) {

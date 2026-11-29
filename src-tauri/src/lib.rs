@@ -67,6 +67,7 @@ pub fn run() {
             commands::git::git_run,
             commands::askpass::askpass_answer,
             commands::lsp::lsp_start,
+            commands::lsp::lsp_servers,
             commands::lsp::lsp_send,
             commands::lsp::lsp_stop,
             commands::secrets::secret_set,

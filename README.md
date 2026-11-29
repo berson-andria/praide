@@ -127,7 +127,7 @@ Recent projects are stored in the application data directory as a device-local h
 - [ ] **Run and step timeline:** services done, UI in progress (run view is an empty shell).
 - [ ] **Patch review:** services done, UI in progress (services only; no feature screen).
 - [ ] **Proposal inbox and planning view:** services done, UI in progress (services only; no feature screen).
-- [ ] **Workflow choice and trust flows:** services done, UI in progress.
+- [x] **Workflow choice and trust flows:** services done, UI in progress.
 - [ ] **TypeScript Code Map Grammar:** planned.
 - [ ] **Model-call usage display:** planned.
 

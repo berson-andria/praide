@@ -107,7 +107,7 @@ export class LspClient {
         case 'message':
           return this.handleMessage(e.data);
         case 'stderr':
-          return console.debug(`[lsp:${this.config.id}]`, e.data);
+          return this.mon.log('stderr', e.data);
         case 'exit':
           return this.handleExit(e.data);
       }

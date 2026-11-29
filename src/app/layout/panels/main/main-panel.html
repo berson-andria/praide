@@ -3,6 +3,7 @@
     <div class="tabs">
       <div
         class="opened-tabs"
+        [class.highlight-dirty]="tabStore.dirtyHighlightActive()"
         cdkDropList
         cdkDropListOrientation="horizontal"
         (cdkDropListDropped)="onTabDrop($event)"
@@ -34,7 +35,11 @@
                 fileBadge(tab)?.letter
               }}</span>
             </span>
-            <button class="icon-btn" (click)="$event.stopPropagation(); closeTab(tab.id)">
+            <button
+              class="icon-btn"
+              [attr.aria-label]="tab.dirty ? 'Close, unsaved changes' : 'Close'"
+              (click)="$event.stopPropagation(); closeTab(tab.id)"
+            >
               <ng-icon name="lucideX"></ng-icon>
             </button>
           </div>
