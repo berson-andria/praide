@@ -23,6 +23,9 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 - The Python SDK communicates with Rust over JSON-RPC and never reads or writes
   project files. Keeping the on-disk representation private allows storage
   changes without breaking workflows.
+- Rust owns the language-server registry and detection of what can run, because binary resolution
+  and, later, installs are host operations and the list ships with a release. Angular owns the
+  user's choices (disabled and preferred servers) because they are settings.
 
 ## Project data
 
@@ -85,3 +88,7 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   identity, status, timestamps, schema version, or revision.
 - Single task anchor -> `anchors` list: tasks can reference multiple files
   (capped at 20), with legacy single `anchor` files migrated on load.
+- Hardcoded LSP list in Angular -> embedded `servers.json` in Rust: adding a server or an
+  alternative for a language is data, and detection and installs are host operations.
+- Per-server `lsp.<id>.*` settings -> `lsp.disabledServers` and `lsp.preferredServers`: setting keys
+  are declared statically, and servers are now data.

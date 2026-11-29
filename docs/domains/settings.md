@@ -45,6 +45,8 @@ Relevant registry status:
 | `agents.pythonPath`, `agents.lazyStart`, `agents.defaultWorkflowEnabled` | Planned |
 | `diagnostics.logLevel` | Active, user scope |
 | `diagnostics.traceModelCalls` | Planned, user scope |
+| `lsp.disabledServers` | Active, `both` scopes, string list: ids of language servers to turn off |
+| `lsp.preferredServers` | Active, `both` scopes, string list: ids of language servers to try first, in order |
 
 No trust setting is defined in the current registry. The planned settings above
 are not runtime controls yet.
@@ -127,7 +129,7 @@ loaded on expansion through `WorkApiService.workflowTemplateGet()` and cached
 by id in a signal. Template source is interpolated as plain text. The user can
 copy a template with the clipboard API; failure is displayed inline.
 
-## Diagnostics
+### Diagnostics
 
 The diagnostics/log-level setting belongs to the diagnostics domain, even though
 its value is owned and persisted by Angular settings.
@@ -146,6 +148,14 @@ its value is owned and persisted by Angular settings.
 `invoke('set_log_level', { level })` -> Rust `set_log_level` maps the string to
 `LevelFilter`; errors are caught and logged in Angular
 [settings-runtime.service.ts:34](../../src/app/core/services/settings-runtime.service.ts#L34).
+
+### Languages & LSP settings
+
+Language servers are defined by Rust's `servers.json`, not by settings, so there are no per-server
+setting keys: only `lsp.disabledServers` and `lsp.preferredServers`, which hold server ids. `settings.html`
+renders `<app-lsp-settings />` at the top of the languages group (above the two raw rows). It lists
+each language with its candidate servers and writes those two settings at user scope. See the
+[LSP domain](./lsp.md).
 
 ## 5. Flows
 
@@ -186,6 +196,8 @@ commands and `model_test_local`/`fetch()` -> update `models.registry` through
   is not a Rust/type-safe service boundary [models-settings.ts:290](../../src/app/feature/setting/model-setting/models-settings.ts#L290).
 - `npm run docs:check` and all runtime tests are needed to verify documentation
   and behavior; end-to-end secret/keychain behavior is `unverified`.
+- Ids stored in `lsp.disabledServers` or `lsp.preferredServers` that no longer exist in the registry
+  are kept but ignored. Old `lsp.<id>.enabled|commandPath|args` values are ignored too.
 
 ## 7. Logic in the wrong layer
 

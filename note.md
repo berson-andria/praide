@@ -63,6 +63,8 @@
 - tree-sitter dict
 - lsp dict
 - Add dev container
+- update notification design.
+- remove unnecessary notification
 
 
 

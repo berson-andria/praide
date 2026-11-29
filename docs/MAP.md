@@ -81,7 +81,9 @@ Last updated: 2026-11-24
 │   │   │   │   │   ├── lsp-convert.ts
 │   │   │   │   │   ├── lsp-manager.service.ts
 │   │   │   │   │   ├── lsp-monitor.service.ts
-│   │   │   │   │   └── lsp-servers.ts
+│   │   │   │   │   ├── lsp-selection.ts
+│   │   │   │   │   ├── lsp-servers.ts
+│   │   │   │   │   └── lsp.registry.service.ts
 │   │   │   │   ├── notification/
 │   │   │   │   │   ├── notification-list.ts
 │   │   │   │   │   └── notification.service.ts
@@ -284,6 +286,8 @@ Last updated: 2026-11-24
 │   │   │   │   ├── search.service.ts
 │   │   │   │   └── search.ts
 │   │   │   ├── setting/
+│   │   │   │   ├── language-setting/
+│   │   │   │   │   └── lsp-setting.ts
 │   │   │   │   ├── model-setting/
 │   │   │   │   │   ├── model-entry.model.ts
 │   │   │   │   │   ├── models-settings.html
@@ -425,6 +429,11 @@ Last updated: 2026-11-24
 │   │   │   │   ├── service.rs
 │   │   │   │   ├── store.rs
 │   │   │   │   └── tree.rs
+│   │   │   ├── lsp/
+│   │   │   │   ├── detect.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── registry.rs
+│   │   │   │   └── servers.json
 │   │   │   ├── models/
 │   │   │   │   └── mod.rs
 │   │   │   ├── runs/
@@ -490,7 +499,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Settings and models | - | `src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/models.rs` | - | `src/app/core/store/setting.store.ts` (empty, unused) | `src/app/feature/setting/settings.service.ts`<br>`src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md`<br>`docs/domains/model.md` |
 | Secrets | - | - | `src-tauri/src/commands/secrets.rs` | - | - | `src/app/feature/setting/model-setting/models-settings.ts` | - | `docs/domains/settings.md` |
 | Git | - | - | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
-| LSP | - | - | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts` | - | `docs/domains/lsp.md` |
+| LSP | - | `src-tauri/src/services/lsp/mod.rs`<br>`src-tauri/src/services/lsp/registry.rs`<br>`src-tauri/src/services/lsp/detect.rs`<br>`src-tauri/src/services/lsp/servers.json` | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts`<br>`src/app/core/services/lsp/lsp.registry.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts`<br>`src/app/core/services/lsp/lsp-selection.ts`<br>`src/app/core/services/lsp/lsp-servers.ts`<br>`src/app/feature/setting/lsp-settings/lsp-settings.ts` | - | `docs/domains/lsp.md` |
 | Output | - | - | - | - | - | `src/app/feature/output/output.service.ts`<br>`src/app/feature/output/output.model.ts`<br>`src/app/feature/output/output.format.ts`<br>`src/app/feature/output/output-view.ts`<br>`src/app/feature/output/output.ts`<br>`src/app/feature/git/services/git-output.ts` | - | `docs/domains/output.md` |
 | Terminal | - | - | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
 | Search | `src-tauri/src/types/search.rs` | - | `src-tauri/src/commands/search.rs` | `src/app/feature/search/search.service.ts` | - | - | - | `docs/domains/search.md` |
