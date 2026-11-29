@@ -34,6 +34,7 @@
   border-right: 1px solid var(--color-border);
   flex: none;
   cursor: pointer;
+  color: var(--color-text-muted);
 
   button {
     visibility: hidden;
@@ -81,11 +82,12 @@
   }
 }
 .tab.tab--active {
-  background: var(--color-surface-base); /* same as the editor below */
-  box-shadow: inset 0 2px 0 var(--color-text-faint); /* top line, nothing at the bottom */
-  height: var(--space-32); /* covers the container's bottom border */
+  background: var(--color-surface-base);
+  box-shadow: inset 0 2px 0 var(--color-text-faint);
+  height: var(--space-32);
+  color: var(--color-text-secondary);
 }
-// Highlight mode (TabStore.dirtyHighlightActive): dim clean tabs, accent the dirty ones.
+
 .opened-tabs.highlight-dirty {
   .tab:not(.is-dirty):not(.cdk-drag-placeholder) {
     opacity: 0.45;

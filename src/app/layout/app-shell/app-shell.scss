@@ -112,6 +112,20 @@
     color: var(--color-text-primary);
   }
 }
+.highlight-dirty{
+    color: var(--color-text-primary);
+    background-color: color-mix(in srgb, var(--color-status-running) 20%, transparent);
+    &:hover{
+        color: var(--color-text-primary) !important;
+        background-color: color-mix(in srgb, var(--color-status-running) 40%, transparent);
+    }
+    &.is-active{
+        background-color: color-mix(in srgb, var(--hue-orange) 80%, transparent);
+        &:hover{
+            background-color: var(--hue-orange);
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Status bar

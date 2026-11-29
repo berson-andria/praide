@@ -160,7 +160,8 @@
     </ng-template>
     @if (tabStore.dirtyCount()) {
       <button
-        class="icon-btn notif"
+        class="icon-btn notif highlight-dirty"
+        [class.is-active]="tabStore.highlightDirty()"
         title="Highlight  Unsaved Files"
         (click)="tabStore.toggleHighlightDirty()"
       >

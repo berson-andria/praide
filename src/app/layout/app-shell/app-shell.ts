@@ -13,7 +13,7 @@ import { MainPanel } from '../panels/main/main';
 import { LeftPanel } from '../panels/left-panel/left-panel';
 import { NodeStore } from '../../core/store/node.store';
 import { WorkspaceWatcherService } from '../../core/services/file-system/workspace-watcher.service';
-import { getCurrentWindow, Window, currentMonitor } from '@tauri-apps/api/window';
+import { getCurrentWindow, Window } from '@tauri-apps/api/window';
 
 import { EditorCommands } from '../../feature/editor/editor.commands';
 import { EditorService } from '../../feature/editor/services/editor.service';
