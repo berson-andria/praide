@@ -10,7 +10,25 @@
       "args": [],
       "verifyArgs": ["--version"],
       "installHint": "rustup component add rust-analyzer",
-      "homepage": "https://rust-analyzer.github.io"
+      "homepage": "https://rust-analyzer.github.io",
+      "install": {
+        "method": "download",
+        "version": "2026-11-23",
+        "platforms": {
+          "windows-x86_64": {
+            "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-23/rust-analyzer-x86_64-pc-windows-msvc.zip",
+            "sha256": "6d0c3835155bb1fbee9d93d1eca4270251e08cb9a4621dbcadaf7450a6a4add2",
+            "archive": "zip",
+            "bin": "rust-analyzer.exe"
+          },
+          "windows-aarch64": {
+            "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-23/rust-analyzer-aarch64-pc-windows-msvc.zip",
+            "sha256": "c4bee363bec04ca721beb3a90a996d799ecfd94fe8128d65814f6d1ca844343d",
+            "archive": "zip",
+            "bin": "rust-analyzer.exe"
+          }
+        }
+      }
     },
     {
       "id": "pylsp",
@@ -21,7 +39,14 @@
       "args": [],
       "verifyArgs": ["--version"],
       "installHint": "pip install python-lsp-server",
-      "homepage": "https://github.com/python-lsp/python-lsp-server"
+      "homepage": "https://github.com/python-lsp/python-lsp-server",
+      "install": {
+        "method": "uv",
+        "package": "python-lsp-server",
+        "version": "1.15.0",
+        "extras": ["pyflakes", "pycodestyle"],
+        "bin": "pylsp"
+      }
     },
     {
       "id": "pyright",
@@ -31,7 +56,12 @@
       "command": "pyright-langserver",
       "args": ["--stdio"],
       "installHint": "npm install -g pyright",
-      "homepage": "https://github.com/microsoft/pyright"
+      "homepage": "https://github.com/microsoft/pyright",
+      "install": {
+        "method": "npm",
+        "packages": [{ "name": "pyright", "version": "1.1.414" }],
+        "bin": "pyright-langserver"
+      }
     },
     {
       "id": "typescript-language-server",
@@ -42,7 +72,16 @@
       "args": ["--stdio"],
       "verifyArgs": ["--version"],
       "installHint": "npm install -g typescript-language-server typescript",
-      "homepage": "https://github.com/typescript-language-server/typescript-language-server"
+      "homepage": "https://github.com/typescript-language-server/typescript-language-server",
+      "install": {
+        "method": "npm",
+        "packages": [
+          { "name": "typescript-language-server", "version": "6.1.0" },
+          { "name": "typescript", "version": "5.9.3" }
+        ],
+        "bin": "typescript-language-server",
+        "minNode": "22.22.2"
+      }
     },
     {
       "id": "yaml-language-server",
@@ -52,7 +91,13 @@
       "command": "yaml-language-server",
       "args": ["--stdio"],
       "installHint": "npm install -g yaml-language-server",
-      "homepage": "https://github.com/redhat-developer/yaml-language-server"
+      "homepage": "https://github.com/redhat-developer/yaml-language-server",
+      "install": {
+        "method": "npm",
+        "packages": [{ "name": "yaml-language-server", "version": "2.0.0" }],
+        "bin": "yaml-language-server",
+        "minNode": "22.13.0"
+      }
     },
     {
       "id": "docker-langserver",
@@ -62,7 +107,12 @@
       "command": "docker-langserver",
       "args": ["--stdio"],
       "installHint": "npm install -g dockerfile-language-server-nodejs",
-      "homepage": "https://github.com/rcjsuen/dockerfile-language-server-nodejs"
+      "homepage": "https://github.com/rcjsuen/dockerfile-language-server-nodejs",
+      "install": {
+        "method": "npm",
+        "packages": [{ "name": "dockerfile-language-server-nodejs", "version": "0.15.0" }],
+        "bin": "docker-langserver"
+      }
     }
   ]
 }

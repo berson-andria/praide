@@ -1,8 +1,8 @@
 [package]
 name = "praide"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Progammale Agent IDE"
+authors = ["Berson Andriamanjary Constantin"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -43,7 +43,8 @@ tree-sitter-language-pack = "1.25.0"
 keyring = { version = "4.2.0", features = ["apple-native-keyring-store"] }
 dirs = "6"
 sha2 = "0.10"
-ureq = "3.5.2"
+ureq = { version = "3.5.2", features = ["platform-verifier"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

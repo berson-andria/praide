@@ -33,10 +33,14 @@
 - ignored boolean on nodes 
 - *FIXED*: Monaco diff editor, text selection not highlighted on line that differentiate the two text.
 - *FIXED* Git blame inline text issue
+- *FIxed* cancelling ask save dialog don't discrad changes
+- highlight unsaved file.
+- save state after app close.
+- add git graph
+
 
 ### PROCESSED:
-- save state after app close.*PROCESSED*
-- add git graph **PROCESSED**
+- add lsp installation process
 
 ### REVIEW:
 - lsp note: stop lsp on folder change.*REVIEW*
@@ -45,9 +49,7 @@
 ### TODO:
 - add sandbox cmd *AFTER THE AGENT AI*
 - add right click option, ...right click action attach to task *NO NEED CLAUD FOR THIS*
-- highlight unsaved file.*LOW PRIORITY*
 
-- add lsp installation process
 - delete from opened folder history deleted folder.
 
 - save file as
@@ -57,18 +59,19 @@
 - Git graph add tag
 - complete code map
 - update the default workflow
-- create file cpabilities in SDK
+- create file capabilities in SDK
 - brainstorming and planning chat
 - persist chat data
 - tree-sitter dict
 - lsp dict
-- Add dev container
 - update notification design.
 - remove unnecessary notification
-
+- add loader
+- add temp opened tab
 
 
 ### ADDITIONAL TASKS
 - add restapi interaction as new functionality *LOW PRIORITY*
+- Add dev container
 
 

@@ -122,22 +122,20 @@
       {{ nodeStore.rootName() | uppercase }}
     </h3>
   </div>
+  <div class="title-bar__middle">
+    <button
+      class="title-bar__search"
+      type="button"
+      aria-label="Search"
+      (click)="layoutService.openSearchDialog()"
+    >
+      <span>Search files, text, tasks, symbols</span>
+      <span class="chip">Ctrl + P</span>
+    </button>
 
-  <button
-    class="title-bar__search"
-    type="button"
-    aria-label="Search"
-    (click)="layoutService.openSearchDialog()"
-  >
-    <span>Search files, text, tasks, symbols</span>
-    <span class="chip">Ctrl + P</span>
-  </button>
-
-  <div class="title-bar__end" data-tauri-drag-region>
     <div class="linked-btn chat-actions">
       <button class="icon-btn main-btn" type="button" (click)="newChat()">
-        <ng-icon name="lucidePlus" />
-        <span>Chat +</span>
+        <ng-icon name="lucideMessagesSquare" />
       </button>
       <button
         class="icon-btn chat-actions__menu-button"
@@ -169,6 +167,9 @@
         <ng-icon name="lucideHighlighter" />
       </button>
     }
+  </div>
+
+  <div class="title-bar__end" data-tauri-drag-region>
     <button
       class="icon-btn"
       type="button"

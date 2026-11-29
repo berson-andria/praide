@@ -32,6 +32,7 @@ import {
   lucideGitGraph,
   lucideHighlighter,
   lucideLock,
+  lucideMessagesSquare,
   lucideOctagonX,
   lucidePanelLeft,
   lucidePlus,
@@ -97,6 +98,7 @@ import { LspBridgeService } from '../../core/services/lsp/lsp-bridge.service';
       lucideLock,
       lucideX,
       lucideWorkflow,
+      lucideMessagesSquare,
     }),
   ],
 })

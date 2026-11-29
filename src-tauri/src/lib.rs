@@ -25,6 +25,7 @@ pub fn run() {
             false,
         ))))
         .manage(commands::lsp::LspState::default())
+        .manage(commands::lsp::LspInstallState::default())
         .manage(commands::pty::PtyState::default())
         .manage(commands::codemap::CodeMapState::default())
         .manage(services::watcher::WorkspaceWatcher::default())
@@ -67,7 +68,11 @@ pub fn run() {
             commands::git::git_run,
             commands::askpass::askpass_answer,
             commands::lsp::lsp_start,
-            commands::lsp::lsp_servers,
+            commands::lsp::lsp_registry,
+            commands::lsp::lsp_availability,
+            commands::lsp::lsp_install,
+            commands::lsp::lsp_install_cancel,
+            commands::lsp::lsp_uninstall,
             commands::lsp::lsp_send,
             commands::lsp::lsp_stop,
             commands::secrets::secret_set,
