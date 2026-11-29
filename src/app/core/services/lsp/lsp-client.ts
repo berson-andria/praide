@@ -2,7 +2,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import type * as Monaco from 'monaco-editor';
 import type * as lsp from 'vscode-languageserver-types';
 import * as conv from './lsp-convert';
-import { LspServerConfig, resolveCommand } from './lsp-servers';
+import { LspServerConfig } from './lsp-servers';
 import type { PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import { LspServerHandle, LspMonitor } from './lsp-monitor.service';
 
@@ -114,7 +114,7 @@ export class LspClient {
     };
 
     this.serverId = await invoke<string>('lsp_start', {
-      command: resolveCommand(this.config),
+      command: this.config.command,
       args: this.config.args,
       cwd: this.rootPath,
       onEvent: channel,

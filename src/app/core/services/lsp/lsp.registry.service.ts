@@ -17,6 +17,7 @@ export interface LspServerInfo {
   installHint: string;
   homepage?: string | null;
   availability: LspAvailability;
+  command: string;
 }
 
 /**

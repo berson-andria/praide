@@ -154,6 +154,7 @@ pub struct LspServerInfo {
     install_hint: String,
     homepage: Option<String>,
     availability: detect::Availability,
+    command: String,
 }
 
 /// The curated language servers, best first, with what is runnable on this machine.
@@ -177,6 +178,7 @@ pub async fn lsp_servers() -> Result<Vec<LspServerInfo>, String> {
                     install_hint: def.install_hint,
                     homepage: def.homepage,
                     availability,
+                    command: def.command,
                 }
             })
         })

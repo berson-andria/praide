@@ -1,5 +1,3 @@
-import { LSP_SERVERS } from '../../core/services/lsp/lsp-servers';
-
 export type SettingType =
   | 'boolean'
   | 'number'
@@ -229,35 +227,24 @@ export const SETTINGS: SettingDef[] = [
     option('underline'),
   ]),
 
-  ...LSP_SERVERS.flatMap((server) => [
-    setting(
-      'lsp',
-      `${server.id}.enabled`,
-      'boolean',
-      server.enabled,
-      'both',
-      active,
-      `Enable the ${server.id} language server.`,
-    ),
-    setting(
-      'lsp',
-      `${server.id}.commandPath`,
-      'path',
-      server.command,
-      'both',
-      active,
-      `Executable path for the ${server.id} language server.`,
-    ),
-    setting(
-      'lsp',
-      `${server.id}.args`,
-      'string-list',
-      [...server.args],
-      'both',
-      active,
-      `Arguments for the ${server.id} language server.`,
-    ),
-  ]),
+  setting(
+    'lsp',
+    'disabledServers',
+    'string-list',
+    [],
+    'both',
+    active,
+    'Ids of language servers to turn off (for example pylsp or pyright).',
+  ),
+  setting(
+    'lsp',
+    'preferredServers',
+    'string-list',
+    [],
+    'both',
+    active,
+    'Ids of language servers to try first, in order. Use this to pick one when several serve the same language.',
+  ),
 
   setting(
     'models',

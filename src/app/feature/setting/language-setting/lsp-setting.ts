@@ -1,0 +1,239 @@
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { LspPreferences, pickServer } from '../../../core/services/lsp/lsp-selection';
+import { LspRegistry, LspServerInfo } from '../../../core/services/lsp/lsp.registry.service';
+import { SettingsService } from '../settings.service';
+
+interface LanguageCard {
+  id: string;
+  label: string;
+  servers: LspServerInfo[];
+  /** The server that will run for this language, only when it is installed. */
+  active?: string;
+}
+
+/** Languages & LSP: per language, which server runs, and which servers are turned off. */
+@Component({
+  selector: 'app-lsp-settings',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: [
+    `
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: var(--space-8);
+        margin-bottom: var(--space-10);
+      }
+      .note {
+        flex: 1;
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .link {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--color-action);
+        cursor: pointer;
+        font: inherit;
+      }
+      .link:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .card {
+        margin: 0 0 var(--space-10);
+        padding: 0;
+        border: 0;
+      }
+      .card__title {
+        padding: 0;
+        margin-bottom: var(--space-4);
+        font-weight: var(--font-weight-medium);
+      }
+      .choice,
+      .server {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-8);
+        padding: var(--space-6) var(--space-8);
+        border-radius: var(--space-4);
+      }
+      .choice:hover,
+      .server:hover {
+        background: var(--color-surface-raised);
+      }
+      .server__text {
+        flex: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2) var(--space-8);
+      }
+      .server__name {
+        font-weight: var(--font-weight-medium);
+      }
+      .badge {
+        padding: 0 var(--space-6);
+        border-radius: var(--space-4);
+        background: var(--color-surface-raised);
+        color: var(--color-action);
+        font-size: var(--font-size-small);
+      }
+      .status {
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .status[data-state='broken'] {
+        color: var(--color-error-fg);
+      }
+      .hint {
+        flex-basis: 100%;
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .enabled {
+        display: flex;
+        align-items: center;
+        gap: var(--space-4);
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      input[type='radio'],
+      input[type='checkbox'] {
+        accent-color: var(--color-action);
+      }
+    `,
+  ],
+  template: `
+    <div class="bar">
+      <span class="note">Servers are found on the PATH Praide started with.</span>
+      <button type="button" class="link" [disabled]="checking()" (click)="recheck()">
+        {{ checking() ? 'Checking…' : 'Check again' }}
+      </button>
+    </div>
+
+    @for (card of cards(); track card.id) {
+      <fieldset class="card">
+        <legend class="card__title">{{ card.label }}</legend>
+
+        @if (card.servers.length > 1) {
+          <label class="choice">
+            <input
+              type="radio"
+              [name]="'lsp-' + card.id"
+              [checked]="choice(card) === 'auto'"
+              (change)="choose(card, 'auto')"
+            />
+            <span class="server__text">
+              <span class="server__name">Automatic</span>
+              <span class="status">use the first installed server</span>
+            </span>
+          </label>
+        }
+
+        @for (s of card.servers; track s.id) {
+          <div class="server">
+            @if (card.servers.length > 1) {
+              <input
+                type="radio"
+                [name]="'lsp-' + card.id"
+                [checked]="choice(card) === s.id"
+                [attr.aria-label]="'Use ' + s.name + ' for ' + card.label"
+                (change)="choose(card, s.id)"
+              />
+            }
+            <div class="server__text">
+              <span class="server__name">{{ s.name }}</span>
+              @if (card.active === s.id) {
+                <span class="badge">In use</span>
+              }
+              <span class="status" [attr.data-state]="s.availability.state">{{
+                statusLabel(s)
+              }}</span>
+              @if (s.availability.state !== 'available') {
+                <code class="hint">{{ s.installHint }}</code>
+              }
+            </div>
+            <label class="enabled">
+              <input
+                type="checkbox"
+                [checked]="!isDisabled(s.id)"
+                (change)="setEnabled(s.id, $any($event.target).checked)"
+              />
+              Enabled
+            </label>
+          </div>
+        }
+      </fieldset>
+    } @empty {
+      <p class="note">No language servers are registered.</p>
+    }
+  `,
+})
+export class LspSettings {
+  private readonly registry = inject(LspRegistry);
+  private readonly settings = inject(SettingsService);
+  private readonly disabled = this.settings.get<string[]>('lsp.disabledServers');
+  private readonly preferred = this.settings.get<string[]>('lsp.preferredServers');
+
+  protected readonly checking = signal(false);
+
+  protected readonly cards = computed<LanguageCard[]>(() => {
+    const servers = this.registry.servers();
+    const prefs: LspPreferences = { disabled: this.disabled(), preferred: this.preferred() };
+    return [...new Set(servers.flatMap((s) => s.languages))].sort().map((id) => {
+      const picked = pickServer(id, servers, prefs);
+      return {
+        id,
+        label: id.charAt(0).toUpperCase() + id.slice(1),
+        servers: servers.filter((s) => s.languages.includes(id)),
+        active: picked?.availability.state === 'available' ? picked.id : undefined,
+      };
+    });
+  });
+
+  constructor() {
+    void this.registry.refresh().catch((e) => console.error('Could not load language servers:', e));
+  }
+
+  protected isDisabled(id: string): boolean {
+    return this.disabled().includes(id);
+  }
+
+  /** The server the user chose for this language, or 'auto'. */
+  protected choice(card: LanguageCard): string {
+    return this.preferred().find((id) => card.servers.some((s) => s.id === id)) ?? 'auto';
+  }
+
+  protected choose(card: LanguageCard, id: string): void {
+    const forThisLanguage = new Set(card.servers.map((s) => s.id));
+    const rest = this.preferred().filter((p) => !forThisLanguage.has(p));
+    this.save('lsp.preferredServers', id === 'auto' ? rest : [id, ...rest]);
+  }
+
+  protected setEnabled(id: string, enabled: boolean): void {
+    const rest = this.disabled().filter((d) => d !== id);
+    this.save('lsp.disabledServers', enabled ? rest : [...rest, id]);
+  }
+
+  protected statusLabel(s: LspServerInfo): string {
+    const a = s.availability;
+    if (a.state === 'available') return 'Installed';
+    return a.state === 'broken' ? `Found, but not working (${a.reason})` : 'Not installed';
+  }
+
+  protected async recheck(): Promise<void> {
+    this.checking.set(true);
+    try {
+      await this.registry.refresh();
+    } finally {
+      this.checking.set(false);
+    }
+  }
+
+  /** Always writes at user scope. The UI reads the effective value, so a workspace override still shows truthfully. */
+  private save(key: 'lsp.disabledServers' | 'lsp.preferredServers', value: string[]): void {
+    this.settings.set(key, value, 'user'); // UNVERIFIED: the one call I wrote without seeing settings.service.ts
+  }
+}

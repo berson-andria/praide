@@ -1,7 +1,9 @@
 import { Injectable, effect, inject, untracked } from '@angular/core';
 import type * as Monaco from 'monaco-editor';
 import { LspClient } from './lsp-client';
-import { LSP_SERVERS, LspServerConfig } from './lsp-servers';
+import { LspServerConfig } from './lsp-servers';
+import { LspRegistry, LspServerInfo } from './lsp.registry.service';
+import { LspPreferences, pickServer, selectionMap, toConfig } from './lsp-selection';
 
 import { NodeStore } from '../../store/node.store';
 import { EditorService } from '../../../feature/editor/services/editor.service';
@@ -32,21 +34,16 @@ export class LspManager {
   private readonly failed = new Set<string>(); // servers that failed to start (e.g. not installed)
   private readonly monitor = inject(LspMonitor);
   private readonly settings = inject(SettingsService);
-  private readonly configSignatures = new Map<string, string>();
+  private readonly registry = inject(LspRegistry);
+  /** language -> the server picked for it and what it runs, as of the last check. */
+  private selection = new Map<string, { id: string; key: string }>();
 
   constructor() {
+    // The server list (availability) or the user's choices changed: restart only the servers whose pick changed.
     effect(() => {
-      const configs = LSP_SERVERS.map((server) => {
-        const config = this.configForServer(server);
-        return { id: server.id, config, signature: JSON.stringify(config) };
-      });
-      const changed = configs.filter(
-        ({ id, signature }) => this.configSignatures.get(id) !== signature,
-      );
-      for (const { id, signature } of configs) this.configSignatures.set(id, signature);
-      untracked(() => {
-        if (this.initialized) changed.forEach(({ id }) => void this.restartServer(id));
-      });
+      const servers = this.registry.servers();
+      const prefs = this.preferences();
+      untracked(() => this.applySelection(servers, prefs, this.initialized));
     });
 
     // Workspace changed -> servers have the wrong root; restart them.
@@ -61,6 +58,12 @@ export class LspManager {
   async init(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
+
+    await this.registry
+      .refresh()
+      .catch((e) => console.error('Could not load the language server list:', e));
+    // Record the picks without restarting anything: nothing has started yet.
+    this.applySelection(this.registry.servers(), this.preferences(), false);
 
     const monaco = (this.monaco = await this.editorService.load());
     monaco.editor.onDidCreateModel((m) => void this.attach(m));
@@ -174,24 +177,33 @@ export class LspManager {
   }
 
   private configForLanguage(languageId: string): LspServerConfig | undefined {
-    const server = LSP_SERVERS.find((candidate) => candidate.languages.includes(languageId));
-    if (!server) return undefined;
-    const config = this.configForServer(server);
-    return config.enabled ? config : undefined;
+    const server = pickServer(languageId, this.registry.servers(), this.preferences());
+    return server ? toConfig(server) : undefined;
   }
 
-  private configForServer(server: LspServerConfig): LspServerConfig {
-    const enabled = this.settings.get<boolean>(`lsp.${server.id}.enabled`)();
-    const configuredCommand = this.settings.get<string>(`lsp.${server.id}.commandPath`)();
-    const args = this.settings.get<string[]>(`lsp.${server.id}.args`)();
-    const command = configuredCommand || server.command;
+  private preferences(): LspPreferences {
     return {
-      ...server,
-      enabled,
-      command,
-      args: [...args],
-      npm: command === server.command ? server.npm : false,
+      disabled: this.settings.get<string[]>('lsp.disabledServers')(),
+      preferred: this.settings.get<string[]>('lsp.preferredServers')(),
     };
+  }
+
+  private applySelection(
+    servers: readonly LspServerInfo[],
+    prefs: LspPreferences,
+    restart: boolean,
+  ): void {
+    const next = selectionMap(servers, prefs);
+    const affected = new Set<string>();
+    for (const language of new Set([...this.selection.keys(), ...next.keys()])) {
+      const before = this.selection.get(language);
+      const after = next.get(language);
+      if (before?.key === after?.key) continue;
+      if (before) affected.add(before.id);
+      if (after) affected.add(after.id);
+    }
+    this.selection = next;
+    if (restart && this.monaco) affected.forEach((id) => void this.restartServer(id));
   }
 
   private async restartServer(id: string): Promise<void> {
