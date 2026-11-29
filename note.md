@@ -31,6 +31,8 @@
 - Integrate agentic ai
 - v2 priority: text editor theme
 - ignored boolean on nodes 
+- *FIXED*: Monaco diff editor, text selection not highlighted on line that differentiate the two text.
+- *FIXED* Git blame inline text issue
 
 ### PROCESSED:
 - save state after app close.*PROCESSED*
@@ -52,10 +54,15 @@
 - workspace reset after selecting
 - documentation model, for every change made, the model will update the documentation(it is not app documetion, it's functions documention). this documention will then serve as base for coding agent. It should be coupled with git.
 
-
+- complete code map
+- update the default workflow
+- create file cpabilities in SDK
+- brainstorming/planning
+- tree-sitter dict
+- lsp dict
 - Add dev container
-- Git blame inline text issue
-- *BUG*: Monaco diff editor, text selection not highlighted on line that differentiate the two text.
+
+
 
 ### ADDITIONAL TASKS
 - add restapi interaction as new functionality *LOW PRIORITY*
