@@ -247,10 +247,6 @@ export class EditorCommands {
     return this.closeTabs([id]);
   }
 
-  // closeOthers(id: string) {
-  //   return this.closeTabs(this.tabs.openTabs().filter((t) => t !== id));
-  // }
-
   closeAll() {
     return this.closeTabs(this.tabs.openTabs());
   }

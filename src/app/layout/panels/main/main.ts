@@ -298,7 +298,7 @@ export class MainPanel {
       return this.tabStore.closeTab(id);
     }
     const result = await this.command.closeTab(id);
-    this.tabStore.closeTab(id);
+    // this.tabStore.closeTab(id);
     return result;
   }
 
