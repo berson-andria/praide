@@ -12,7 +12,7 @@ import { SECTIONS, Section, SettingDef } from './settings.registry';
 import { SettingsService } from './settings.service';
 import { ModelsSettings } from './model-setting/models-settings';
 import { WorkflowSettings } from './workflow-settings/workflow-settings';
-import { LspSettings } from './language-setting/lsp-setting';
+import { LspSettings } from './lsp-settings/lsp-settings';
 
 interface Group {
   id: string;

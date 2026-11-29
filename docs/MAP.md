@@ -286,8 +286,10 @@ Last updated: 2026-11-24
 │   │   │   │   ├── search.service.ts
 │   │   │   │   └── search.ts
 │   │   │   ├── setting/
-│   │   │   │   ├── language-setting/
-│   │   │   │   │   └── lsp-setting.ts
+│   │   │   │   ├── lsp-settings/
+│   │   │   │   │   ├── lsp-settings.html
+│   │   │   │   │   ├── lsp-settings.scss
+│   │   │   │   │   └── lsp-settings.ts
 │   │   │   │   ├── model-setting/
 │   │   │   │   │   ├── model-entry.model.ts
 │   │   │   │   │   ├── models-settings.html

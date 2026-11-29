@@ -44,7 +44,6 @@ export const SECTIONS: Section[] = [
   { id: 'codemap', label: 'Code Map', order: 6 },
   { id: 'tasks', label: 'Tasks', order: 7 },
   { id: 'agents', label: 'Agents', order: 8 },
-  { id: 'trust', label: 'Trust', order: 9 },
   { id: 'diagnostics', label: 'Diagnostics', order: 10 },
 ];
 
