@@ -66,7 +66,7 @@ export class LspPrompt {
 
     const data: MissingServerDialogData = { languageId, serverIds: candidates.map((s) => s.id) };
     const { MissingServerDialog } = await import('./missing-server-dialog');
-    const ref = this.dialog.open<'installed' | undefined>(MissingServerDialog, {
+    const ref = this.dialog.open<'installed' | 'installing' | undefined>(MissingServerDialog, {
       title: `No language server for ${languageLabel(languageId)}`,
       data,
       width: 'min(520px, 92vw)',

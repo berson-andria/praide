@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { OutputLevel } from '../../../feature/output/output.model';
 import { OutputService } from '../../../feature/output/output.service';
+import { NoticeManager, NoticeTask } from '../notification/notification.service';
 import { LspPrompt } from './lsp-prompt.service';
 import { LspRegistry } from './lsp.registry.service';
 
@@ -40,15 +41,20 @@ export interface UninstallHooks {
 
 /**
  * Installs language servers into Praide's own folder and tracks it. It is not tied to any dialog or
- * page: an install keeps running if the screen that started it closes, and every screen can show it.
- * Progress is also written to the Language Servers channel of the Output panel.
+ * page: an install keeps running if the screen that started it closes. Everyone sees it:
+ *   - a notice at the bottom right (progress, Cancel; it cannot be closed, and ends in "installed",
+ *     or an error with "Try again"),
+ *   - the Settings page, and
+ *   - the Language Servers channel of the Output panel.
  */
 @Injectable({ providedIn: 'root' })
 export class LspInstall {
   private readonly registry = inject(LspRegistry);
   private readonly output = inject(OutputService);
+  private readonly notices = inject(NoticeManager);
   private readonly prompt = inject(LspPrompt);
   private readonly _state = signal<Record<string, InstallState>>({});
+  private readonly tasks = new Map<string, NoticeTask>();
 
   /** Set by `LspManager.init()`. */
   hooks?: UninstallHooks;
@@ -69,6 +75,13 @@ export class LspInstall {
     if (this.isRunning(id)) return false;
     const name = this.registry.byId(id)?.name ?? id;
 
+    const task = this.notices.task({
+      title: `Installing ${name}`,
+      text: 'Starting…',
+      action: { label: 'Cancel', run: () => void this.cancel(id) },
+    });
+    this.tasks.set(id, task);
+
     const channel = new Channel<InstallProgress>();
     let finished = false; // a late progress message must not revive a finished install
     let lastPhase: InstallPhase | null = null;
@@ -76,6 +89,10 @@ export class LspInstall {
     channel.onmessage = (progress) => {
       if (finished) return;
       this.set(id, { status: 'running', progress });
+      task.update({
+        text: progress.message,
+        progress: progress.total ? progress.done / progress.total : null,
+      });
       if (progress.phase !== lastPhase) {
         lastPhase = progress.phase;
         if (progress.phase !== 'done') this.log('info', `${name}: ${progress.message}`);
@@ -97,6 +114,7 @@ export class LspInstall {
       finished = true;
       this.clear(id);
       await this.registry.check([id], true).catch(() => undefined);
+      task.done(`${name} installed`);
       this.log('info', `${name}: installed`);
       return true;
     } catch (error) {
@@ -104,17 +122,23 @@ export class LspInstall {
       const message = typeof error === 'string' ? error : 'Could not install the language server.';
       if (message === CANCELLED) {
         this.clear(id);
+        task.close();
         this.log('info', `${name}: install cancelled`);
       } else {
         this.set(id, { status: 'failed', error: message });
+        task.fail(message, { label: 'Try again', run: () => void this.install(id) });
         this.log('error', `${name}: install failed. ${message}`);
       }
       return false;
+    } finally {
+      this.tasks.delete(id);
     }
   }
 
   /** Asks a running install to stop. It stops at its next step and cleans up after itself. */
   async cancel(id: string): Promise<void> {
+    // The button goes away at once; the notice ends when Rust reports the install stopped.
+    this.tasks.get(id)?.update({ text: 'Cancelling…', action: null });
     await invoke('lsp_install_cancel', { serverId: id }).catch(() => undefined);
   }
 

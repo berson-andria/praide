@@ -20,9 +20,13 @@ export interface MissingServerDialogData {
   serverIds: string[];
 }
 
+/** `installing`: the install was started and carries on in the background, shown as a notice. */
+export type MissingServerDialogResult = 'installed' | 'installing' | undefined;
+
 /**
- * No language server can run for a language. Pick one and install it. The install runs in the
- * background: closing this dialog does not stop it, and it finishes by itself.
+ * No language server can run for a language. Pick one and install it. This dialog only decides: the
+ * install starts and the dialog closes at once, so nothing is blocked. Progress is a notice at the
+ * bottom right (with Cancel), and the server starts by itself when the install finishes.
  */
 @Component({
   selector: 'app-missing-server-dialog',
@@ -41,11 +45,8 @@ export interface MissingServerDialogData {
       .status[data-state='broken'] { color: var(--color-error-fg); }
       .manual { margin-top: var(--space-8); }
       .manual code { display: block; margin-top: var(--space-4); }
-      .progress { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-10); }
-      .progress progress { flex: 1; height: 6px; accent-color: var(--color-action); }
       .link { background: none; border: 0; padding: 0; color: var(--color-action); cursor: pointer; font: inherit; }
       .link:disabled { opacity: 0.5; cursor: default; }
-      .error { margin-top: var(--space-8); color: var(--color-error-fg); }
       .dont { display: flex; align-items: center; gap: var(--space-4); margin-right: auto; }
       .dont input { accent-color: var(--color-action); }
     `,
@@ -53,7 +54,7 @@ export interface MissingServerDialogData {
   template: `
     <p class="intro">
       A language server adds completion, error checking and go-to-definition for {{ label }} files.
-      Install one to turn them on.
+      Install one to turn them on. It installs in the background, so you can keep working.
     </p>
 
     <div class="choices" role="radiogroup" [attr.aria-label]="'Language server for ' + label">
@@ -64,7 +65,6 @@ export interface MissingServerDialogData {
               type="radio"
               name="server"
               [checked]="selected() === s.id"
-              [disabled]="installing()"
               (change)="selected.set(s.id)"
             />
           }
@@ -95,22 +95,6 @@ export interface MissingServerDialogData {
       }
     }
 
-    @if (progress(); as p) {
-      <div class="progress" aria-live="polite">
-        <progress
-          [attr.max]="p.total"
-          [attr.value]="p.total ? p.done : null"
-          [attr.aria-label]="'Installing ' + (current()?.name ?? 'the language server')"
-        ></progress>
-        <span class="status">{{ p.message }}</span>
-        <button type="button" class="link" (click)="cancel()">Cancel</button>
-      </div>
-    }
-
-    @if (error(); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
-
     <div class="actions">
       <label class="dont">
         <input
@@ -120,17 +104,15 @@ export interface MissingServerDialogData {
         />
         <span class="hint">Don’t ask again for {{ label }}</span>
       </label>
-      <button type="button" class="btn-primary" (click)="close()">
-        {{ installing() ? 'Continue in background' : 'Not now' }}
-      </button>
+      <button type="button" class="btn-primary" (click)="close()">Not now</button>
       <button type="button" class="btn-action" [disabled]="!canInstall()" (click)="install()">
-        {{ error() ? 'Try again' : 'Install' }}
+        {{ installing() ? 'Installing…' : 'Install' }}
       </button>
     </div>
   `,
 })
 export class MissingServerDialog {
-  private readonly ref = inject<DialogRef<'installed' | undefined>>(DialogRef);
+  private readonly ref = inject<DialogRef<MissingServerDialogResult>>(DialogRef);
   private readonly rawData = inject(DIALOG_DATA, { optional: true }) as
     | { childData?: MissingServerDialogData }
     | MissingServerDialogData
@@ -158,23 +140,14 @@ export class MissingServerDialog {
   protected readonly selected = signal(this.initialChoice());
 
   protected readonly current = computed(() => this.servers().find((s) => s.id === this.selected()));
+  /** Already being installed (started from Settings, say): do not start it twice. */
   protected readonly installing = computed(() => this.installer.isRunning(this.selected()));
   protected readonly canInstall = computed(() => !!this.current()?.install && !this.installing());
-
-  protected readonly progress = computed(() => {
-    const state = this.installer.stateOf(this.selected());
-    return state?.status === 'running' ? state.progress : null;
-  });
-
-  protected readonly error = computed(() => {
-    const state = this.installer.stateOf(this.selected());
-    return state?.status === 'failed' ? state.error : null;
-  });
 
   private closed = false;
 
   constructor() {
-    // Close by itself once a server for this language can run: installed here, or by hand and re-checked.
+    // Close by itself once a server for this language can run: installed by hand and re-checked.
     effect(() => {
       const ready = this.data.serverIds.some(
         (id) => this.registry.availability()[id]?.state === 'available',
@@ -195,13 +168,10 @@ export class MissingServerDialog {
     return installNeeds(s);
   }
 
-  /** Starts the install and returns at once: the dialog shows it, and so do Settings and the Output panel. */
+  /** Starts the install and closes at once: the notice at the bottom right shows it from here. */
   protected install(): void {
     void this.installer.install(this.selected());
-  }
-
-  protected cancel(): void {
-    void this.installer.cancel(this.selected());
+    this.finish('installing');
   }
 
   protected async recheck(): Promise<void> {
@@ -213,12 +183,11 @@ export class MissingServerDialog {
     }
   }
 
-  /** "Not now" and "Continue in background". An install in progress keeps running. */
   protected close(): void {
     this.finish(undefined);
   }
 
-  private finish(result: 'installed' | undefined): void {
+  private finish(result: MissingServerDialogResult): void {
     if (this.closed) return;
     this.closed = true;
     if (this.dontAsk()) {

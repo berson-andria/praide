@@ -87,10 +87,7 @@ export class NoticeManager {
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
 
   readonly notices = signal<Notice[]>([]);
-  readonly latest = computed<Notice | null>(() => {
-    const list = this.notices();
-    return list.length ? list[list.length - 1] : null;
-  });
+  readonly latest = computed<Notice | null>(() => this.notices().at(-1) ?? null);
 
   /**
    * Shows the error from a failed outcome, or `success` (auto-dismissed) when it worked.
@@ -199,10 +196,7 @@ export class NoticeManager {
 
   private schedule(id: number, ms: number): void {
     clearTimeout(this.timers.get(id));
-    this.timers.set(
-      id,
-      setTimeout(() => this.dismiss(id), ms),
-    );
+    this.timers.set(id, setTimeout(() => this.dismiss(id), ms));
   }
 }
 
