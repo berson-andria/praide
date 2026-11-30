@@ -21,6 +21,7 @@ import { LayoutService, Toolkit } from '../../core/services/layout.service';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   lucideAlertTriangle,
+  lucideBell,
   lucideBraces,
   lucideChevronDown,
   lucideChevronRight,
@@ -99,6 +100,7 @@ import { LspBridgeService } from '../../core/services/lsp/lsp-bridge.service';
       lucideX,
       lucideWorkflow,
       lucideMessagesSquare,
+      lucideBell,
     }),
   ],
 })

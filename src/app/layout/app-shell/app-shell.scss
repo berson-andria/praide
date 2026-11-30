@@ -43,6 +43,11 @@
 }
 .title-bar__end {
   justify-content: flex-end;
+  .btn-group{
+    display: flex;
+    flex-direction: row;
+    gap: var(--space-6);
+  }
 }
 
 .title-bar__menu {

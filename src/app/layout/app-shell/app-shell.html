@@ -170,14 +170,20 @@
   </div>
 
   <div class="title-bar__end" data-tauri-drag-region>
-    <button
-      class="icon-btn"
-      type="button"
-      aria-label="Settings"
-      (click)="layoutService.openSettingDialog()"
-    >
-      <ng-icon name="lucideSettings2" />
-    </button>
+    <div class="btn-group">
+      <button class="icon-btn" type="button" aria-label="Notification">
+        <ng-icon name="lucideBell" />
+      </button>
+
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Settings"
+        (click)="layoutService.openSettingDialog()"
+      >
+        <ng-icon name="lucideSettings2" />
+      </button>
+    </div>
 
     <div class="title-bar__window-controls">
       <button
