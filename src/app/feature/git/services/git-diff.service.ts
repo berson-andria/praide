@@ -1,7 +1,12 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { NodeStore } from '../../../core/store/node.store';
 import { EditorCommands } from '../../editor/editor.commands';
-import { DiffRequestInput, DiffSideInput, DiffSide } from '../../editor/features/diff-tab';
+import {
+  DiffRequestInput,
+  DiffSideInput,
+  DiffSide,
+  diffTabId,
+} from '../../editor/features/diff-tab';
 import { GitFileStatus } from '../parser/status.parser';
 import { ChangedPath } from '../parser/git-types';
 import { GitService } from './git.service';
@@ -26,14 +31,11 @@ export class GitDiffService {
    * Opens a diff tab for any two sides (HEAD, index, a commit, the working file, nothing).
    * Returns an error message to show, or null.
    */
-  async open(request: DiffRequestInput): Promise<string | null> {
-    const original = await this.resolve(request.original);
-    const modified = await this.resolve(request.modified);
-    if ('error' in original) return original.error;
-    if ('error' in modified) return modified.error;
-
-    this.tabs.openDiff({ original, modified });
-    return null;
+  async open(
+    request: DiffRequestInput,
+    options: { preview?: boolean } = {},
+  ): Promise<string | null> {
+    return this.openResolved(request, options.preview ?? false);
   }
 
   /**
@@ -58,17 +60,34 @@ export class GitDiffService {
    * unstaged changes appears in both lists, and each row must open its own diff.
    * Staged list: HEAD -> index. Unstaged list: index -> working file (the only editable one).
    */
-  async openChange(change: GitFileStatus, mode: GitDiffMode): Promise<string | null> {
+  async openChange(
+    change: GitFileStatus,
+    mode: GitDiffMode,
+    options: { preview?: boolean; focus?: boolean } = {},
+  ): Promise<string | null> {
     const path = this.git.absolutePathOf(change.path);
     if (!path) return `${change.path} is outside the repository.`;
 
     if (change.kind === 'untracked' || change.kind === 'conflicted') {
-      const id = await this.commands.openPath(path);
+      const id = await this.commands.openPath(path, options);
       return id ? null : `Could not find ${change.path} in the workspace.`;
     }
-    return this.open(this.requestForChange(change, path, mode));
+    const request = this.requestForChange(change, path, mode);
+    return this.openResolved(request, options.preview ?? false);
   }
+  private async openResolved(request: DiffRequestInput, preview: boolean): Promise<string | null> {
+    const original = await this.resolve(request.original);
+    const modified = await this.resolve(request.modified);
+    if ('error' in original) return original.error;
+    if ('error' in modified) return modified.error;
 
+    if (preview) this.tabs.openPreviewDiff({ original, modified });
+    else {
+      this.tabs.pin(diffTabId({ original, modified }));
+      this.tabs.openDiff({ original, modified });
+    }
+    return null;
+  }
   private requestForChange(
     change: GitFileStatus,
     path: string,

@@ -87,7 +87,9 @@
   height: var(--space-32);
   color: var(--color-text-secondary);
 }
-
+.tab.is-preview span {
+  font-style: italic;
+}
 .opened-tabs.highlight-dirty {
   .tab:not(.is-dirty):not(.cdk-drag-placeholder) {
     opacity: 0.45;

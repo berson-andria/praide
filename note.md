@@ -37,7 +37,8 @@
 - highlight unsaved file.
 - save state after app close.
 - add git graph
-
+- add temp opened tab
+- lsp dict [temp list only]
 
 ### PROCESSED:
 - add lsp installation process
@@ -62,12 +63,16 @@
 - create file capabilities in SDK
 - brainstorming and planning chat
 - persist chat data
-- tree-sitter dict
-- lsp dict
+- tree-sitter grammar dict
+
 - update notification design.
 - remove unnecessary notification
+- notification dialog- inflight and persistant notification
+- auto delete notification if concern is resolved
 - add loader
-- add temp opened tab
+
+- identify error type=> message or simple notification
+- update shortcut, example: delete key should delete note if focus is on note. 
 
 
 ### ADDITIONAL TASKS

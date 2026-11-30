@@ -101,7 +101,12 @@
               <div class="files-head">{{ d.files.length }} files</div>
               <div class="files-list scrolling-el">
                 @for (file of d.files; track file.path) {
-                  <button type="button" class="file" (click)="openDiff(c.hash, file)">
+                  <button
+                    type="button"
+                    class="file"
+                    (click)="openDiff(c.hash, file, true)"
+                    (dblclick)="openDiff(c.hash, file, false)"
+                  >
                     <file-icon [name]="fileName(file.path)" [type]="'file'" class="file-icon" />
                     <span class="label">
                       <span class="file-name">{{ fileName(file.path) }}</span>

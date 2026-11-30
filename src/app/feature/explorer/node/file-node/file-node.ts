@@ -9,6 +9,7 @@ import { EditorCommands } from '../../../editor/editor.commands';
 import { EditorService } from '../../../editor/services/editor.service';
 import { FileIcon } from '../../../../shared/components/file-icon';
 import { GitService } from '../../../git/services/git.service';
+import { TabStore } from '../../../../core/store/tab.store';
 
 @Component({
   selector: 'file-node',
@@ -19,6 +20,7 @@ import { GitService } from '../../../git/services/git.service';
 export class FileNode {
   protected readonly nodeStore = inject(NodeStore);
   protected readonly commands = inject(EditorCommands);
+  private readonly tabStore = inject(TabStore);
   protected readonly editorService = inject(EditorService);
   protected readonly git = inject(GitService);
 
@@ -52,19 +54,10 @@ export class FileNode {
     if (event.ctrlKey || event.metaKey) return this.nodeStore.selectNode(this.nodeId(), 'toggle');
     if (event.shiftKey) return this.nodeStore.selectNode(this.nodeId(), 'range');
     this.nodeStore.selectNode(this.nodeId(), 'single');
-    void this.openFile();
+    void this.commands.openFile(this.nodeId(), { preview: true, focus: false });
   }
 
   onDoubleClick() {
-    // void this.openFile();
-  }
-
-  async openFile() {
-    const id = this.nodeId();
-    if (!this.fetched && !this.editorService.hasModel(id)) {
-      await this.nodeStore.fetchFileContent(id);
-      this.fetched = true;
-    }
-    this.commands.openFile(id);
+    void this.commands.openFile(this.nodeId(), { preview: false, focus: true });
   }
 }

@@ -20,6 +20,8 @@
             [class.is-dirty]="tab.dirty"
             [class.is-diff]="tab.kind === 'diff'"
             [attr.data-tab-id]="tab.id"
+            [class.is-preview]="tab.preview"
+            (dblclick)="pinTab(tab.id)"
             cdkDrag
             cdkDragLockAxis="x"
             [title]="tab.tooltip"

@@ -1,7 +1,7 @@
 // Imports: effect, inject, Injectable, InjectionToken, untracked; TabStore; EditorService, fileTabOwner;
 // WrokspaceNodeStore; getMonacoLanguage; InlineCreationMode.
 
-import { Injectable, inject, effect, untracked } from '@angular/core';
+import { Injectable, inject, effect, untracked, signal } from '@angular/core';
 import { InlineCreationMode } from '../../core/store/node.state';
 import { NodeStore } from '../../core/store/node.store';
 import { getMonacoLanguage } from '../../shared/utils/node.utils';
@@ -34,6 +34,10 @@ export class EditorCommands {
   private readonly projectHistory = inject(ProjectHistoryService);
   private readonly autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private windowSaveTimer?: ReturnType<typeof setTimeout>;
+
+  private skipFocusFor: string | null = null;
+  readonly #focusRequest = signal(0);
+  readonly focusRequest = this.#focusRequest.asReadonly();
   // private readonly terminalService = inject(TerminalService);
 
   constructor() {
@@ -154,20 +158,45 @@ export class EditorCommands {
 
   // ───────────── open ─────────────
 
-  async openFile(id: string): Promise<void> {
+  async openFile(id: string, options: { preview?: boolean; focus?: boolean } = {}): Promise<void> {
+    const { preview = false, focus = true } = options;
     if (!this.editor.hasModel(id)) {
-      await this.nodes.fetchFileContent(id); // the model is built from node.content, so load it first
+      await this.nodes.fetchFileContent(id);
     }
-    this.tabs.openFile(id);
+    const alreadyActive = this.tabs.activeTabId() === id;
+    // Only arm the skip if the tab will actually change; otherwise the flag would leak.
+    if (!focus && !alreadyActive) this.skipFocusFor = id;
+    if (preview) this.tabs.openPreviewFile(id);
+    else {
+      this.tabs.pin(id);
+      this.tabs.openFile(id);
+      this.focusActiveEditor();
+    }
     this.nodes.setActiveNode(id);
+    if (focus && alreadyActive) this.focusActiveEditor(); // the show() effect won't re-run
+  }
+
+  /** Read once by CodeEditor.show(): true means "don't steal focus for this tab switch". */
+  consumeSkipFocus(tabId: string): boolean {
+    const skip = this.skipFocusFor === tabId;
+    this.skipFocusFor = null;
+    return skip;
+  }
+
+  focusActiveEditor(): void {
+    if (this.tabs.activeTabType() === 'CodeEditor' || this.tabs.activeTabType() === 'DiffEditor')
+      this.#focusRequest.update((v) => v + 1);
   }
 
   /** Opens the file at `path` (loading the folders on the way). Returns its id, or null if it isn't in the workspace. */
-  async openPath(path: string): Promise<string | null> {
+  async openPath(
+    path: string,
+    options: { preview?: boolean; focus?: boolean } = {},
+  ): Promise<string | null> {
     const id = await this.nodes.resolveFileId(path);
     if (!id) return null;
     this.nodes.revealInExplorer(id);
-    await this.openFile(id);
+    await this.openFile(id, options);
     return id;
   }
 

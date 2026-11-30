@@ -50,8 +50,8 @@ export class WorkspaceStateService {
       const loading = this.nodes.isWorkspaceLoading();
       const explorerUiState = this.nodes.explorerUiState();
       const nodes = this.nodes.nodes();
-      const openedTabs = this.tabs.openedTabs();
-      const focusHistory = this.tabs.focusHistory();
+      const openedTabs = this.tabs.persistableTabs();
+      const focusHistory = this.tabs.persistableFocusHistory();
       const diffTabs = this.tabs.diffTabs();
       if (!rootPath || loading || !this.saveEnabled()) return;
       this.git.setup(rootPath);
@@ -289,8 +289,8 @@ export class WorkspaceStateService {
       rootPath,
       this.nodes.explorerUiState(),
       this.nodes.nodes(),
-      this.tabs.openedTabs(),
-      this.tabs.focusHistory(),
+      this.tabs.persistableTabs(),
+      this.tabs.persistableFocusHistory(),
       this.tabs.diffTabs(),
     );
   }

@@ -42,6 +42,7 @@ interface TabView {
   active: boolean;
   iconFileName?: string;
   tooltip: string;
+  preview?: boolean;
 }
 
 @Component({
@@ -104,6 +105,7 @@ export class MainPanel {
                   original.path !== modified.path
                     ? `${original.path} → ${modified.path}`
                     : modified.path,
+                preview: this.tabStore.isPreview(id),
               },
             ];
           }
@@ -117,6 +119,7 @@ export class MainPanel {
               dirty: this.tabStore.isDirty(id),
               active: id === active,
               tooltip: label,
+              preview: this.tabStore.isPreview(id),
             },
           ];
         }
@@ -133,6 +136,7 @@ export class MainPanel {
               dirty: this.tabStore.isDirty(id),
               active: id === active,
               tooltip: node?.path ?? label,
+              preview: this.tabStore.isPreview(id),
             },
           ];
         }
@@ -284,8 +288,14 @@ export class MainPanel {
     container.scrollTo({ left, behavior: 'smooth' });
   }
 
+  pinTab(id: string) {
+    this.tabStore.pin(id);
+    this.command.focusActiveEditor();
+  }
+
   openTab(id: string) {
-    this.tabStore.activate(id); // handles all kinds
+    this.tabStore.activate(id);
+    this.command.focusActiveEditor();
     if (this.nodeStore.nodes()[id]) {
       this.nodeStore.selectNode(id, 'single');
     }

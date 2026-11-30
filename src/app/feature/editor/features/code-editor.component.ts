@@ -89,6 +89,16 @@ export class CodeEditor {
         }
       });
     });
+    let lastFocusRequest = this.commands.focusRequest();
+    effect(() => {
+      const handle = this.handle();
+      const request = this.commands.focusRequest();
+      if (!handle || request === lastFocusRequest) return;
+      lastFocusRequest = request;
+      untracked(() => {
+        if (this.shownTabId) handle.focus();
+      });
+    });
 
     // The editor itself is disposed by the service (it was given our DestroyRef).
     this.destroyRef.onDestroy(() => {
@@ -121,13 +131,13 @@ export class CodeEditor {
   }
 
   private show(handle: Handle, tabId: string | null): void {
-    // A diff tab (or no tab) has no file model here, so the editor shows nothing.
+    const skipFocus = tabId ? this.commands.consumeSkipFocus(tabId) : false;
     const model = tabId ? this.sources.acquireFile(fileTabOwner(tabId), tabId) : null;
     if (tabId && model) this.modelsHeld.add(tabId);
 
     this.shownTabId = model ? tabId : null;
     handle.show(this.shownTabId);
-    if (this.shownTabId) handle.focus();
+    if (this.shownTabId && !skipFocus) handle.focus();
 
     // The status bar follows the editor.
     if (!tabId) this.monitoringService.resetEditorData();

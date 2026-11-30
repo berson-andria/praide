@@ -501,7 +501,11 @@
               </div>
               @if (stagedOpen) {
                 @for (file of stagedFiles(); track file.path) {
-                  <div class="file" (click)="openDiff(file)">
+                  <div
+                    class="file"
+                    (click)="openDiff(file)"
+                    (dblclick)="openDiff(file, false, true)"
+                  >
                     <file-icon [name]="getFileNameFromPath(file.path)" [type]="'file'" />
                     <div class="label">
                       <span class="file-name">{{ getFileNameFromPath(file.path) }}</span>
@@ -599,7 +603,11 @@
               </div>
               @if (ChangesOpen) {
                 @for (file of changedFiles(); track file.path) {
-                  <div class="file" (click)="openDiff(file)">
+                  <div
+                    class="file"
+                    (click)="openDiff(file)"
+                    (dblclick)="openDiff(file, false, true)"
+                  >
                     <file-icon
                       [name]="getFileNameFromPath(file.path)"
                       [type]="'file'"

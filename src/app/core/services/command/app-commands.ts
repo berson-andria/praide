@@ -33,8 +33,10 @@ export function registerAppCommands(): void {
       }
       return;
     } else {
-      if (!tabStore.isDirty(id)) return;
-      return await editorCommand.saveFile(id);
+      tabStore.pin(id);
+      const saved = tabStore.isDirty(id) ? await editorCommand.saveFile(id) : undefined;
+      editorCommand.focusActiveEditor();
+      return saved;
     }
   });
   commands.register('file.saveAll', () => editorCommand.saveAll());

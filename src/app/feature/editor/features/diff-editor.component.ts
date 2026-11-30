@@ -17,6 +17,7 @@ import { EditorService } from '../services/editor.service';
 import { ModelSourceService } from '../services/model-source.service';
 import { DiffSide } from './diff-tab';
 import { TabStore } from '../../../core/store/tab.store';
+import { MonitoringService } from '../../../core/services/monitoring.service';
 
 type DiffHandle = NonNullable<Awaited<ReturnType<EditorService['mountDiffEditor']>>>;
 
@@ -69,10 +70,12 @@ export class DiffEditor {
   private readonly commands = inject(EditorCommands);
   private readonly sources = inject(ModelSourceService);
   private readonly editorService = inject(EditorService);
+  private readonly monitoringService = inject(MonitoringService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly diffHost = viewChild.required<ElementRef<HTMLElement>>('host');
 
   private readonly handle = signal<DiffHandle | null>(null);
+  private shownTabId: string | null = null;
 
   private readonly held = new Map<string, DiffSide[]>();
 
@@ -114,6 +117,17 @@ export class DiffEditor {
       });
     });
 
+    let lastFocusRequest = this.commands.focusRequest();
+    effect(() => {
+      const handle = this.handle();
+      const request = this.commands.focusRequest();
+      if (!handle || request === lastFocusRequest) return;
+      lastFocusRequest = request;
+      untracked(() => {
+        if (this.shownTabId) handle.focus();
+      });
+    });
+
     this.destroyRef.onDestroy(() => {
       this.resizeObserver?.disconnect();
       cancelAnimationFrame(this.layoutFrame);
@@ -143,6 +157,7 @@ export class DiffEditor {
   private async show(handle: DiffHandle, tabId: string | null): Promise<void> {
     const run = ++this.run;
     const tab = tabId ? this.tabs.diffTabs()[tabId] : undefined;
+    const skipFocus = tabId ? this.commands.consumeSkipFocus(tabId) : false;
     if (!tab) {
       this.editableFileId = null;
       this.message.set(null);
@@ -173,6 +188,15 @@ export class DiffEditor {
     const editable = modified.kind === 'worktree';
     this.editableFileId = editable ? modified.fileId : null;
     handle.show(tab.id, originalModel, modifiedModel, editable);
+    if (this.shownTabId && !skipFocus) handle.focus();
+
+    // The status bar follows the editor.
+    if (!tabId) this.monitoringService.resetEditorData();
+    else if (originalModel) {
+      this.monitoringService.updateLanguage(
+        this.editorService.getModel(tabId)?.getLanguageId() ?? 'Plaintext',
+      );
+    }
   }
 
   private releaseHeld(tabId: string): void {
