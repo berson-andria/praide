@@ -113,10 +113,12 @@ left retryable. [src/app/core/store/node.store.ts:316]
 2. **Expand folder:** folder click -> `toggleFolderExpansion` then
   `fetchFolderContents` -> `read_directory_content(path)` -> Rust scan -> patch
   children/UI state. [src/app/core/store/node.store.ts:284]
-3. **Open file:** file row -> `fetchFileContent` if needed -> Tauri
-  `read_text_file` -> patch file content -> `EditorCommands.openFile` creates
-  tab/editor model. [src/app/core/store/node.store.ts:316]
-  [src/app/feature/explorer/node/file-node/file-node.ts:47]
+3. **Open file:** file row single-click -> `fetchFileContent` if needed ->
+  Tauri `read_text_file` -> patch file content -> `EditorCommands.openFile(id, { preview: true, focus: false })`
+  opens preview tab without focusing editor; double-click calls `openFile(id, { preview: false, focus: true })`
+  pinning the tab and focusing Monaco. [src/app/core/store/node.store.ts:316]
+  [src/app/feature/explorer/node/file-node/file-node.ts:52]
+  [src/app/feature/explorer/node/file-node/file-node.ts:60]
 4. **Save file:** editor/command -> `NodeStore.writeFile` ->
   plugin-FS `writeTextFile` -> `setContent` -> tab dirty state update.
   [src/app/core/store/node.store.ts:332]

@@ -69,7 +69,12 @@ There is no Git store in `src/app/core/store`; Git state is a service-level sign
 
 `GitAskpassService` queues askpass dialogs and sends the result back through `askpass_answer`. `src/app/feature/git/services/git-askpass.service.ts:24-49`.
 
-`GitDiffService.open(...)`/`openChange(...)` constructs diff sides for the editor and uses `GitService.absolutePathOf`; it does not read file text directly. `src/app/feature/git/services/git-diff.service.ts:17-65`.
+`GitDiffService.open(request, options?: { preview?: boolean })`/`openChange(change, mode, options?: { preview?: boolean; focus?: boolean })` constructs diff sides for the editor and uses `GitService.absolutePathOf`; it does not read file text directly. `open` defaults to `preview: false`; when `preview` is true it calls `TabStore.openPreviewDiff`, and when false it calls `TabStore.pin` and `TabStore.openDiff`. `openChange` forwards both `preview` and `focus` to `EditorCommands.openPath` for untracked and conflicted files; for all other changes it constructs the diff request and passes `preview` to `openResolved`, ignoring `focus`. `src/app/feature/git/services/git-diff.service.ts:34-90`.
+
+UI preview vs permanent diff actions:
+- **Git Changes panel** (`src/app/feature/git/features/changes/git-changes.html:504`, `606`): single-clicking a staged or unstaged row calls `openDiff(file)` (`preview: true, focus: false`), opening in the single preview slot. Double-clicking calls `openDiff(file, false, true)` (`preview: false, focus: true`), pinning the tab as a normal diff. Conflict rows have only a single-click handler opening a preview file. The "Stage file" icon button calls `EditorCommands.openPath` (permanent tab).
+- **Git Graph** (`src/app/feature/git/features/graph/graph.html:107`): in commit details, single-clicking a file calls `openDiff(hash, file, true)` (preview diff), and double-clicking calls `openDiff(hash, file, false)` (normal pinned diff).
+- **Git Stash** (`src/app/feature/git/features/stash/stash.ts:73`): in stash files, single-clicking calls `openDiff(file)` (`preview: true` default), and double-clicking calls `openDiff(file, false)` (normal pinned diff).
 
 `GitBlameService.isEligible(...)` and `blame(...)` enforce editor limits and call `GitService.blame(...)`; `repoVersion` follows `statusVersion`. `src/app/feature/git/services/git-blame.service.ts:20-52`.
 
@@ -105,6 +110,7 @@ The helper and server are in `src-tauri/src/commands/askpass.rs:38-127` and `153
 
 ## 6. Gaps
 
+- `GitDiffService.openChange` accepts `{ preview?, focus? }`, but ignores `focus` for diffs: `openResolved` does not accept a focus option and only untracked/conflicted file fallbacks receive it. `src/app/feature/git/services/git-diff.service.ts:63-77`.
 - No Rust Git service exists, so the command module owns allowlist, process, timeout, and environment policy.
 - No Git Tauri event exists for status changes; status is refreshed by `fsEvents$` and workspace effects, not an authoritative Git event. `src/app/feature/git/services/git.service.ts:157-163`.
 - `GitService.saveCredentials` invokes `git credential reject/approve`, but Rust `ALLOWED_SUBCOMMANDS` does not contain `credential`. This is unverified end to end. `src/app/feature/git/services/git.service.ts:630-642`; `src-tauri/src/commands/git.rs:24-44`.

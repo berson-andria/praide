@@ -91,9 +91,13 @@ Stores/signals:
 - `ProjectHistoryService.history()` exposes the snapshot.
 - `NodeStore` owns `rootPath`, folder nodes, loading state
   (`src/app/core/store/node.store.ts:161-184`).
-- `TabStore` owns open tabs and restore/focus state
-  (`src/app/core/services/workspace-state.service.ts:25-31`,
-  `src/app/core/services/workspace-state.service.ts:91-125`).
+- `TabStore` owns open tabs, preview state, and restore/focus state;
+  `WorkspaceStateService` serializes only `persistableTabs()` and
+  `persistableFocusHistory()`, explicitly excluding the active preview tab
+  (`previewTabId`) and its `diffTabs` request entry from `.praide/cache/workspace.json`
+  (`src/app/core/services/workspace-state.service.ts:53-66`,
+  `src/app/core/services/workspace-state.service.ts:288-295`,
+  `src/app/core/store/tab.store.ts:85-86`).
 - `TaskStore` and `NoteStore` are caches cleared/refilled during workspace open
   (`src/app/core/services/tauri/work-sync.service.ts:85-115`).
 

@@ -97,8 +97,15 @@ results; there is no shared structured error type.
 - **Expand folder:** folder click -> `toggleFolder()` -> `toggleFolderExpansion`
   -> `_loadFolder` -> `readDirectoryContents` -> Rust directory read ->
   Rust scan -> patch `nodes`/folder `children`.
-- **Open file:** file click -> `fetchFileContent(id)` -> Rust file read ->
-  patch file `content` -> `EditorCommands.openFile`.
+- **Open file (tree click vs double-click):**
+  - Single-click (`FileNode.onClick`, [file-node.ts](../../src/app/feature/explorer/node/file-node/file-node.ts:52)):
+    when not renaming and without selection modifiers (Ctrl/Cmd, Shift), selects the node
+    (`selectNode(id, 'single')`) and calls `EditorCommands.openFile(id, { preview: true, focus: false })`.
+    This opens the file in the single preview slot (replacing a clean preview in place) and skips
+    focusing the editor so keyboard focus remains in the explorer tree.
+  - Double-click (`FileNode.onDoubleClick`, [file-node.ts](../../src/app/feature/explorer/node/file-node/file-node.ts:60)):
+    calls `EditorCommands.openFile(id, { preview: false, focus: true })`. This pins any existing
+    preview tab via `TabStore.pin(id)`, opens it as a permanent tab, and focuses the Monaco editor.
 - **Create/rename/delete/move/copy:** component/store action -> `NodeStore`
   mutation method -> plugin-fs or the Rust node-creation command -> immediate `patchState`
   (`create`) / `applyRenamed/Removed/Created` -> watcher may repeat but state is

@@ -1,6 +1,6 @@
 # Praide module map
 
-Last updated: 2026-11-24
+Last updated: 2026-11-30
 
 <!-- TREE:START -->
 ```text
@@ -15,6 +15,7 @@ Last updated: 2026-11-24
 │   │   ├── lsp.md
 │   │   ├── model.md
 │   │   ├── nodes.md
+│   │   ├── notifications.md
 │   │   ├── output.md
 │   │   ├── patches.md
 │   │   ├── proposals.md
@@ -76,14 +77,20 @@ Last updated: 2026-11-24
 │   │   │   │   │   ├── fs-events.ts
 │   │   │   │   │   └── workspace-watcher.service.ts
 │   │   │   │   ├── lsp/
+│   │   │   │   │   ├── language-census.ts
 │   │   │   │   │   ├── lsp-bridge.service.ts
 │   │   │   │   │   ├── lsp-client.ts
 │   │   │   │   │   ├── lsp-convert.ts
+│   │   │   │   │   ├── lsp-install.service.ts
 │   │   │   │   │   ├── lsp-manager.service.ts
 │   │   │   │   │   ├── lsp-monitor.service.ts
+│   │   │   │   │   ├── lsp-prompt.service.ts
 │   │   │   │   │   ├── lsp-selection.ts
 │   │   │   │   │   ├── lsp-servers.ts
-│   │   │   │   │   └── lsp.registry.service.ts
+│   │   │   │   │   ├── lsp-text.ts
+│   │   │   │   │   ├── lsp.registry.service.ts
+│   │   │   │   │   ├── missing-server-dialog.ts
+│   │   │   │   │   └── workspace-languages.service.ts
 │   │   │   │   ├── notification/
 │   │   │   │   │   ├── notification-list.ts
 │   │   │   │   │   └── notification.service.ts
@@ -406,6 +413,7 @@ Last updated: 2026-11-24
 │   ├── src/
 │   │   ├── commands/
 │   │   │   ├── askpass.rs
+│   │   │   ├── census.rs
 │   │   │   ├── codemap.rs
 │   │   │   ├── diagnostics.rs
 │   │   │   ├── fs.rs
@@ -433,6 +441,7 @@ Last updated: 2026-11-24
 │   │   │   │   └── tree.rs
 │   │   │   ├── lsp/
 │   │   │   │   ├── detect.rs
+│   │   │   │   ├── install.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── registry.rs
 │   │   │   │   └── servers.json
@@ -445,6 +454,7 @@ Last updated: 2026-11-24
 │   │   │   │   └── workflows.rs
 │   │   │   ├── storage/
 │   │   │   │   └── mod.rs
+│   │   │   ├── census.rs
 │   │   │   ├── fs.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── note_service.rs

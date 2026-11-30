@@ -99,14 +99,22 @@ changes are watcher events owned by the watcher domain.
   from `writeFile` ([node.store.ts](../../src/app/core/store/node.store.ts):316,
   [node.store.ts](../../src/app/core/store/node.store.ts):331).
 - `TabStore` signals: `activeTab`, `activeTabId`, `activeTabType`, `openTabs`,
-  `dirtyIds`, `dirtyCount`; methods open/focus/close/reorder tabs
-  ([tab.store.ts](../../src/app/core/store/tab.store.ts):46).
-- `EditorCommands`: `openFile`, `openPath`, `openPathAtLine`,
-  `saveFile(id): Promise<boolean>`, `saveAll`, `closeTabs`, `openProject`,
-  `closeFolder`, `refreshExplorer`; save failures return `false`, while node
+  `dirtyIds`, `dirtyCount`, `dirtyHighlightActive`, `persistableTabs`,
+  `persistableFocusHistory`; methods open/focus/close/reorder/pin/preview tabs
+  ([tab.store.ts](../../src/app/core/store/tab.store.ts):70).
+- `EditorCommands`: `openFile(id, options?: { preview?: boolean; focus?: boolean })`,
+  `openPath`, `openPathAtLine`, `saveFile(id): Promise<boolean>`, `saveAll`,
+  `closeTabs`, `openProject`, `closeFolder`, `refreshExplorer`.
+  `openFile` defaults to `{ preview: false, focus: true }`. When `preview` is true,
+  it delegates to `TabStore.openPreviewFile`. When `preview` is false, it explicitly
+  calls `TabStore.pin(id)` (promoting an existing preview tab in place),
+  `TabStore.openFile(id)`, and `focusActiveEditor()`. If `!focus && !alreadyActive`,
+  it arms `skipFocusFor = id`. `consumeSkipFocus(tabId)` is read by
+  `CodeEditor.show()`: when true, `handle.focus()` is skipped so preview clicks
+  do not steal focus from the caller. Save failures return `false`, while node
   read/write methods generally log and surface no structured error
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):143,
-  [editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):215).
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):161,
+  [editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):247).
 - `EditorService` owns `isReady`, `modelsVersion`, `contentVersion`,
   mounting, model acquisition/release, dirty tracking, and save-state methods.
 - `ModelSourceService` maps working files and Git sides to Monaco models and
@@ -114,37 +122,49 @@ changes are watcher events owned by the watcher domain.
 
 ## 5. Main flows
 
-- **Open file:** UI -> `EditorCommands.openFile` -> `NodeStore.fetchFileContent`
-  if needed -> `FileSystemService.getFileTextContent` -> Rust
-  Rust file read -> NodeStore patches `content` -> `TabStore.openFile` -> code
-  component effects -> `ModelSourceService.acquireFile` -> `EditorService.acquireModel`
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):143,
-  [file-system.service.ts](../../src/app/core/services/file-system/file-system.service.ts):153).
+- **Open file:** UI -> `EditorCommands.openFile(id, options)` -> `NodeStore.fetchFileContent`
+  if needed -> `FileSystemService.getFileTextContent` -> Rust file read -> NodeStore
+  patches `content`. If `preview: true`, `TabStore.openPreviewFile` replaces any
+  clean preview tab in place. If `preview: false`, `TabStore.pin` promotes any
+  existing preview and `TabStore.openFile` opens or focuses the tab. Code component
+  reacts to `activeTabId` -> `CodeEditor.show` checks `consumeSkipFocus`: if focus was
+  skipped (`focus: false`), Monaco mounts without `handle.focus()`; otherwise Monaco focuses
+  -> `ModelSourceService.acquireFile` -> `EditorService.acquireModel`
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):161,
+  [code-editor.component.ts](../../src/app/feature/editor/features/code-editor.component.ts):133).
 - **Save file:** Ctrl+S/component callback -> `EditorCommands.saveFile` ->
   optional `EditorService.formatModel` -> `NodeStore.writeFile` ->
   `FileSystemService.saveFile` -> `writeTextFile` -> `EditorService.markSaved`
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):215).
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):247).
 - **Close tab:** close UI -> `EditorCommands.closeTabs` -> dirty/owner checks ->
   save/discard dialog -> `TabStore.closeMany` -> active node/selection updates
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):256).
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):284).
 - **Open project:** UI -> `EditorCommands.openProject` -> close dirty tabs ->
   `NodeStore.loadFolder` -> `FileSystemService.getRootFolder`/directory Rust
   commands -> NodeStore patch -> project restore reopens files
   ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):294).
-- **Open diff:** Git/UI -> `TabStore.openDiff` -> diff component
+- **Open diff:** Git/UI -> `TabStore.openDiff` or `TabStore.openPreviewDiff` -> diff component
   -> `ModelSourceService.acquire` -> working-file or Git read -> Monaco models
   -> diff handle; no Rust editor event/store listener is involved
-  ([tab.store.ts](../../src/app/core/store/tab.store.ts):126,
-  [diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):216).
+  ([tab.store.ts](../../src/app/core/store/tab.store.ts):108,
+  [diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):157).
 
 ## 6. Gaps
 
 - Rust tab/editor state does not exist; persistence is unverified.
+- In `DiffEditor.show()`, `skipFocus` is read from `commands.consumeSkipFocus`, but
+  `DiffEditor.shownTabId` is never set (always `null`), so `DiffEditor.show()`
+  never calls `handle.focus()` regardless of focus options
+  ([diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):78,
+  [diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):191).
+- `GitDiffService.openChange` accepts `{ preview?, focus? }`, but `focus` is only passed
+  when falling back to `openPath` for untracked/conflicted files; for diff changes, `openResolved`
+  does not accept or honor `focus` ([git-diff.service.ts](../../src/app/feature/git/services/git-diff.service.ts):63).
 - File saves bypass the Rust file-read/filesystem commands via plugin
   `writeTextFile`, so save errors are plugin/Tauri behavior, unverified here.
 - External-edit reload for editor models is unverified in this scope.
 - The `Open file` diff button is a disabled/commented placeholder
-  ([diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):43).
+  ([diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):211).
 - `EditorService.loading` retries only failed dynamic imports; retry/unload
   behavior beyond that is unverified.
 
