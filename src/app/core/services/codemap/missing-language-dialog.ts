@@ -13,14 +13,39 @@ export interface MissingLanguageDialogData {
   styles: [
     DIALOG_STYLES,
     `
-      .intro { margin-bottom: var(--space-10); }
-      .language-list { display: flex; flex-direction: column; gap: var(--space-2); }
-      .language { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-6) var(--space-8); border-radius: var(--space-4); }
-      .language:hover { background: var(--color-surface-raised); }
-      .language input { accent-color: var(--color-action); }
-      .language-name { flex: 1; font-weight: var(--font-weight-medium); }
-      .file-count { color: var(--color-text-faint); font-size: var(--font-size-small); }
-      .error { margin-top: var(--space-8); color: var(--color-error-fg); }
+      .intro {
+        margin-bottom: var(--space-10);
+      }
+      .language-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+      }
+      .language {
+        display: flex;
+        align-items: center;
+        gap: var(--space-8);
+        padding: var(--space-6) var(--space-8);
+        border-radius: var(--space-4);
+      }
+      .language:hover {
+        background: var(--color-surface-raised);
+      }
+      .language input {
+        accent-color: var(--color-action);
+      }
+      .language-name {
+        flex: 1;
+        font-weight: var(--font-weight-medium);
+      }
+      .file-count {
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .error {
+        margin-top: var(--space-8);
+        color: var(--color-error-fg);
+      }
     `,
   ],
   template: `
@@ -33,10 +58,16 @@ export interface MissingLanguageDialogData {
       @for (language of data.languages; track language.name) {
         <label class="language">
           <span class="language-name">{{ language.name }}</span>
-          <span class="file-count">{{ language.files }} {{ language.files === 1 ? 'file' : 'files' }}</span>
+          <span class="file-count"
+            >{{ language.files }} {{ language.files === 1 ? 'file' : 'files' }}</span
+          >
           <input
             type="checkbox"
-            [checked]="dontAskAgain()[language.name] ?? service.isLanguageDismissed(language.name)"
+            [checked]="
+              dontAskAgain()[language.name]
+                ? dontAskAgain()[language.name]
+                : service.isLanguageDismissed(language.name)
+            "
             (change)="setDontAskAgain(language.name, $any($event.target).checked)"
             [attr.aria-label]="'Don’t ask again for ' + language.name"
           />

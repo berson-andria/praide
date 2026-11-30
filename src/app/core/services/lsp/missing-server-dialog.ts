@@ -34,21 +34,72 @@ export type MissingServerDialogResult = 'installed' | 'installing' | undefined;
   styles: [
     DIALOG_STYLES,
     `
-      .intro { margin-bottom: var(--space-10); }
-      .choices { display: flex; flex-direction: column; gap: var(--space-2); }
-      .choice { display: flex; align-items: flex-start; gap: var(--space-8); padding: var(--space-6) var(--space-8); border-radius: var(--space-4); }
-      .choice:hover { background: var(--color-surface-raised); }
-      .choice input { accent-color: var(--color-action); }
-      .choice__text { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-8); }
-      .choice__name { font-weight: var(--font-weight-medium); }
-      .status { color: var(--color-text-faint); font-size: var(--font-size-small); }
-      .status[data-state='broken'] { color: var(--color-error-fg); }
-      .manual { margin-top: var(--space-8); }
-      .manual code { display: block; margin-top: var(--space-4); }
-      .link { background: none; border: 0; padding: 0; color: var(--color-action); cursor: pointer; font: inherit; }
-      .link:disabled { opacity: 0.5; cursor: default; }
-      .dont { display: flex; align-items: center; gap: var(--space-4); margin-right: auto; }
-      .dont input { accent-color: var(--color-action); }
+      .intro {
+        margin-bottom: var(--space-10);
+      }
+      .choices {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+      }
+      .choice {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-8);
+        padding: var(--space-6) var(--space-8);
+        border-radius: var(--space-4);
+      }
+      .choice:hover {
+        background: var(--color-surface-raised);
+      }
+      .choice input {
+        accent-color: var(--color-action);
+      }
+      .choice__text {
+        flex: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2) var(--space-8);
+      }
+      .choice__name {
+        font-weight: var(--font-weight-medium);
+      }
+      .status {
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .status[data-state='broken'] {
+        color: var(--color-error-fg);
+      }
+      .manual {
+        margin-top: var(--space-8);
+      }
+      .manual code {
+        display: block;
+        margin-top: var(--space-4);
+      }
+      .link {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--color-action);
+        cursor: pointer;
+        font: inherit;
+      }
+      .link:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .dont {
+        display: flex;
+        align-items: center;
+        gap: var(--space-4);
+        margin-right: auto;
+      }
+      .dont input {
+        accent-color: var(--color-action);
+      }
     `,
   ],
   template: `
@@ -70,11 +121,16 @@ export type MissingServerDialogResult = 'installed' | 'installing' | undefined;
           }
           <span class="choice__text">
             <span class="choice__name">{{ s.name }}</span>
-            <span class="status" [attr.data-state]="availability(s)?.state ?? 'checking'">
+            <span
+              class="status"
+              [attr.data-state]="availability(s) ? availability(s).state : 'checking'"
+            >
               {{ statusLabel(s) }}
             </span>
             @if (s.install) {
-              <span class="status">{{ needs(s) || 'installed by Praide, nothing else needed' }}</span>
+              <span class="status">{{
+                needs(s) || 'installed by Praide, nothing else needed'
+              }}</span>
             } @else {
               <span class="status">Praide cannot install this one</span>
             }
@@ -193,7 +249,11 @@ export class MissingServerDialog {
     if (this.dontAsk()) {
       const current = this.settings.get<string[]>('lsp.dontAskLanguages')();
       const language = this.data.languageId;
-      this.settings.set('lsp.dontAskLanguages', [...current.filter((l) => l !== language), language], 'user');
+      this.settings.set(
+        'lsp.dontAskLanguages',
+        [...current.filter((l) => l !== language), language],
+        'user',
+      );
     }
     this.ref.close(result);
   }
