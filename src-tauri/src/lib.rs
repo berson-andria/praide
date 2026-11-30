@@ -156,7 +156,8 @@ pub fn run() {
             commands::codemap::codemap_symbol_source,
             commands::codemap::codemap_install_languages,
             commands::codemap::codemap_missing_languages,
-            commands::diagnostics::set_log_level
+            commands::diagnostics::set_log_level,
+            commands::census::workspace_census
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

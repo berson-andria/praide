@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { LspInstall } from '../../../core/services/lsp/lsp-install.service';
 import { LspPreferences, pickServer } from '../../../core/services/lsp/lsp-selection';
 import {
@@ -11,7 +19,10 @@ import {
   LspRegistry,
   LspServerInfo,
 } from '../../../core/services/lsp/lsp.registry.service';
+
+import { NodeStore } from '../../../core/store/node.store';
 import { SettingsService } from '../settings.service';
+import { WorkspaceLanguages } from '../../../core/services/lsp/workspace-languages.service';
 
 interface LanguageCard {
   id: string;
@@ -19,49 +30,153 @@ interface LanguageCard {
   servers: LspServerInfo[];
   /** The server that will run for this language, only when it is installed. */
   active?: string;
+  /** Files of this language in the open folder. Undefined when no folder was read. */
+  files?: number;
 }
 
-/** Languages & LSP: per language, which server runs; install, remove, turn off. */
+/**
+ * Languages & LSP: per language, which server runs; install, remove, turn off. It shows the languages
+ * found in the open folder (plus any the user already changed); "Show all" lists the rest. Only the
+ * servers of the languages shown are looked up.
+ */
 @Component({
   selector: 'app-lsp-settings',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
-      .bar { display: flex; align-items: center; gap: var(--space-8); margin-bottom: var(--space-10); }
-      .note { flex: 1; color: var(--color-text-faint); font-size: var(--font-size-small); }
-      .link { background: none; border: 0; padding: 0; color: var(--color-action); cursor: pointer; font: inherit; }
-      .link:disabled { opacity: 0.5; cursor: default; }
-      .card { margin: 0 0 var(--space-10); padding: 0; border: 0; }
-      .card__title { padding: 0; margin-bottom: var(--space-4); font-weight: var(--font-weight-medium); }
-      .choice, .server { display: flex; align-items: flex-start; gap: var(--space-8); padding: var(--space-6) var(--space-8); border-radius: var(--space-4); }
-      .choice:hover, .server:hover { background: var(--color-surface-raised); }
-      .server__text { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-8); }
-      .server__name { font-weight: var(--font-weight-medium); }
-      .badge { padding: 0 var(--space-6); border-radius: var(--space-4); background: var(--color-surface-raised); color: var(--color-action); font-size: var(--font-size-small); }
-      .status { color: var(--color-text-faint); font-size: var(--font-size-small); }
-      .status[data-state='broken'], .error { color: var(--color-error-fg); font-size: var(--font-size-small); }
-      .hint { flex-basis: 100%; color: var(--color-text-faint); font-size: var(--font-size-small); }
-      .actions { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
-      progress { width: 160px; height: 6px; accent-color: var(--color-action); }
-      .enabled { display: flex; align-items: center; gap: var(--space-4); color: var(--color-text-faint); font-size: var(--font-size-small); }
-      .offer { margin-top: var(--space-4); padding: 0 var(--space-8); }
-      input[type='radio'], input[type='checkbox'] { accent-color: var(--color-action); }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: var(--space-8);
+        margin-bottom: var(--space-10);
+      }
+      .note {
+        flex: 1;
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .link {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--color-action);
+        cursor: pointer;
+        font: inherit;
+      }
+      .link:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .card {
+        margin: 0 0 var(--space-10);
+        padding: 0;
+        border: 0;
+      }
+      .card__title {
+        padding: 0;
+        margin-bottom: var(--space-4);
+        font-weight: var(--font-weight-medium);
+      }
+      .choice,
+      .server {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-8);
+        padding: var(--space-6) var(--space-8);
+        border-radius: var(--space-4);
+      }
+      .choice:hover,
+      .server:hover {
+        background: var(--color-surface-raised);
+      }
+      .server__text {
+        flex: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2) var(--space-8);
+      }
+      .server__name {
+        font-weight: var(--font-weight-medium);
+      }
+      .badge {
+        padding: 0 var(--space-6);
+        border-radius: var(--space-4);
+        background: var(--color-surface-raised);
+        color: var(--color-action);
+        font-size: var(--font-size-small);
+      }
+      .status {
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .status[data-state='broken'],
+      .error {
+        color: var(--color-error-fg);
+        font-size: var(--font-size-small);
+      }
+      .hint {
+        flex-basis: 100%;
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .actions {
+        flex-basis: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      progress {
+        width: 160px;
+        height: 6px;
+        accent-color: var(--color-action);
+      }
+      .enabled {
+        display: flex;
+        align-items: center;
+        gap: var(--space-4);
+        color: var(--color-text-faint);
+        font-size: var(--font-size-small);
+      }
+      .offer {
+        margin-top: var(--space-4);
+        padding: 0 var(--space-8);
+      }
+      input[type='radio'],
+      input[type='checkbox'] {
+        accent-color: var(--color-action);
+      }
     `,
   ],
   template: `
     <div class="bar">
-      <span class="note">
-        Servers are found on the PATH Praide started with, or installed by Praide into its own folder.
-      </span>
+      <span class="note">{{ note() }}</span>
+      @if (hiddenCount() > 0 || showAll()) {
+        <button type="button" class="link" (click)="showAll.set(!showAll())">
+          {{
+            showAll()
+              ? 'Only languages in this folder'
+              : 'Show all languages (' + hiddenCount() + ' more)'
+          }}
+        </button>
+      }
       <button type="button" class="link" [disabled]="checking()" (click)="recheck()">
         {{ checking() ? 'Checking…' : 'Check again' }}
       </button>
     </div>
 
-    @for (card of cards(); track card.id) {
+    @for (card of visibleCards(); track card.id) {
       <fieldset class="card">
-        <legend class="card__title">{{ card.label }}</legend>
+        <legend class="card__title">
+          {{ card.label }}
+          @if (card.files) {
+            <span class="status"
+              >· {{ card.files }} {{ card.files === 1 ? 'file' : 'files' }} here</span
+            >
+          }
+        </legend>
 
         @if (card.servers.length > 1) {
           <label class="choice">
@@ -107,11 +222,17 @@ interface LanguageCard {
                       [attr.aria-label]="'Installing ' + s.name"
                     ></progress>
                     <span class="status">{{ install.progress.message }}</span>
-                    <button type="button" class="link" (click)="installer.cancel(s.id)">Cancel</button>
+                    <button type="button" class="link" (click)="installer.cancel(s.id)">
+                      Cancel
+                    </button>
                   } @else {
                     <span class="error" role="alert">{{ install.error }}</span>
-                    <button type="button" class="link" (click)="installer.install(s.id)">Try again</button>
-                    <button type="button" class="link" (click)="installer.dismiss(s.id)">Dismiss</button>
+                    <button type="button" class="link" (click)="installer.install(s.id)">
+                      Try again
+                    </button>
+                    <button type="button" class="link" (click)="installer.dismiss(s.id)">
+                      Dismiss
+                    </button>
                   }
                 } @else if (canInstall(s)) {
                   <button type="button" class="link" (click)="installer.install(s.id)">
@@ -150,13 +271,17 @@ interface LanguageCard {
         </label>
       </fieldset>
     } @empty {
-      <p class="note">No language servers are registered.</p>
+      <p class="note">
+        {{ workspace.scanning() ? 'Looking at this folder…' : 'No language servers to show.' }}
+      </p>
     }
   `,
 })
 export class LspSettings {
   private readonly registry = inject(LspRegistry);
   protected readonly installer = inject(LspInstall);
+  protected readonly workspace = inject(WorkspaceLanguages);
+  private readonly store = inject(NodeStore);
   private readonly settings = inject(SettingsService);
   private readonly disabled = this.settings.get<string[]>('lsp.disabledServers');
   private readonly preferred = this.settings.get<string[]>('lsp.preferredServers');
@@ -164,11 +289,14 @@ export class LspSettings {
 
   protected readonly checking = signal(false);
   protected readonly removeError = signal<Record<string, string>>({});
+  protected readonly showAll = signal(false);
 
-  protected readonly cards = computed<LanguageCard[]>(() => {
+  /** Every language that has a server, with what is known about it. */
+  private readonly cards = computed<LanguageCard[]>(() => {
     const servers = this.registry.servers();
     const availability = this.registry.availability();
     const prefs: LspPreferences = { disabled: this.disabled(), preferred: this.preferred() };
+    const counts = this.workspace.counts();
     return [...new Set(servers.flatMap((s) => s.languages))].sort().map((id) => {
       const picked = pickServer(id, servers, availability, prefs);
       return {
@@ -176,16 +304,68 @@ export class LspSettings {
         label: languageLabel(id),
         servers: servers.filter((s) => s.languages.includes(id)),
         active: picked && availability[picked.id]?.state === 'available' ? picked.id : undefined,
+        files: counts?.[id],
       };
     });
   });
 
+  /**
+   * The languages to show: the ones the folder uses, and any the user already changed (so a choice
+   * never disappears). null when the folder is unknown (none open, or the read failed): show all.
+   */
+  private readonly relevant = computed<Set<string> | null>(() => {
+    const counts = this.workspace.counts();
+    if (counts === null) return null;
+    const languages = new Set(Object.keys(counts));
+    const touched = new Set([...this.disabled(), ...this.preferred()]);
+    for (const server of this.registry.servers()) {
+      if (touched.has(server.id)) server.languages.forEach((l) => languages.add(l));
+    }
+    this.dontAsk().forEach((l) => languages.add(l));
+    return languages;
+  });
+
+  protected readonly visibleCards = computed(() => {
+    const relevant = this.relevant();
+    const cards = this.cards();
+    return this.showAll() || relevant === null ? cards : cards.filter((c) => relevant.has(c.id));
+  });
+
+  protected readonly hiddenCount = computed(() => this.cards().length - this.visibleCards().length);
+
+  /** What to look up: only the servers of the languages on screen. */
+  private readonly visibleServerIds = computed(() => [
+    ...new Set(this.visibleCards().flatMap((c) => c.servers.map((s) => s.id))),
+  ]);
+
+  protected readonly note = computed(() => {
+    if (this.workspace.scanning()) return 'Looking at this folder…';
+    if (this.workspace.counts() === null) {
+      return 'Servers are found on the PATH Praide started with, or installed by Praide into its own folder.';
+    }
+    const partial = this.workspace.truncated()
+      ? ' This folder is large: only part of it was read.'
+      : '';
+    return `Showing the languages in this folder.${partial}`;
+  });
+
   constructor() {
-    // Looks at every registered server once, when this page opens. Nothing is looked up before that.
-    void this.registry
-      .load()
-      .then(() => this.registry.checkAll())
-      .catch((e) => console.error('Could not load language servers:', e));
+    void this.registry.load().catch((e) => console.error('Could not load language servers:', e));
+
+    // Read the folder when this page opens and whenever another folder is opened.
+    effect(() => {
+      const root = this.store.rootPath();
+      untracked(() => void this.workspace.scan(root));
+    });
+
+    // Look up only the servers on screen: with forty registered, the rest cost nothing until shown.
+    effect(() => {
+      const ids = this.visibleServerIds();
+      untracked(
+        () =>
+          void this.registry.check(ids).catch((e) => console.error('Could not check servers:', e)),
+      );
+    });
   }
 
   protected availability(id: string): LspAvailability | undefined {
@@ -251,7 +431,10 @@ export class LspSettings {
   protected async recheck(): Promise<void> {
     this.checking.set(true);
     try {
-      await this.registry.checkAll(true);
+      await Promise.all([
+        this.registry.check(this.visibleServerIds(), true),
+        this.workspace.scan(this.store.rootPath()),
+      ]);
     } finally {
       this.checking.set(false);
     }

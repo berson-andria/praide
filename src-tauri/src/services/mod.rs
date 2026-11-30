@@ -1,3 +1,4 @@
+pub mod census;
 pub mod codemap;
 pub mod fs;
 pub mod lsp;
