@@ -38,32 +38,33 @@
 - save state after app close.
 - add git graph
 - add temp opened tab
-- lsp dict [temp list only]
+- lsp dict [temp list only,  need update]
+- add lsp installation process
 
 ### PROCESSED:
-- add lsp installation process
+
 
 ### REVIEW:
 - lsp note: stop lsp on folder change.*REVIEW*
 
 
 ### TODO:
-- add sandbox cmd *AFTER THE AGENT AI*
-- add right click option, ...right click action attach to task *NO NEED CLAUD FOR THIS*
+- add sandbox AI *AFTER THE AGENT AI* (Not decided yet)
+- add right click option, ...right click action attach to task
 
-- delete from opened folder history deleted folder.
+- remove deleted folder from opened folder history.
 
 - save file as
 - workspace reset after selecting
 - documentation model, for every change made, the model will update the documentation(it is not app documetion, it's functions documention). this documention will then serve as base for coding agent. It should be coupled with git.
 
 - Git graph add tag
-- complete code map
+- complete code map  ->  set ast search, picker
 - update the default workflow
-- create file capabilities in SDK
+- add create file capabilities in SDK
 - brainstorming and planning chat
 - persist chat data
-- tree-sitter grammar dict
+- tree-sitter grammar dict and installation
 
 - update notification design.
 - remove unnecessary notification
@@ -71,12 +72,16 @@
 - auto delete notification if concern is resolved
 - add loader
 
-- identify error type=> message or simple notification
+- identify error type=> tauri message or simple notification
 - update shortcut, example: delete key should delete note if focus is on note. 
-
-
-### ADDITIONAL TASKS
+- add shortcut setting, overwrite default
+- hide in git graph agent commit(detached commit)
+- licence verification before bundling package
+### ADDITION
 - add restapi interaction as new functionality *LOW PRIORITY*
 - Add dev container
 
 
+### NEXT PRIORITY
+- Focus on run patch, default workflow improvement, chat, notification reorganization
+- Integrate summary generator

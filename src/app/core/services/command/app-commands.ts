@@ -7,6 +7,7 @@ import { message } from '@tauri-apps/plugin-dialog';
 import { EditorCommands } from '../../../feature/editor/editor.commands';
 import { GitBlameService } from '../../../feature/git/services/git-blame.service';
 import { TabStore } from '../../store/tab.store';
+import { DialogService } from '../dialog/dialog.service';
 
 /**
  * Connects command ids to what the app actually does.
@@ -18,6 +19,7 @@ export function registerAppCommands(): void {
   const tabStore = inject(TabStore);
   const store = inject(NodeStore);
   const layout = inject(LayoutService);
+  const dialog = inject(DialogService);
 
   // ── files ──
   commands.register('file.save', async () => {
@@ -63,7 +65,7 @@ export function registerAppCommands(): void {
   //   commands.register('search.global',      () => layout.showSearchPanel('content'));
   //   commands.register('search.file',        () => layout.showSearchPanel('files'));
   // commands.register('search.global', () => layout.openGlobalSearch());
-  commands.register('search.file', () => layout.openSearchDialog());
+  commands.register('search.file', () => dialog.openSearchDialog());
 
   commands.register('explorer.selectAll', () => store.selectAllSiblings());
   commands.register('explorer.copy', () => store.copySelection());

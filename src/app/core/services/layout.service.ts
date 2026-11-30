@@ -1,12 +1,8 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { Search } from '../../feature/search/search';
-import { DialogService } from './dialog/dialog.service';
-import { GitBranchComponent } from '../../feature/git/features/branch/branch';
 import { PickerService } from '../../shared/components/anchor-picker/picker.service';
 import type { PickResult } from '../../shared/components/anchor-picker/picker.model';
 import { NodeStore } from '../store/node.store';
 import { samePath } from './file-system/external-watcher.utils';
-import { Settings } from '../../feature/setting/settings';
 
 export type RailSection = 'Work' | 'Files' | 'Notes' | 'Changes';
 export type Toolkit = 'Terminal' | 'Git' | 'Log' | 'Problems';
@@ -17,11 +13,10 @@ export type Toolkit = 'Terminal' | 'Git' | 'Log' | 'Problems';
 export class LayoutService {
   readonly activeRail = signal<RailSection>('Files');
   readonly activeToolkit = signal<Toolkit>('Problems');
-  readonly dialogService = inject(DialogService);
   private readonly picker = inject(PickerService);
   private readonly nodeStore = inject(NodeStore);
 
-  readonly isBottomPanelCollapsed = signal(false);
+  readonly isBottomPanelCollapsed = signal(true);
   readonly isLefPanelCollapsed = signal(false);
 
   toggleRailSection(section: RailSection) {
@@ -32,10 +27,6 @@ export class LayoutService {
   }
   toggleLeftPanel() {
     this.isLefPanelCollapsed.update((v) => !v);
-  }
-
-  openGitBranch() {
-    this.dialogService.open(GitBranchComponent);
   }
 
   isRailSectionActive(section: RailSection) {
@@ -75,12 +66,5 @@ export class LayoutService {
 
   toggleBottomPanel() {
     this.isBottomPanelCollapsed.update((v) => !v);
-  }
-
-  openSearchDialog() {
-    this.dialogService.open(Search);
-  }
-  openSettingDialog() {
-    this.dialogService.open(Settings, { width: 'min(92vw, 980px)' });
   }
 }

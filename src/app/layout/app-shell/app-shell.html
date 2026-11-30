@@ -79,7 +79,7 @@
             Close Folder
           </button>
           <button class="menu-item" role="menuitem">
-            Setting <span class="chip" (click)="layoutService.openSettingDialog()">Ctrl + ,</span>
+            Setting <span class="chip" (click)="dialogService.openSettingDialog()">Ctrl + ,</span>
           </button>
           <button class="menu-item" role="menuitem" (click)="close()">Exit</button>
         </div>
@@ -127,7 +127,7 @@
       class="title-bar__search"
       type="button"
       aria-label="Search"
-      (click)="layoutService.openSearchDialog()"
+      (click)="dialogService.openSearchDialog()"
     >
       <span>Search files, text, tasks, symbols</span>
       <span class="chip">Ctrl + P</span>
@@ -179,7 +179,7 @@
         class="icon-btn"
         type="button"
         aria-label="Settings"
-        (click)="layoutService.openSettingDialog()"
+        (click)="dialogService.openSettingDialog()"
       >
         <ng-icon name="lucideSettings2" />
       </button>
@@ -284,7 +284,7 @@
             type="button"
             aria-label="Switch Branch"
             title="Switch Branch"
-            (click)="layoutService.openGitBranch()"
+            (click)="dialogService.openGitBranch()"
           >
             <ng-icon name="lucideGitBranch " />
             <span>{{ currentBranch() }}</span>
