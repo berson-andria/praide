@@ -124,6 +124,7 @@ Recent projects are stored in the application data directory as a device-local h
 - [x] **Bundled default workflow:** code implemented; real model/app trial unverified.
 - [x] **Task and Note Management:** Rust services, stores, Angular facades, and task/note screens.
 - [x] **Output panel:** Git and Language Server channels with level filter and per-channel clear.
+- [x] **Language servers:** registry (`servers.json`), PATH detection, installs into app data, per-language choice (Windows; Linux coming soon, macOS planned).
 - [ ] **Run and step timeline:** services done, UI in progress (run view is an empty shell).
 - [ ] **Patch review:** services done, UI in progress (services only; no feature screen).
 - [ ] **Proposal inbox and planning view:** services done, UI in progress (services only; no feature screen).
@@ -143,6 +144,8 @@ Recent projects are stored in the application data directory as a device-local h
 - uv: Workflows run through uv, which installs the packages a workflow lists in
   its header into an isolated environment. Install uv first; Praide shows a
   clear message if it's missing.
+- Optional, to install language servers from inside Praide: Node.js 22 or newer with npm (YAML, TypeScript,
+  Dockerfile and Pyright servers) and `uv` (the Python server). rust-analyzer is downloaded directly.
 
 ### Development
 
@@ -173,6 +176,7 @@ cargo test
 - [Models and Settings](docs/domains/settings.md)
 - [Model Broker](docs/domains/model.md)
 - [Notes and Tasks](docs/domains/tasks-notes.md)
+- [Notifications](docs/domains/notifications.md)
 - [Output](docs/domains/output.md)
 - [Patches](docs/domains/patches.md)
 - [Proposals](docs/domains/proposals.md)

@@ -52,8 +52,8 @@ Files in `src/app/feature/output/`:
   example `checkIgnored`) are not logged.
 - **Language servers** (`LspBridgeService`): lifecycle events (`failed` and `crashed` are
   `error`, the rest `info`) and each server's log lines (`warning` is `warn`, `log` is `debug`,
-  `stderr` and `info` are `info`, `error` is `error`, prefixed with the server id). Entries keep
-  the time the monitor recorded.
+  `stderr` and `info` are `info`, `error` is `error`, prefixed with the server id). Entries keep  the time the monitor recorded.`LspInstall` also writes install steps (each phase, every quarter of a download, and the result), and `LspPrompt` writes one `warn` line per language per session when no server is installed for it.
+
 
 ## Adding a channel
 

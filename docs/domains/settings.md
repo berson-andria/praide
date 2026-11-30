@@ -47,6 +47,7 @@ Relevant registry status:
 | `diagnostics.traceModelCalls` | Planned, user scope |
 | `lsp.disabledServers` | Active, `both` scopes, string list: ids of language servers to turn off |
 | `lsp.preferredServers` | Active, `both` scopes, string list: ids of language servers to try first, in order |
+| `lsp.dontAskLanguages` | Active, `user` scope, string list: languages for which Praide does not offer to install a language server |
 
 No trust setting is defined in the current registry. The planned settings above
 are not runtime controls yet.
@@ -151,10 +152,12 @@ its value is owned and persisted by Angular settings.
 
 ### Languages & LSP settings
 
-Language servers are defined by Rust's `servers.json`, not by settings, so there are no per-server
-setting keys: only `lsp.disabledServers` and `lsp.preferredServers`, which hold server ids. `settings.html`
-renders `<app-lsp-settings />` at the top of the languages group (above the two raw rows). It lists
-each language with its candidate servers and writes those two settings at user scope. See the
+Language servers are defined by Rust's `servers.json`, not by settings, so there are no per-server keys: only
+`lsp.disabledServers`, `lsp.preferredServers` and `lsp.dontAskLanguages`, which hold server ids and language
+ids. `settings.html` renders `<app-lsp-settings />` at the top of the languages group, above the three raw rows.
+It shows the languages found in the open folder (plus any the user already changed), with a "Show all
+languages" switch, and per language the candidate servers, their status, Install, Cancel and Uninstall, a
+choice of server, an Enabled checkbox and an "Offer to install" checkbox. It writes at user scope. See the
 [LSP domain](./lsp.md).
 
 ## 5. Flows
@@ -196,8 +199,9 @@ commands and `model_test_local`/`fetch()` -> update `models.registry` through
   is not a Rust/type-safe service boundary [models-settings.ts:290](../../src/app/feature/setting/model-setting/models-settings.ts#L290).
 - `npm run docs:check` and all runtime tests are needed to verify documentation
   and behavior; end-to-end secret/keychain behavior is `unverified`.
-- Ids stored in `lsp.disabledServers` or `lsp.preferredServers` that no longer exist in the registry
-  are kept but ignored. Old `lsp.<id>.enabled|commandPath|args` values are ignored too.
+- Ids stored in `lsp.disabledServers` or `lsp.preferredServers`, and languages in `lsp.dontAskLanguages`,
+  that no longer exist in the registry are kept but ignored. Old `lsp.<id>.enabled|commandPath|args` values
+  are ignored too.
 
 ## 7. Logic in the wrong layer
 
