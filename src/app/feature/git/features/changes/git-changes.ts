@@ -205,8 +205,6 @@ export class GitChanges {
   /** A click on a row shows what changed. Untracked and conflicted files have nothing to compare, so they just open. */
   async openDiff(file: GitUiFile, preview: boolean = true, focus: boolean = false) {
     const mode = !file.source.unstaged ? 'staged' : 'unstaged';
-    console.log(preview, focus);
-
     try {
       await this.gitDiff.openChange(file.source, mode, { preview, focus });
     } catch (error) {
