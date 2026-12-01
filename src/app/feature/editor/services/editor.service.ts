@@ -31,7 +31,7 @@ export interface ModelSpec {
 export const fileTabOwner = (fileId: string) => `tab:${fileId}`;
 
 export interface MountOptions {
-  onCursorChange?: (position: Monaco.Position) => void;
+  onCursorChange?: (position: Monaco.Position, source?: string) => void;
   onSave?: () => void;
 }
 
@@ -179,12 +179,12 @@ export class EditorService implements OnDestroy {
       const handle = new StandaloneEditorHandle(editor, this.ctx, extensions);
 
       if (opts.onCursorChange) {
-        const report = () => {
+        const report = (source?: string) => {
           const position = editor.getPosition();
-          if (position) this.zone.run(() => opts.onCursorChange!(position));
+          if (position) this.zone.run(() => opts.onCursorChange!(position, source));
         };
-        editor.onDidFocusEditorText(report);
-        editor.onDidChangeCursorPosition(report);
+        editor.onDidFocusEditorText(() => report());
+        editor.onDidChangeCursorPosition((event) => report(event.source));
         // Pass the callback to the handle so it can report position on show()
         handle.setOnCursorChange((position) => this.zone.run(() => opts.onCursorChange!(position)));
       }
@@ -404,6 +404,21 @@ export class EditorService implements OnDestroy {
       startColumn: 1,
       endLineNumber: lineNumber,
       endColumn: col,
+    });
+    return true;
+  }
+
+  revealPosition(id: string, lineNumber: number, column: number): boolean {
+    const model = this.models.get(id)?.model;
+    const handle = model && [...this.handles].find((h) => h.usesModel(model));
+    if (!model || !handle) return false;
+
+    if (lineNumber < 1 || lineNumber > model.getLineCount()) return true;
+    handle.reveal({
+      startLineNumber: lineNumber,
+      startColumn: column,
+      endLineNumber: lineNumber,
+      endColumn: column,
     });
     return true;
   }

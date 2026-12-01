@@ -80,7 +80,13 @@
     <button class="icon-btn" (click)="layoutService.toggleLeftPanel()">
       <ng-icon name="lucidePanelLeft" />
     </button>
-    <button class="icon-btn" type="button" aria-label="Back">
+    <button
+      class="icon-btn"
+      type="button"
+      aria-label="Back"
+      (click)="navigation.back()"
+      [disabled]="!navigation.canBack()"
+    >
       <svg
         width="16"
         height="16"
@@ -95,7 +101,13 @@
         <path d="M10 3L5 8l5 5" />
       </svg>
     </button>
-    <button class="icon-btn" type="button" aria-label="Forward" disabled>
+    <button
+      class="icon-btn"
+      type="button"
+      aria-label="Forward"
+      (click)="navigation.forward()"
+      [disabled]="!navigation.canForward()"
+    >
       <svg
         width="16"
         height="16"

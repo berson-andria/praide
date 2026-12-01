@@ -9,7 +9,7 @@ import {
 } from '@tauri-apps/plugin-fs';
 import { join } from '@tauri-apps/api/path';
 import { NodeStore } from '../../core/store/node.store';
-import { SETTINGS, SettingDef, SettingScope, SettingValue } from './settings.registry';
+import { SETTINGS, SettingDef, SettingValue } from './settings.registry';
 
 const USER_SETTINGS_FILE = 'settings.json';
 const WORKSPACE_SETTINGS_DIR = '.praide';

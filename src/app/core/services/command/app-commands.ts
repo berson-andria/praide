@@ -8,6 +8,7 @@ import { EditorCommands } from '../../../feature/editor/editor.commands';
 import { GitBlameService } from '../../../feature/git/services/git-blame.service';
 import { TabStore } from '../../store/tab.store';
 import { DialogService } from '../dialog/dialog.service';
+import { NavigationService } from '../navigation/navigation.service';
 
 /**
  * Connects command ids to what the app actually does.
@@ -20,6 +21,7 @@ export function registerAppCommands(): void {
   const store = inject(NodeStore);
   const layout = inject(LayoutService);
   const dialog = inject(DialogService);
+  const navigation = inject(NavigationService);
 
   // ── files ──
   commands.register('file.save', async () => {
@@ -58,6 +60,8 @@ export function registerAppCommands(): void {
   });
   commands.register('tab.next', () => cycleTab(tabStore, +1));
   commands.register('tab.previous', () => cycleTab(tabStore, -1));
+  commands.register('navigation.back', () => navigation.back());
+  commands.register('navigation.forward', () => navigation.forward());
 
   commands.register('view.toggleBottomPanel', () => layout.toggleBottomPanel());
   // commands.register('view.toggleRightSideBar', () => layout.toggleSecondarySideBar());

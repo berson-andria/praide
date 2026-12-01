@@ -60,6 +60,7 @@ import { TrustSetting } from '../../shared/components/trust-setting/trust';
 import { NoEntry, NoEntryResult } from '../../shared/components/no-entry/no-entry';
 import { findNodeByPath } from '../../core/services/file-system/external-watcher.utils';
 import { LspBridgeService } from '../../core/services/lsp/lsp-bridge.service';
+import { NavigationService } from '../../core/services/navigation/navigation.service';
 
 @Component({
   selector: 'app-shell',
@@ -114,6 +115,7 @@ export class AppShell {
   readonly gitClient = inject(GitClient);
   readonly ngZone = inject(NgZone);
   protected tabStore = inject(TabStore);
+  protected readonly navigation = inject(NavigationService);
   readonly monitoring = inject(MonitoringService);
   readonly chatService = inject(ChatService);
   readonly projectHistory = inject(ProjectHistoryService);

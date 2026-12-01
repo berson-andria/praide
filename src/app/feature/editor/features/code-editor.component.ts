@@ -19,6 +19,7 @@ import { EditorCommands } from '../editor.commands';
 import { EditorService, fileTabOwner } from '../services/editor.service';
 import { ModelSourceService } from '../services/model-source.service';
 import { TabStore } from '../../../core/store/tab.store';
+import { NavigationService } from '../../../core/services/navigation/navigation.service';
 
 type Handle = NonNullable<Awaited<ReturnType<EditorService['mountEditor']>>>;
 @Component({
@@ -50,6 +51,7 @@ type Handle = NonNullable<Awaited<ReturnType<EditorService['mountEditor']>>>;
 })
 export class CodeEditor {
   private readonly tabs = inject(TabStore);
+  private readonly navigation = inject(NavigationService);
   private readonly commands = inject(EditorCommands);
   private readonly sources = inject(ModelSourceService);
   private readonly editorService = inject(EditorService);
@@ -113,7 +115,11 @@ export class CodeEditor {
 
     const host = this.codeEditorHost().nativeElement;
     const handle = await this.editorService.mountEditor(host, this.destroyRef, {
-      onCursorChange: (p) => this.monitoringService.updatePostion(p.lineNumber, p.column),
+      onCursorChange: (p, source) => {
+        this.monitoringService.updatePostion(p.lineNumber, p.column);
+        const tabId = this.shownTabId;
+        if (tabId) this.navigation.recordCursor(tabId, p.lineNumber, p.column, source);
+      },
       onSave: () => {
         const id = this.shownTabId;
         if (id) void this.commands.saveFile(id);
