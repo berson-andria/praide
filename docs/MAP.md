@@ -113,7 +113,6 @@ Last updated: 2026-11-30
 │   │   │   │   ├── layout.service.ts
 │   │   │   │   ├── message.service.ts
 │   │   │   │   ├── monitoring.service.ts
-│   │   │   │   ├── persistance.service.ts
 │   │   │   │   ├── project-history.service.ts
 │   │   │   │   ├── project-startup.service.ts
 │   │   │   │   ├── replace.service.ts
@@ -520,7 +519,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Explorer and nodes | `src-tauri/src/types/workspace_node.rs` | `src-tauri/src/services/fs.rs` | `src-tauri/src/commands/fs.rs` | `src/app/core/services/file-system/file-system.service.ts` | `src/app/core/store/node.store.ts` | - | - | `docs/domains/explorer.md`<br>`docs/domains/nodes.md` |
 | Tabs and editor | - | - | - | - | `src/app/core/store/tab.store.ts` | `src/app/core/services/command/app-commands.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/feature/editor/editor.commands.ts`<br>`src/app/feature/editor/services/editor.service.ts`<br>`src/app/feature/editor/services/model-source.service.ts` | - | `docs/domains/tabs.md`<br>`docs/domains/editor.md` |
 | Diagnostics | - | - | `src-tauri/src/commands/diagnostics.rs` | `src/app/core/services/diagnostics.service.ts` | - | `src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md#diagnostics` |
-| Anything else | - | - | - | `src/app/core/services/tauri/tauri-bridge.service.ts` | - | `src/app/core/services/close-handler.service.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/dialog/dialog.service.ts`<br>`src/app/core/services/layout.service.ts`<br>`src/app/core/services/message.service.ts`<br>`src/app/core/services/monitoring.service.ts`<br>`src/app/core/services/persistance.service.ts`<br>`src/app/core/services/replace.service.ts`<br>`src/app/core/services/tauri/tauri-boot.service.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/feature/chat/chat.service.ts` | - | - |
+| Anything else | - | - | - | `src/app/core/services/tauri/tauri-bridge.service.ts` | - | `src/app/core/services/close-handler.service.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/dialog/dialog.service.ts`<br>`src/app/core/services/layout.service.ts`<br>`src/app/core/services/message.service.ts`<br>`src/app/core/services/monitoring.service.ts`<br>`src/app/core/services/replace.service.ts`<br>`src/app/core/services/tauri/tauri-boot.service.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/feature/chat/chat.service.ts` | - | - |
 | Uncategorized | `src-tauri/src/types/mod.rs` | `src-tauri/src/services/mod.rs`<br>`src-tauri/src/services/service_error.rs`<br>`src-tauri/src/services/storage/mod.rs` | `src-tauri/src/commands/mod.rs` | - | - | - | - | - |
 
 ## Logic in the wrong layer
@@ -533,7 +532,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | `src-tauri/src/commands/project.rs:95` | See [workspace](domains/workspace.md). | Project/run/history services. |
 | `src/app/feature/editor/features/diff-editor.component.ts:216` | Manages diff-model acquisition, stale-load races, missing-model errors, and held-side release in the component. | `ModelSourceService` should own source resolution/race-safe acquisition and held-model lifecycle; the component should only mount and render. |
 | `src/app/core/services/command/app-commands.ts:79` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
-| `src-tauri/src/commands/codemap.rs:94-106` | See [codemap](domains/codemap.md). | CodeMap service. |
+| `src-tauri/src/commands/codemap.rs:94-107` | See [codemap](domains/codemap.md). | CodeMap service. |
 | `src-tauri/src/commands/fs.rs:103-169` | See [explorer nodes](domains/nodes.md). | Rust filesystem/search service. |
 | `src-tauri/src/commands/fs.rs:21-89` | See [explorer nodes](domains/nodes.md). | Rust filesystem service. |
 | `src-tauri/src/commands/watcher.rs:8-24` | See [watcher and filesystem events](domains/watcher-fs.md). | Rust watcher service. |
@@ -543,7 +542,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | `src-tauri/src/commands/pty.rs:53-146` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
 | `src-tauri/src/commands/pty.rs:151-178` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
 | `src-tauri/src/commands/pty.rs:182-192` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
-| `src/app/feature/git/features/changes/git-changes.ts:160-168` | The changes component sequences commit-and-push/sync workflows. | `GitClient` pipelines should own workflow sequencing. |
+| `src/app/feature/git/features/changes/git-changes.ts:169-176` | The changes component sequences commit-and-push/sync workflows. | `GitClient` pipelines should own workflow sequencing. |
 | `src/app/feature/git/client/branch.pipeline.ts:43-77` | Stash-switch-restore/migrate recovery sequencing lives in a client pipeline. | `GitService` or a dedicated Git operation service should own the operation sequence. |
 | `src/app/feature/git/client/commit.pipeline.ts:18-74` | Commit preflight, staged/unstaged decisions, and recovery sequencing live in UI pipeline logic. | `GitService` or `GitClient` orchestration should own action sequencing. |
 | `src-tauri/src/commands/codemap.rs:155-163` | See [codemap](domains/codemap.md). | CodeMap service. |
@@ -559,4 +558,4 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | `src-tauri/src/commands/search.rs:83-176` | See [search](domains/search.md). | Rust search service. |
 | `src-tauri/src/commands/search.rs:179-244` | See [search](domains/search.md). | Rust search service. |
 | `src/app/feature/search/search.ts:338-399` | Replace-all confirmation, bulk-target construction, progress state, and result/skipped-match reconciliation are sequenced in the component. | The replace/search facade or a dedicated replace workflow service should own orchestration; the component should render state and dispatch. |
-| `src-tauri/src/commands/lsp.rs:145-185` | See [LSP](domains/lsp.md). | Rust LSP transport service/module. |
+| `src-tauri/src/commands/lsp.rs:220-310` | See [LSP](domains/lsp.md). | Rust LSP transport service/module. |

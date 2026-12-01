@@ -127,8 +127,7 @@ results; there is no shared structured error type.
   Rust `isDirty` is produced; whether it is synchronized with TabStore is unverified.
 - External-edit conflict handling, own-save suppression, and watcher batching are
   implemented in Angular because Rust emits generic filesystem events.
-- End-to-end native search streaming, Unix watcher behavior, and release behavior
-  are unverified.
+- No automated tests for the explorer UI/store are present in the inspected frontend test tree. Relevant store and interaction code: `src/app/core/store/node.store.ts:164-206`, `src/app/feature/explorer/tree.ts:1-120`.
 
 ## 7. Logic in the wrong layer
 

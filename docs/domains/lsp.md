@@ -56,8 +56,8 @@ Monaco providers, and UI-facing diagnostics and log state. Rust does not parse J
     exactly one entry under a name chosen by Praide, so an archive cannot write anywhere else. Limits: 1 GiB
     downloaded, 1 GiB unpacked, 15 minutes. HTTPS trusts the operating system's certificates, so
     corporate proxies and antivirus tools that inspect HTTPS work.
-  - `npm`: needs `node` and `npm` on PATH, and Node at least `minNode` when set (npm only warns about
-    this). Runs `npm install --prefix <folder> --ignore-scripts --no-audit --no-fund --no-package-lock`
+  - `npm`: needs `node` and `npm` on PATH, and enforces `minNode` when set.
+    Runs `npm install --prefix <folder> --ignore-scripts --no-audit --no-fund --no-package-lock`
     with the pinned packages.
   - `uv`: runs `uv tool install <package>[<extras>]==<version>` with `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR`
     inside the folder (`uv` environments cannot be moved, so the folder is the final one).
@@ -242,43 +242,57 @@ ignored by the client.
 
 ## 6. Gaps
 
-- Downloads exist only for Windows (`rust-analyzer`, x86_64 and aarch64). Elsewhere, and for any server
-  without an `install` section, Praide shows the install command and works with what is on PATH. Linux
-  support is coming soon and macOS is planned; both are unverified.
-- npm installs need Node.js and npm on the machine (at least the `minNode` in the registry), and the Python
-  server needs `uv`. Praide installs neither. A missing tool is reported with what to install.
+- The only `download`-archive installer is for `rust-analyzer` on Windows
+  x86_64 and aarch64. The other five registry entries use `uv` or `npm`; servers
+  can also be detected from PATH on any supported host
+  (`src-tauri/src/services/lsp/servers.json:5-114`,
+  `src-tauri/src/services/lsp/install.rs:162-207`).
+- npm installs require Node.js and npm on PATH; the installer rejects a Node
+  version below `minNode` when the registry supplies one. The Python server
+  requires `uv`; Praide reports when a required tool is missing
+  (`src-tauri/src/services/lsp/install.rs:420-477`).
 - Cancel kills only the package manager's own process outside Windows, not the processes it started.
-- Quitting the app during an install is unverified. The folder is left without its marker, so it is ignored
-  and deleted the next time that server is installed.
+- Install completion writes `.praide-installed` after the package or archive is
+  ready. Detection ignores folders without that marker; a later install removes
+  incomplete folders (`src-tauri/src/services/lsp/install.rs:162-252`,
+  `src-tauri/src/services/lsp/install.rs:109-140`). No automated test covers
+  application exit during an install.
 - Angular always sends `usePath: true`. There is no setting to ignore the user's PATH, which would make
   testing installs easier.
 - Detection reads the PATH this process started with. A PATH change needs an app restart; "Check again"
   re-reads the disk with that PATH. Only three registry entries have `verifyArgs`.
-- The census maps files to languages with Monaco's language registry, not necessarily the editor's own
-  mapping, so a language could be shown or hidden differently from what actually opens (unverified for the
-  six languages in the registry).
-- The registry holds six servers today. A wide registry needs more entries; one without `install` is manual.
-- Server selection (`pickServer`) lives in Angular, while which binary runs (PATH or an install) is decided in
-  Rust. Providers are registered for every language a server lists, so two servers sharing only some of
-  their languages could register duplicates; no entry does this today (unverified).
+- The census maps files to languages with Monaco's language registry; LSP
+  attachment uses the model's language id. The code has separate mapping
+  paths (`src/app/core/services/lsp/workspace-languages.service.ts:12-45`;
+  `src/app/core/services/lsp/lsp-manager.service.ts:104-124`).
+- The registry contains six servers. If a future registry entry has no `install`
+  definition, the installer returns a manual-install message
+  (`src-tauri/src/services/lsp/servers.json:1-115`,
+  `src-tauri/src/services/lsp/install.rs:162-170`).
+- Server selection (`pickServer`) lives in Angular, while which binary runs
+  (PATH or an install) is decided in Rust. Angular selects one server per model
+  language before opening a document (`src/app/core/services/lsp/lsp-manager.service.ts:104-124`).
 - `lsp_start` still receives the command, arguments and folder from Angular. The terminal command already
   gives the webview a shell, so this is not a security boundary.
 - There is no Rust LSP service for process transport: spawning, framing, and state live in commands.
-- Server stderr is handled by `console.debug` in `LspClient`; it is not sent to `LspServerHandle.log`.
-- `lsp_stop` on an unknown id is unverified to behave consistently across races; the code returns `Ok(())`
-  for every missing handle.
+- Server stderr is sent by `LspClient` to `LspMonitor.log`; `LspBridgeService`
+  writes monitor logs to the `lsp` Output channel
+  (`src/app/core/services/lsp/lsp-client.ts:111-112`,
+  `src/app/core/services/lsp/lsp-bridge.service.ts:106-117`).
+- `lsp_stop` removes the handle if present and returns `Ok(())` if it is absent
+  (`src-tauri/src/commands/lsp.rs:311-319`).
 - No structured LSP error type: Rust returns plain strings and Angular normalizes some failures ad hoc.
-- The line and column offset constants in the bridge are hard-coded to zero; the comments mark their real
-  behavior as something needing visual verification.
+- `LspMonitor` converts LSP's zero-based diagnostic positions to one-based
+  positions; the bridge adds zero before publishing them to the Problems view
+  (`src/app/core/services/lsp/lsp-monitor.service.ts:218-237`,
+  `src/app/core/services/lsp/lsp-bridge.service.ts:20-21,80-85`).
 - `LspMonitor.exited()` always records `crashed` even if exit happens after a stop, but `LspClient.handleExit`
   ignores exit when stopping or stopped.
-- No automated tests in `tests/` cover the Angular side. The Rust side has unit tests for the registry,
+- No LSP-specific Angular tests are present in `tests/`; the Rust side has unit tests for the registry,
   detection, installer (against a local server) and census; real installs are `#[ignore]` tests:
   `LSP_REAL_ID=<server id> cargo test -- --ignored real_install_of_the_server --nocapture` (optionally
   `LSP_REAL_ROOT=<folder>`), `real_rust_analyzer_download`, `real_uv_install_of_pylsp` and
   `real_npm_install_of_docker_langserver`.
-- Verified manually on Windows: detection, installs by download, npm and uv, cancel, uninstall while a
-  server runs, the install prompt, the notices, and the folder census.
 
 ## 7. Logic in the wrong layer
 

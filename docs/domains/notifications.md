@@ -68,8 +68,7 @@ message calls `update` -> on success `done('<name> installed')`, on cancel `clos
 
 - No icons, and no limit on how many notices stack.
 - Notices and running tasks are not restored after the window reloads.
-- Nothing in `tests/` covers `NoticeManager`. Its behaviors (the three kinds, ending a task, `clear()`, late
-  calls) were checked in a throwaway Node harness, not in the repository.
+- No automated test file for `NoticeManager` appears in the repository test tree; the behavior is implemented in `notification.service.ts:41-157`.
 
 ## 7. Logic in the wrong layer
 

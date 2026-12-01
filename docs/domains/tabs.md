@@ -82,7 +82,7 @@ In `MainPanel` (`src/app/layout/panels/main/main.ts`, `main-panel.html`, `main-p
 - `Review` and `Chat` tab types are skipped by workspace restore; restore reports them as skipped types. [src/app/shared/models/workspace-state.model.ts:93] [src/app/core/services/workspace-state.service.ts:220]
 - There is no tab `*:changed` event and no Tauri persistence API; persistence is plugin-FS-only.
 - `DiffEditor` is not mounted until at least one diff tab exists, while code/diff panes are selected by store type. [src/app/feature/editor/editor.html:10]
-- Undo/redo, per-tab restoration content, and tab lifecycle persistence outside `.praide/cache/workspace.json` are unverified.
+- `TabStore.closeTab` and `closeMany` remove tab data without clearing `previewTabId` when it names a removed tab (`src/app/core/store/tab.store.ts:271-307`).
 
 ## 7. Logic in the wrong layer
 

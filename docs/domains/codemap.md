@@ -140,16 +140,16 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
   `src/app/core/services/codemap/codemap.service.ts:111`,
   `src-tauri/src/commands/codemap.rs:94-107`).
 
-## 6. Gaps and unverified behavior
+## 6. Confirmed limitations
 
 - Production extraction is Rust-only; Zig is enabled only in tests
   (`src-tauri/src/services/codemap/languages.rs:11-15`). Other files can
   appear in the tree without parsed symbols; files above 1 MB are not parsed
   (`src-tauri/src/services/codemap/service.rs:20,169-180`).
-- Initial indexing uses `WalkBuilder` git-ignore handling, while incremental
-  updates use a helper that reads only root `.gitignore`, root
-  `.git/info/exclude`, and fixed patterns; nested-ignore parity is not
-  established (`src-tauri/src/services/codemap/service.rs:126-140,354-383`).
+- Initial indexing uses `WalkBuilder` git-ignore handling. Incremental watcher
+  updates read only root `.gitignore`, root `.git/info/exclude`, and fixed
+  patterns; they do not read nested `.gitignore` files
+  (`src-tauri/src/services/codemap/service.rs:126-140,351-383`).
 - `Symbol.summary` is searchable, and `Store::set_summary` can write it, but
   no `CodeMapService`, Tauri command, or Angular method exposes that write
   (`src-tauri/src/types/codemap.rs:44-74`,
@@ -163,6 +163,13 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
 - `CodeMapService` also opens the missing-language dialog and reads/writes its
   dismissal preference, coupling the API wrapper to UI/local-storage behavior
   (`src/app/core/services/codemap/codemap.service.ts:115-159`).
+- No dedicated Code Map panel or feature component is present; Angular exposes
+  the invoke methods and missing-language dialog through the core service
+  (`src/app/core/services/codemap/codemap.service.ts:57-112`; no Code Map
+  component is listed in the `src/app/feature/` module map).
+- `tests/` has no Angular Code Map tests; the Rust indexing, extraction, store,
+  and graph modules contain unit tests (for example
+  `src-tauri/src/services/codemap/service.rs:397-690`).
 
 ## 7. Logic in the wrong layer
 

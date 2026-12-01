@@ -7,7 +7,7 @@
 > [!NOTE]
 > **Project Status: Active Development**
 >
-> The editor, integrated terminal, file explorer, Git tools, LSP bridge, settings, Rust code map, task/note/run/proposal services, and stdlib-only Python SDK are implemented. Run timeline, patch review, and proposal inbox screens are still in progress. Unverified: a real model-backed workflow, app recovery, packaged resources, and Unix process handling.
+> The editor, integrated terminal, file explorer, Git tools, LSP bridge, settings, Rust code map, task/note/run/proposal services, and stdlib-only Python SDK are implemented. Search supports file-name and text queries plus text replacement; task, code, and command search modes are placeholders. Notifications provide info/error and progress-task notices. Run and step summaries are shown in the run view; patch review controls and a proposal inbox are not implemented. Workflow settings, trust review, and the missing-entry choice dialog are present. Real model-backed workflow and packaged-build behavior have not been verified.
 
 ---
 
@@ -116,19 +116,19 @@ Recent projects are stored in the application data directory as a device-local h
 
 - [x] **Monaco Editor Core:** multi-tab editing, model lifecycle, syntax highlighting.
 - [x] **Custom LSP Client:** process bridge, JSON-RPC, diagnostics, semantic tokens.
-- [x] **IDE Shell:** explorer, terminal, output, search, Git tools, and workspace panels.
+- [x] **IDE Shell:** explorer, terminal, output, file-name/text search and text replacement, Git tools, and workspace panels. Task/code/command search modes are placeholders (`src/app/feature/search/search.html:178-188`).
 - [x] **Rust Code Map:** Tree-sitter extraction for Rust; additional grammars planned.
 - [ ] **Code Map Panel:** planned.
 - [x] **Reference Graph Engine:** lexical caller/callee graph (LSP call hierarchy resolution planned)
 - [x] **Python runner and SDK (runs, steps, proposals):** services implemented.
 - [x] **Bundled default workflow:** code implemented; real model/app trial unverified.
 - [x] **Task and Note Management:** Rust services, stores, Angular facades, and task/note screens.
-- [x] **Output panel:** Git and Language Server channels with level filter and per-channel clear.
-- [x] **Language servers:** registry (`servers.json`), PATH detection, installs into app data, per-language choice (Windows; Linux coming soon, macOS planned).
-- [ ] **Run and step timeline:** services done, UI in progress (run view is an empty shell).
-- [ ] **Patch review:** services done, UI in progress (services only; no feature screen).
-- [ ] **Proposal inbox and planning view:** services done, UI in progress (services only; no feature screen).
-- [x] **Workflow choice and trust flows:** services done, UI in progress.
+- [x] **Output panel:** Git and Language Server channels with level filter and per-channel clear; logs are in-memory (`src/app/feature/output/output.service.ts:1`).
+- [x] **Language servers:** six registry entries, PATH detection, per-language choice, and managed installs into app data. The archive installer is configured for Windows rust-analyzer; npm and uv entries use their package managers.
+- [x] **Run and step summaries:** run view renders outcomes, summaries, step results, patch summaries, and changed paths.
+- [ ] **Patch review controls:** services support loading/apply/discard; run view displays patch summaries and paths without review controls.
+- [ ] **Proposal inbox and planning view:** proposal services, decisions, and grouped notifications exist; no inbox screen.
+- [x] **Workflow settings and trust UI:** settings screen and trust dialog exist; the missing-entry choice dialog exists.
 - [ ] **TypeScript Code Map Grammar:** planned.
 - [ ] **Model-call usage display:** planned.
 
@@ -144,8 +144,9 @@ Recent projects are stored in the application data directory as a device-local h
 - uv: Workflows run through uv, which installs the packages a workflow lists in
   its header into an isolated environment. Install uv first; Praide shows a
   clear message if it's missing.
-- Optional, to install language servers from inside Praide: Node.js 22 or newer with npm (YAML, TypeScript,
-  Dockerfile and Pyright servers) and `uv` (the Python server). rust-analyzer is downloaded directly.
+- Optional, to install language servers from inside Praide: Node.js and npm (TypeScript and YAML enforce
+  their registry minimum Node versions) and `uv` (the Python server). npm also installs Dockerfile and
+  Pyright servers. The rust-analyzer archive installer is configured for Windows.
 
 ### Development
 

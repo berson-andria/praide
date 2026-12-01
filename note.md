@@ -52,7 +52,7 @@
 - add sandbox AI *AFTER THE AGENT AI* (Not decided yet)
 - add right click option, ...right click action attach to task
 
-- remove deleted folder from opened folder history.
+- remove deleted folder from opened folder history, display only.
 
 - save file as
 - workspace reset after selecting

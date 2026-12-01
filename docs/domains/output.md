@@ -59,3 +59,5 @@ Files in `src/app/feature/output/`:
 
 Add one entry to `OUTPUT_CHANNELS` and call `append` from the producer. The panel lists
 registry entries; nothing else needs to change.
+
+The bottom panel also hosts Terminal, Git Graph, Problems, and Output toolkits; its channel, level, clear, and follow-lock controls are wired in `src/app/layout/panels/bottom-panel/bottom-panel.html:1-130` and `bottom-panel.ts:79-110`.

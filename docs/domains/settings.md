@@ -27,7 +27,7 @@ by `model:<id>`; they are not JSON settings
 |---|---|
 | No settings Rust type or service struct exists. | `SettingDef`: `key`, `type`, `default`, `scope`, `section`, `label`, `description`, `options?`, `status`, `subsection?` [settings.registry.ts:12](../../src/app/feature/setting/settings.registry.ts#L12). |
 | No general Rust settings type; `models::Registry` reads user settings for runs. | `SettingValue = boolean \| number \| string \| string[] \| Record<string, unknown>` and `StoredValues = Record<string, SettingValue>` [settings.registry.ts:9](../../src/app/feature/setting/settings.registry.ts#L9), [settings.service.ts:16](../../src/app/feature/setting/settings.service.ts#L16). |
-| Rust `services/models::ModelEntry` and `Registry`. | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `baseUrl`, `modelName`, `apiKeyRef` [model-entry.model.ts:1](../../src/app/feature/setting/model-setting/model-entry.model.ts#L1). |
+| `services/models::ModelEntry`: `id`, `type` (`api` or `local`), optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` (`src-tauri/src/services/models/mod.rs:22-39,76-90`). | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` [model-entry.model.ts:1](../../src/app/feature/setting/model-setting/model-entry.model.ts#L1). | Rust accepts `local` registry entries; Angular `parseModels` keeps only `api` entries (`models-settings.ts:217-246`). |
 
 `models.registry` is a string setting whose JSON payload is an array of
 `ModelEntry`; `models.defaultModel` is a string setting
@@ -42,7 +42,9 @@ Relevant registry status:
 |---|---|
 | `models.registry`, `models.defaultModel` | Active, user scope |
 | `models.modelPerSkill` | Planned, user scope |
-| `agents.pythonPath`, `agents.lazyStart`, `agents.defaultWorkflowEnabled` | Planned |
+| `agents.defaultWorkflowEnabled` | Planned, `both` scopes |
+| `codemap.autoUpdateOnSave`, `codemap.ignorePatterns`, `codemap.summaryModel`, `codemap.contextDepth` | Planned, workspace scope |
+| `tasks.checkCommands` | Planned, workspace scope |
 | `diagnostics.logLevel` | Active, user scope |
 | `diagnostics.traceModelCalls` | Planned, user scope |
 | `lsp.disabledServers` | Active, `both` scopes, string list: ids of language servers to turn off |
@@ -50,7 +52,8 @@ Relevant registry status:
 | `lsp.dontAskLanguages` | Active, `user` scope, string list: languages for which Praide does not offer to install a language server |
 
 No trust setting is defined in the current registry. The planned settings above
-are not runtime controls yet.
+are not runtime controls yet. `agents.pythonPath` and `agents.lazyStart` are not
+registry keys.
 
 ## 3. Rust
 
@@ -122,13 +125,19 @@ No store implementation is used: `setting.store.ts` is empty and no
 
 ### Agents workflow settings
 
-The existing Agents section includes project and bundled workflow status,
-warnings, trust state, create/open actions, and remembered-choice controls.
-Global workflow management is disabled as “Coming soon”. The UI uses
+The Agents section shows local, global, and bundled workflow status; local and
+bundled warnings; local trust state; and source-use controls when available.
+Local workflow creation and entry opening are available, with remembered-choice
+controls when the project workflow has no entry. Global creation is disabled
+with a “Coming soon” label; the screen still exposes global status and a Use
+action when that source is eligible. The UI uses
 `WorkflowService` for status, creation, choices and trust; template source is
 loaded on expansion through `WorkApiService.workflowTemplateGet()` and cached
-by id in a signal. Template source is interpolated as plain text. The user can
-copy a template with the clipboard API; failure is displayed inline.
+by id in a signal. Template source is shown through `MarkdownView` with Python
+as the code language. The user can copy a template with the clipboard API;
+failure is displayed inline
+(`src/app/feature/setting/workflow-settings/workflow-settings.html:1-170`,
+`src/app/feature/setting/workflow-settings/workflow-settings.ts:27-110`).
 
 ### Diagnostics
 
@@ -197,11 +206,16 @@ commands and `model_test_local`/`fetch()` -> update `models.registry` through
   because it writes and owns both signal state and files.
 - Model registry JSON is parsed in the component; registry schema validation
   is not a Rust/type-safe service boundary [models-settings.ts:290](../../src/app/feature/setting/model-setting/models-settings.ts#L290).
-- `npm run docs:check` and all runtime tests are needed to verify documentation
-  and behavior; end-to-end secret/keychain behavior is `unverified`.
-- Ids stored in `lsp.disabledServers` or `lsp.preferredServers`, and languages in `lsp.dontAskLanguages`,
-  that no longer exist in the registry are kept but ignored. Old `lsp.<id>.enabled|commandPath|args` values
-  are ignored too.
+- The repository's `tests/` contains no tests for `secret_set`, `secret_get`,
+  `secret_delete`, or `model_test_local`; those commands have no local test
+  module (`src-tauri/src/commands/secrets.rs:1-35`,
+  `src-tauri/src/commands/models.rs:1-110`).
+- Unknown ids in `lsp.disabledServers` and `lsp.preferredServers`, and unknown
+  language ids in `lsp.dontAskLanguages`, remain in the string lists but do not
+  match any registered server/language. Legacy `lsp.<id>.enabled`,
+  `commandPath`, and `args` keys are not in `SETTINGS`; `filterValues` drops
+  them from the in-memory settings values (`src/app/feature/setting/settings.registry.ts:82-330`;
+  `src/app/feature/setting/settings.service.ts:233-254`).
 
 ## 7. Logic in the wrong layer
 
