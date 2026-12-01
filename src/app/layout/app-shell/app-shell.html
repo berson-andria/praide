@@ -42,16 +42,8 @@
             <div class="menu">
               <div class="menu-item-group">
                 @for (project of projectHistory.history().projects; track project.path) {
-                  <button
-                    class="menu-item"
-                    role="menuitem"
-                    [disabled]="project.missing"
-                    (click)="openRecent(project.path)"
-                  >
+                  <button class="menu-item" role="menuitem" (click)="openRecent(project.path)">
                     {{ project.path }}
-                    @if (project.missing) {
-                      <span class="chip">Missing</span>
-                    }
                   </button>
                 }
               </div>

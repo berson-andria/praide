@@ -28,21 +28,13 @@ import { lucideExternalLink, lucideX } from '@ng-icons/lucide';
             </div>
             @for (project of history.history().projects; track project.path) {
               <div class="action-list">
-                <button
-                  type="button"
-                  [disabled]="project.missing"
-                  (click)="openRecent(project.path)"
-                >
+                <button type="button" (click)="openRecent(project.path)">
                   {{ project.name }}
-                  @if (project.missing) {
-                    <span class="s">(Missing)</span>
-                  }
                 </button>
                 <span class="s">{{ path(project.path, project.name) }}</span>
                 <button
                   class="icon-btn"
                   type="button"
-                  [disabled]="project.missing"
                   style="margin-left: auto;"
                   [attr.aria-label]="'Open ' + project.name + ' in new window'"
                   [title]="'Open ' + project.name + ' in new window'"

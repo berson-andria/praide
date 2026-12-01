@@ -13,7 +13,11 @@ export class ProjectHistoryService {
 
   async refresh(): Promise<void> {
     try {
-      this.history.set(await this.api.projectHistory());
+      const snapshot = await this.api.projectHistory();
+      this.history.set({
+        ...snapshot,
+        projects: snapshot.projects.filter((project) => !project.missing),
+      });
     } catch (error) {
       await handleApiError(error, this.notices);
     }

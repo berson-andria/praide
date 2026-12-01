@@ -88,7 +88,9 @@ wrap the seven project commands and normalize object vs string rejections
 
 Stores/signals:
 
-- `ProjectHistoryService.history()` exposes the snapshot.
+- `ProjectHistoryService.history()` exposes the frontend snapshot. On refresh,
+  it filters entries marked `missing` from `projects` and preserves
+  `lastProject` (`src/app/core/services/project-history.service.ts:14-21`).
 - `NodeStore` owns `rootPath`, folder nodes, loading state
   (`src/app/core/store/node.store.ts:161-184`).
 - `TabStore` owns open tabs, preview state, and restore/focus state;
@@ -138,7 +140,9 @@ project marker (`src/app/feature/editor/editor.commands.ts:312-320`,
 `src-tauri/src/commands/project.rs:95-121`).
 
 **History:** open success calls `session_history::record_open`, history refresh
-reads app-data snapshot; remove/clear mutate and refresh
+reads the app-data snapshot; `ProjectHistoryService.refresh` filters missing
+entries from the frontend `projects` list while retaining `lastProject`;
+remove/clear mutate and refresh
 (`src-tauri/src/commands/project.rs:63-72`,
 `src-tauri/src/commands/project.rs:124-142`,
 `src/app/core/services/project-history.service.ts:14-35`).
@@ -155,9 +159,11 @@ Window close and process quit mutate no history.
 - `project_open`/close history behavior and run cancellation are in command
   implementations rather than a separate project service
   (`src-tauri/src/commands/project.rs:63-121`).
-- Listed missing folders remain in history with `missing: true`; they are not
-  deleted automatically and can be opened only after existence is restored
+- Rust history snapshots retain missing folders and mark them `missing: true`;
+  Angular filters those entries from the frontend `projects` list but preserves
+  `lastProject`. A later refresh includes a folder again if it exists
   (`src-tauri/src/services/session_history.rs:90-99`,
+  `src/app/core/services/project-history.service.ts:14-21`,
   `src/app/shared/models/project-startup.model.ts:3-12`).
 - History is capped at 10 newest entries and is stored in
   `<app-data>/last-session.json` with a `<app-data>/last-session.lock`
@@ -194,7 +200,8 @@ Window close and process quit mutate no history.
 
 Do not move session history into workspace files or git-tracked project data.
 Do not merge stale in-memory copies; every history write must re-read app data
-and merge under the history lock. Do not silently delete missing entries or
-change history during window close/quit. Preserve launch-folder precedence,
+and merge under the history lock. Do not silently delete missing records from
+Rust history or change history during window close/quit. The frontend may filter
+missing entries from its history list while preserving `lastProject`. Preserve launch-folder precedence,
 new-window empty startup, canonical-path deduplication, the ten-entry cap,
 atomic writes, and the conditional close-folder rule.
