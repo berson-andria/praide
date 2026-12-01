@@ -2,9 +2,9 @@
 
 ## 1. Purpose and ownership
 
-Tabs and Monaco editor state belong to Angular, not Rust: the tab store owns open-tab metadata, focus, diff metadata, and dirty IDs, while `EditorService` owns live Monaco models and `EditorCommands` coordinates tabs, nodes, saves, and project switches. Persistence is also Angular-owned in `WorkspaceStateService`, writing `.praide/cache/workspace.json`. [src/app/core/store/tab.store.ts:40] [src/app/feature/editor/services/editor.service.ts:50] [src/app/feature/editor/editor.commands.ts:20] [src/app/core/services/workspace-state.service.ts:15]
+Tabs and Monaco editor state are frontend-owned: the tab store owns open-tab metadata, focus, diff metadata, and dirty IDs, while `EditorService` owns live Monaco models and `EditorCommands` coordinates tabs, nodes, saves, and project switches. Workspace state is persisted by Angular's `WorkspaceStateService` to `.praide/cache/workspace.json`. [src/app/core/store/tab.store.ts:40] [src/app/feature/editor/services/editor.service.ts:50] [src/app/feature/editor/editor.commands.ts:20] [src/app/core/services/workspace-state.service.ts:15]
 
-No Rust tab/editor Rust type, service, Tauri command, or event is listed for this row in `docs/MAP.md:472`; the Rust side for these data shapes is therefore unverified by this domain review.
+Rust has no tab/editor type, service, Tauri command, or event for this domain; tab and editor UI state is Angular-owned. [docs/MAP.md:472] [src/app/core/store/tab.store.ts:40]
 
 ## 2. Data shapes
 
@@ -47,6 +47,7 @@ There is no API wrapper for tab data. No Tauri call is made by `TabStore` or `Ed
 - `pin(id)`: if `id === previewTabId()`, clears `previewTabId` to `null`, promoting the preview tab to a permanent tab. [src/app/core/store/tab.store.ts:126]
 - `isPreview(id)`: returns `previewTabId() === id`. [src/app/core/store/tab.store.ts:130]
 - `setDirty(id,dirty)`: updates dirty status; if `dirty` is true and `s.previewTabId === id`, clears `previewTabId: null`, automatically promoting the tab to a permanent tab on first edit. [src/app/core/store/tab.store.ts:91]
+- `closeTab(id)` / `closeMany(ids)`: closes the requested tabs and clears `previewTabId` when the closing IDs include the preview tab. [src/app/core/store/tab.store.ts:266] [src/app/core/store/tab.store.ts:271]
 - `persistableTabs` and `persistableFocusHistory`: filter out `previewTabId()`. While in-memory state retains the preview tab (so it can be active and cycled), preview tabs and preview diff metadata are excluded from workspace state persistence. [src/app/core/store/tab.store.ts:85]
 - `activate(id)`, `activateTab(Tab)`, `closeTab(id)`, `closeMany(ids)`, `closeAll()`, `closeOthers(id)`, `closeTabsToRight(id)`, `reorder(from,to)`, `cycleTab(direction)`, `nextTab()`, `previousTab()`: mutate tab/focus order and return active id where stated. [src/app/core/store/tab.store.ts:243] [src/app/core/store/tab.store.ts:271] [src/app/core/store/tab.store.ts:311] [src/app/core/store/tab.store.ts:346]
 - `updateTab(id,updates)`, `getTab(id)`, `isOpen(id)`, `isDirty(id)`, `isDiffTab(id)`, `getTabsByType(type)`: state lookup/update helpers. [src/app/core/store/tab.store.ts:255] [src/app/core/store/tab.store.ts:323]
@@ -62,7 +63,7 @@ In `MainPanel` (`src/app/layout/panels/main/main.ts`, `main-panel.html`, `main-p
 - Pinning removes the preview status (`previewTabId: null`). Triggers:
   - Double-clicking a tab header in the tab strip (`(dblclick)="pinTab(tab.id)"`).
   - Opening a file or diff non-preview (`EditorCommands.openFile` with `preview: false` or `GitDiffService.openResolved` with `preview: false`).
-  - Saving a CodeEditor file (`file.save` app command calls `tabStore.pin(id)`).
+  - Saving an active CodeEditor or DiffEditor tab (`file.save` calls `tabStore.pin(id)` before saving; DiffEditor saves its dirty worktree side when applicable). [src/app/core/services/command/app-commands.ts:25]
   - Modifying a file (`setDirty(id, true)` clears `previewTabId` if dirty id matches).
   - Double-clicking a file in the explorer, Git changes panel, Git graph commit details, or Git stash file list.
 
@@ -70,24 +71,17 @@ In `MainPanel` (`src/app/layout/panels/main/main.ts`, `main-panel.html`, `main-p
 
 1. **Open file (preview vs permanent):** UI/explorer single-click -> `EditorCommands.openFile(id, { preview: true, focus: false })` -> `TabStore.openPreviewFile` -> replaces clean preview in place -> Monaco shows model without stealing focus. Double-click -> `EditorCommands.openFile(id, { preview: false, focus: true })` -> `TabStore.pin` + `TabStore.openFile` -> permanent tab + editor focus. [src/app/feature/explorer/node/file-node/file-node.ts:52] [src/app/feature/editor/editor.commands.ts:161]
 2. **Open diff (preview vs permanent):** Git changes/graph/stash single-click -> `GitDiffService.open/openChange` with `preview: true` -> `TabStore.openPreviewDiff` -> replaces clean preview in place. Double-click -> `preview: false` -> `TabStore.pin` + `TabStore.openDiff` -> permanent tab. [src/app/feature/git/services/git-diff.service.ts:34] [src/app/feature/editor/features/diff-editor.component.ts:157]
-3. **Save:** Monaco Ctrl+S or command -> `EditorCommands.saveFile` -> format/model content -> NodeStore `writeFile` -> `EditorService.markSaved` -> dirty callbacks update `TabStore`; CodeEditor saves call `TabStore.pin`; save failure returns `false`. [src/app/core/services/command/app-commands.ts:23] [src/app/feature/editor/editor.commands.ts:247]
+3. **Save:** Monaco Ctrl+S or command -> `file.save` pins the active CodeEditor or DiffEditor tab; for a dirty worktree diff it saves the modified file side, while a CodeEditor saves its own id -> format/model content -> NodeStore `writeFile` -> `EditorService.markSaved` -> dirty callbacks update `TabStore`; save failure returns `false`. [src/app/core/services/command/app-commands.ts:25] [src/app/core/services/command/app-commands.ts:31] [src/app/feature/editor/editor.commands.ts:247]
 4. **Close:** tab UI/command -> `EditorCommands.closeTabs` -> prompt for dirty owned files -> save/discard or cancel -> `TabStore.closeMany` -> NodeStore/selection update; no Rust event. [src/app/feature/editor/editor.commands.ts:284] [src/app/layout/panels/main/main.ts:305]
 5. **Persist/restore:** tab state changes -> `WorkspaceStateService` effect serializes workspace cache using `persistableTabs()` and `persistableFocusHistory()`, excluding the active preview tab; close/prepare flushes it -> project restore resolves tabs and calls `setRestoredTabs`; no Rust event. [src/app/core/services/workspace-state.service.ts:48] [src/app/core/services/workspace-state.service.ts:119]
 
 ## 6. Gaps
 
-- The tab/domain row has no Rust implementation; this may mean tabs are intentionally frontend-only or the split is unverified.
-- `closeTab` / `closeMany` does not clear `TabStore.previewTabId` if the closed tab was the preview tab; `previewTabId` remains non-null until another preview opens or workspace tabs are restored. [src/app/core/store/tab.store.ts:271]
-- `file.save` in `app-commands.ts` explicitly pins `CodeEditor` tabs (`tabStore.pin(id)`), but does not pin `DiffEditor` tabs when saving working-tree diff edits. [src/app/core/services/command/app-commands.ts:29]
-- `Review` and `Chat` tab types are skipped by workspace restore; restore reports them as skipped types. [src/app/shared/models/workspace-state.model.ts:93] [src/app/core/services/workspace-state.service.ts:220]
-- There is no tab `*:changed` event and no Tauri persistence API; persistence is plugin-FS-only.
-- `DiffEditor` is not mounted until at least one diff tab exists, while code/diff panes are selected by store type. [src/app/feature/editor/editor.html:10]
-- `TabStore.closeTab` and `closeMany` remove tab data without clearing `previewTabId` when it names a removed tab (`src/app/core/store/tab.store.ts:271-307`).
+- Chat tabs are not persisted in workspace state; `serializeTab` returns `null` for `Chat`, so open chats are not restored after workspace reload. [src/app/shared/models/workspace-state.model.ts:226] [src/app/shared/models/workspace-state.model.ts:248]
 
 ## 7. Logic in the wrong layer
 
 | File:line | What it does | Where it belongs |
 |---|---|---|
-| `src/app/feature/editor/features/diff-editor.component.ts:216` | Manages diff-model acquisition, stale-load races, missing-model errors, and held-side release in the component. | `ModelSourceService` should own source resolution/race-safe acquisition and held-model lifecycle; the component should mount/render only. |
-| `src/app/core/services/command/app-commands.ts:79` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
+| `src/app/core/services/command/app-commands.ts:83-88` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
 

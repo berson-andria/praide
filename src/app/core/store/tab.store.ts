@@ -279,6 +279,7 @@ export const TabStore = signalStore(
         openedTabs: newTabs,
         focusHistory: newHistory,
         diffTabs,
+        ...(gone.has(store.previewTabId() ?? '') ? { previewTabId: null } : {}),
       });
 
       return newHistory[0]?.id ?? null;

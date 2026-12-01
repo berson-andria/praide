@@ -170,6 +170,6 @@ changes are watcher events owned by the watcher domain.
 
 ## 7. Logic in the wrong layer
 
-| File:line | What it does | Where it belongs |
-|---|---|---|
-| `src/app/feature/editor/features/diff-editor.component.ts:216` | Manages diff-model acquisition, stale-load races, missing-model errors, and held-side release in the component. | `ModelSourceService` should own source resolution/race-safe acquisition and held-model lifecycle; component should only mount and render the resulting handle. |
+No confirmed editor-specific finding in the current implementation. The former
+`diff-editor.component.ts:216` entry pointed at a commented-out placeholder, not
+diff-model lifecycle logic.

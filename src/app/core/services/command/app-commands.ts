@@ -28,6 +28,7 @@ export function registerAppCommands(): void {
     const tab = tabStore.activeTab();
 
     if (tab.type !== 'DiffEditor' && tab.type !== 'CodeEditor') return;
+    tabStore.pin(id);
     if (tabStore.isDiffTab(id)) {
       const modified = tabStore.diffTabs()[id].request.modified;
       if (modified.kind === 'worktree' && tabStore.isDirty(modified.fileId)) {
@@ -35,7 +36,6 @@ export function registerAppCommands(): void {
       }
       return;
     } else {
-      tabStore.pin(id);
       const saved = tabStore.isDirty(id) ? await editorCommand.saveFile(id) : undefined;
       editorCommand.focusActiveEditor();
       return saved;

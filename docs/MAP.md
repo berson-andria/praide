@@ -530,8 +530,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | `src/app/feature/tasks/task.service.ts:129` | Duplicates the Rust task eligibility contract; see [tasks and notes](domains/tasks-notes.md#tasks-notes). | Rust task service; Angular should consume the Rust result. |
 | `src-tauri/src/commands/project.rs:63` | See [workspace](domains/workspace.md). | Project/run/history services. |
 | `src-tauri/src/commands/project.rs:95` | See [workspace](domains/workspace.md). | Project/run/history services. |
-| `src/app/feature/editor/features/diff-editor.component.ts:216` | Manages diff-model acquisition, stale-load races, missing-model errors, and held-side release in the component. | `ModelSourceService` should own source resolution/race-safe acquisition and held-model lifecycle; the component should only mount and render. |
-| `src/app/core/services/command/app-commands.ts:79` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
+| `src/app/core/services/command/app-commands.ts:83-88` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
 | `src-tauri/src/commands/codemap.rs:94-107` | See [codemap](domains/codemap.md). | CodeMap service. |
 | `src-tauri/src/commands/fs.rs:103-169` | See [explorer nodes](domains/nodes.md). | Rust filesystem/search service. |
 | `src-tauri/src/commands/fs.rs:21-89` | See [explorer nodes](domains/nodes.md). | Rust filesystem service. |
