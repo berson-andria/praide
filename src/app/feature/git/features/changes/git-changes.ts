@@ -167,7 +167,10 @@ export class GitChanges {
   }
 
   async commitAndPush() {
-    if (await this.commitAndClear('staged')) await this.gitClient;
+    if (await this.commitAndClear('staged')) {
+      await this.gitClient.commit('all');
+      await this.gitClient.push();
+    }
   }
 
   async commitAndSync() {

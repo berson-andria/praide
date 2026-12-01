@@ -27,7 +27,7 @@ by `model:<id>`; they are not JSON settings
 |---|---|
 | No settings Rust type or service struct exists. | `SettingDef`: `key`, `type`, `default`, `scope`, `section`, `label`, `description`, `options?`, `status`, `subsection?` [settings.registry.ts:12](../../src/app/feature/setting/settings.registry.ts#L12). |
 | No general Rust settings type; `models::Registry` reads user settings for runs. | `SettingValue = boolean \| number \| string \| string[] \| Record<string, unknown>` and `StoredValues = Record<string, SettingValue>` [settings.registry.ts:9](../../src/app/feature/setting/settings.registry.ts#L9), [settings.service.ts:16](../../src/app/feature/setting/settings.service.ts#L16). |
-| `services/models::ModelEntry`: `id`, `type` (`api` or `local`), optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` (`src-tauri/src/services/models/mod.rs:22-39,76-90`). | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` [model-entry.model.ts:1](../../src/app/feature/setting/model-setting/model-entry.model.ts#L1). | Rust accepts `local` registry entries; Angular `parseModels` keeps only `api` entries (`models-settings.ts:217-246`). |
+| `services/models::ModelEntry`: `id`, `type` (`api` or `local`), optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` (`src-tauri/src/services/models/mod.rs:22-39,76-90`). | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` [model-entry.model.ts:1](../../src/app/feature/setting/model-setting/model-entry.model.ts#L1). | Rust accepts `local` registry entries, but Angular `parseModels` and the settings form currently keep/write only `api` entries (`models-settings.ts:217-246`). |
 
 `models.registry` is a string setting whose JSON payload is an array of
 `ModelEntry`; `models.defaultModel` is a string setting
@@ -35,6 +35,14 @@ by `model:<id>`; they are not JSON settings
 [settings.registry.ts:271](../../src/app/feature/setting/settings.registry.ts#L271).
 The Rust model command accepts scalar camelCase arguments and is not passed a
 `ModelEntry` [models.rs:9](../../src-tauri/src/commands/models.rs#L9).
+
+**Local model configuration decision:** configure a local model with the local
+server's API-compatible endpoint in `baseUrl`, so local and hosted providers
+use the same inference request path. The Rust broker requires `baseUrl` and
+sends chat-completion requests through its OpenAI-compatible client
+(`src-tauri/src/services/models/mod.rs:286-340`). The current Angular settings
+form does not yet load or save `type: 'local'` entries
+(`src/app/feature/setting/model-setting/models-settings.ts:217-246`).
 
 Relevant registry status:
 

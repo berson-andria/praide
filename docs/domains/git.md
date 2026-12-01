@@ -93,6 +93,9 @@ The exact sequence is in `src/app/feature/git/services/git.service.ts:157-163`, 
 UI action -> component or `GitClient` -> pipeline -> `GitService.mutate`/`GitService.commit` -> `git_run` -> Rust allowlist/process -> `GitResult` -> `refresh()` -> signal update -> notice/UI refresh.
 
 Commit prompts and unsaved-file handling occur in `src/app/feature/git/client/commit.pipeline.ts:10-74`; mutation serialization and refresh are in `src/app/feature/git/services/git.service.ts:211-228`.
+The Changes menu's “Commit & Push” handler calls `commitAndClear('staged')`,
+then `gitClient.commit('all')`, then `gitClient.push()` when the first commit
+returns true (`src/app/feature/git/features/changes/git-changes.ts:169-174`).
 
 ### Branch action
 
@@ -113,8 +116,7 @@ The helper and server are in `src-tauri/src/commands/askpass.rs:38-127` and `153
 - `GitDiffService.openChange` accepts `{ preview?, focus? }`, but ignores `focus` for diffs: `openResolved` does not accept a focus option and only untracked/conflicted file fallbacks receive it. `src/app/feature/git/services/git-diff.service.ts:63-77`.
 - No Rust Git service exists, so the command module owns allowlist, process, timeout, and environment policy.
 - No Git Tauri event exists for status changes; status is refreshed by `fsEvents$` and workspace effects, not an authoritative Git event. `src/app/feature/git/services/git.service.ts:157-163`.
-- `saveCredentials` calls `git credential reject/approve`, but Rust rejects `credential` because it is not in `ALLOWED_SUBCOMMANDS`. The method has no call site in `src/app/feature/git/`; the UI does not currently reach it (`src/app/feature/git/services/git.service.ts:886-898`, `src-tauri/src/commands/git.rs:24-49`).
-- The Git Changes menu's “Commit & Push” handler commits, then awaits the `gitClient` object without calling `push`; no push action follows the commit (`src/app/feature/git/features/changes/git-changes.html:400-410`, `src/app/feature/git/features/changes/git-changes.ts:169-171`).
+- `saveCredentials` has no call site in `src/app/feature/git/`; if invoked, it calls `git credential reject/approve`, which Rust rejects because `credential` is not in `ALLOWED_SUBCOMMANDS`. It is dormant in the current application (`src/app/feature/git/services/git.service.ts:886-898`, `src-tauri/src/commands/git.rs:24-49`).
 - `tests/` has no Git command or askpass flow tests. The Rust Git and askpass command modules contain no local test module; the existing output tests cover only the Git output channel (`tests/output.test.ts:152-165`).
 - Git status remains a service-level signal cache, rebuilt by `refresh()`/`load()`; there is no Git store (`src/app/feature/git/services/git.service.ts:96-156,231-265`).
 

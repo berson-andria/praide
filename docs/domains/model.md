@@ -16,13 +16,21 @@ See [settings registry](../../src/app/feature/setting/settings.registry.ts:262),
 
 | Rust | Angular | Difference |
 |---|---|---|
-| `services/models::ModelEntry` and `Registry` | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `baseUrl`, `modelName`, `apiKeyRef` | Rust loads a per-run snapshot from user app-data settings; API keys remain keychain-only. |
+| `services/models::ModelEntry`: `id`, `type` (`api` or `local`), optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` | Rust loads a per-run snapshot from user app-data settings and accepts both type values; the Angular settings parser currently keeps only `api` entries. API keys remain keychain-only. |
 | Model command arguments | `ModelEntry` API fields; `ModelDraft` has editable values | See [settings](./settings.md). |
 | Secret command arguments | `apiKeyRef?: string` contains `model:<id>`; secret value is not stored in JSON | See [settings](./settings.md). |
 | No Rust `Problem` type in `diagnostics.rs` | `ProblemInput`, `Problem`, `Severity`; `Severity = error|warning|info` | Angular diagnostics are a separate in-memory data structure, not IPC records. |
 
-`ModelEntry` is exactly the TypeScript interface in
+The Angular `ModelEntry` interface is in
 [model-entry.model.ts](../../src/app/feature/setting/model-setting/model-entry.model.ts:1).
+The Rust registry entry is a separate shape; its `type` accepts `api` or
+`local` (`src-tauri/src/services/models/mod.rs:22-39,76-90`). The broker uses
+`baseUrl` for either type and sends both through its OpenAI-compatible chat
+completion client (`src-tauri/src/services/models/mod.rs:286-340`).
+**Local model configuration decision:** point `baseUrl` at the local server's
+API-compatible endpoint so local models use the same inference path as hosted
+providers. The current Angular settings parser does not expose `type: 'local'`
+(`src/app/feature/setting/model-setting/models-settings.ts:217-246`).
 `ModelDraft` is the component-only edit shape
 [models-settings.ts](../../src/app/feature/setting/model-setting/models-settings.ts:17).
 Settings values are `SettingValue`
