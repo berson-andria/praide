@@ -459,14 +459,17 @@ Last updated: 2026-12-02
 │   │   │   │   └── workflows.rs
 │   │   │   ├── storage/
 │   │   │   │   └── mod.rs
+│   │   │   ├── askpass.rs
 │   │   │   ├── census.rs
 │   │   │   ├── fs.rs
+│   │   │   ├── git.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── note_service.rs
 │   │   │   ├── project.rs
 │   │   │   ├── project_focus.rs
 │   │   │   ├── project_lock.rs
 │   │   │   ├── proposal_service.rs
+│   │   │   ├── pty.rs
 │   │   │   ├── service_error.rs
 │   │   │   ├── session_history.rs
 │   │   │   ├── task_service.rs
@@ -518,12 +521,12 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Codemap | `src-tauri/src/types/codemap.rs` | `src-tauri/src/services/codemap/extract.rs`<br>`src-tauri/src/services/codemap/graph.rs`<br>`src-tauri/src/services/codemap/languages.rs`<br>`src-tauri/src/services/codemap/mod.rs`<br>`src-tauri/src/services/codemap/service.rs`<br>`src-tauri/src/services/codemap/store.rs`<br>`src-tauri/src/services/codemap/tree.rs` | `src-tauri/src/commands/codemap.rs` | `src/app/core/services/codemap/codemap.service.ts` | - | - | - | `docs/domains/codemap.md` |
 | Settings and models | - | `src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/models.rs` | - | `src/app/core/store/setting.store.ts` (empty, unused) | `src/app/feature/setting/settings.service.ts`<br>`src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md`<br>`docs/domains/model.md` |
 | Secrets | - | - | `src-tauri/src/commands/secrets.rs` | - | - | `src/app/feature/setting/model-setting/models-settings.ts` | - | `docs/domains/settings.md` |
-| Git | - | - | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
+| Git | - | `src-tauri/src/services/askpass.rs`<br>`src-tauri/src/services/git.rs` | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
 | LSP | - | `src-tauri/src/services/lsp/mod.rs`<br>`src-tauri/src/services/lsp/registry.rs`<br>`src-tauri/src/services/lsp/detect.rs`<br>`src-tauri/src/services/lsp/install.rs`<br>`src-tauri/src/services/lsp/servers.json` | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts`<br>`src/app/core/services/lsp/lsp.registry.service.ts`<br>`src/app/core/services/lsp/lsp-install.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts`<br>`src/app/core/services/lsp/lsp-selection.ts`<br>`src/app/core/services/lsp/lsp-servers.ts`<br>`src/app/core/services/lsp/lsp-prompt.service.ts`<br>`src/app/core/services/lsp/missing-server-dialog.ts`<br>`src/app/core/services/lsp/lsp-text.ts`<br>`src/app/feature/setting/lsp-settings/lsp-settings.ts` | - | `docs/domains/lsp.md` |
 | Workspace census | - | `src-tauri/src/services/census.rs` | `src-tauri/src/commands/census.rs` | `src/app/core/services/lsp/workspace-languages.service.ts` | - | `src/app/core/services/lsp/language-census.ts` | - | `docs/domains/lsp.md#workspace-languages` |
 | Notifications | - | - | - | - | `src/app/core/services/notification/notification.service.ts` | `src/app/core/services/notification/notification-list.ts` | - | `docs/domains/notifications.md` |
 | Output | - | - | - | - | - | `src/app/feature/output/output.service.ts`<br>`src/app/feature/output/output.model.ts`<br>`src/app/feature/output/output.format.ts`<br>`src/app/feature/output/output-view.ts`<br>`src/app/feature/output/output.ts`<br>`src/app/feature/git/services/git-output.ts` | - | `docs/domains/output.md` |
-| Terminal | - | - | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
+| Terminal | - | `src-tauri/src/services/pty.rs` | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
 | Search | `src-tauri/src/types/search.rs` | - | `src-tauri/src/commands/search.rs` | `src/app/feature/search/search.service.ts` | - | - | - | `docs/domains/search.md` |
 | Explorer and nodes | `src-tauri/src/types/workspace_node.rs` | `src-tauri/src/services/fs.rs` | `src-tauri/src/commands/fs.rs` | `src/app/core/services/file-system/file-system.service.ts` | `src/app/core/store/node.store.ts` | - | - | `docs/domains/explorer.md`<br>`docs/domains/nodes.md` |
 | Tabs and editor | - | - | - | - | `src/app/core/store/tab.store.ts`<br>`src/app/core/store/navigation.store.ts` | `src/app/core/services/command/app-commands.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/navigation/navigation.service.ts`<br>`src/app/feature/editor/editor.commands.ts`<br>`src/app/feature/editor/services/editor.service.ts`<br>`src/app/feature/editor/services/model-source.service.ts` | - | `docs/domains/tabs.md`<br>`docs/domains/editor.md` |
@@ -545,11 +548,6 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | `src-tauri/src/commands/fs.rs:21-89` | See [explorer nodes](domains/nodes.md). | Rust filesystem service. |
 | `src-tauri/src/commands/watcher.rs:8-24` | See [watcher and filesystem events](domains/watcher-fs.md). | Rust watcher service. |
 | `src/app/feature/explorer/node/node-dnd.directive.ts:126-143` | Drag/drop target validation is duplicated in static directive helpers. | `NodeStore` move/copy policy; the directive should collect UI events only. |
-| `src-tauri/src/commands/git.rs:67-208` | See [Git](domains/git.md). | Rust Git process/service module. |
-| `src-tauri/src/commands/askpass.rs:38-127` | See [Git](domains/git.md). | Rust Git/askpass service. |
-| `src-tauri/src/commands/pty.rs:53-146` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
-| `src-tauri/src/commands/pty.rs:151-178` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
-| `src-tauri/src/commands/pty.rs:182-192` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
 | `src/app/feature/git/features/changes/git-changes.ts:169-176` | The changes component sequences commit-and-push/sync workflows. | `GitClient` pipelines should own workflow sequencing. |
 | `src/app/feature/git/client/branch.pipeline.ts:43-77` | Stash-switch-restore/migrate recovery sequencing lives in a client pipeline. | `GitService` or a dedicated Git operation service should own the operation sequence. |
 | `src/app/feature/git/client/commit.pipeline.ts:18-74` | Commit preflight, staged/unstaged decisions, and recovery sequencing live in UI pipeline logic. | `GitService` or `GitClient` orchestration should own action sequencing. |

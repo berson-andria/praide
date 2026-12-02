@@ -26,7 +26,6 @@ pub fn run() {
         ))))
         .manage(commands::lsp::LspState::default())
         .manage(commands::lsp::LspInstallState::default())
-        .manage(commands::pty::PtyState::default())
         .manage(commands::codemap::CodeMapState::default())
         .manage(services::watcher::WorkspaceWatcher::default())
         .manage(services::project::ProjectState::default())
@@ -76,7 +75,7 @@ pub fn run() {
                         .reload_changed(&root, &paths);
                 });
             // Local server that git / ssh questions (password, passphrase, host key) are sent to.
-            app.manage(commands::askpass::Askpass::start(app.handle().clone())?);
+            app.manage(commands::askpass::start(app.handle().clone())?);
             Ok(())
         })
         .plugin(
