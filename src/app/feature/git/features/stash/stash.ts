@@ -146,6 +146,7 @@ type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitF
     .files {
       .file {
         padding-left: var(--space-16);
+        font-size: var(--font-size-ui)
       }
     }
     .file {

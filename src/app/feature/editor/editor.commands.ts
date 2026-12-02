@@ -14,6 +14,8 @@ import { SettingsService } from '../../feature/setting/settings.service';
 import { WorkspaceStateService } from '../../core/services/workspace-state.service';
 import { samePath } from '../../core/services/file-system/external-watcher.utils';
 import { ProjectHistoryService } from '../../core/services/project-history.service';
+import { ProjectClaimService } from '../../core/services/project-claim.service';
+import { runIfProjectFree } from '../../shared/models/project-claim.model';
 
 export type SaveChoice = 'save' | 'discard' | 'cancel';
 
@@ -32,6 +34,7 @@ export class EditorCommands {
   private readonly settings = inject(SettingsService);
   private readonly workspaceState = inject(WorkspaceStateService);
   private readonly projectHistory = inject(ProjectHistoryService);
+  private readonly projectClaim = inject(ProjectClaimService);
   private readonly autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private windowSaveTimer?: ReturnType<typeof setTimeout>;
 
@@ -322,20 +325,22 @@ export class EditorCommands {
   async openProject(path: string): Promise<void> {
     const previousRoot = this.nodes.rootPath();
     if (previousRoot && samePath(previousRoot, path)) return;
-    if (!(await this.workspaceState.prepareProjectSwitch())) return;
-    if (!(await this.closeAll())) {
-      this.workspaceState.cancelProjectSwitch();
-      return;
-    }
-    await this.nodes.loadFolder(path);
-    const openedRoot = this.nodes.rootPath();
-    if (!openedRoot || !samePath(openedRoot, path)) {
-      if (previousRoot)
-        await this.workspaceState.restoreProject(previousRoot, (id) => this.openFile(id));
-      else this.workspaceState.cancelProjectSwitch();
-      return;
-    }
-    await this.workspaceState.restoreProject(openedRoot, (id) => this.openFile(id));
+    await runIfProjectFree(path, (folder) => this.projectClaim.tryFocusHolder(folder), async () => {
+      if (!(await this.workspaceState.prepareProjectSwitch())) return;
+      if (!(await this.closeAll())) {
+        this.workspaceState.cancelProjectSwitch();
+        return;
+      }
+      await this.nodes.loadFolder(path);
+      const openedRoot = this.nodes.rootPath();
+      if (!openedRoot || !samePath(openedRoot, path)) {
+        if (previousRoot)
+          await this.workspaceState.restoreProject(previousRoot, (id) => this.openFile(id));
+        else this.workspaceState.cancelProjectSwitch();
+        return;
+      }
+      await this.workspaceState.restoreProject(openedRoot, (id) => this.openFile(id));
+    });
   }
 
   async closeFolder(): Promise<void> {

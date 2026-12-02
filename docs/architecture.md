@@ -34,6 +34,7 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 - The languages a folder uses come from a small walk of the folder, not the code map: it answers in
   milliseconds, needs no open workspace, and is not limited to languages the code map can extract.
 - Notices are Angular-owned UI state. Long work is a task notice the user cannot close, so it stays visible.
+- Project ownership uses one OS file lock per project in app data. Focus is a request file with acknowledgment; files are not a socket, so this needs no new crate or listening port.
 
 ## Project data
 
@@ -71,6 +72,9 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   keeps memory bounded without coordination with Rust.
 
 ## Superseded decisions
+
+- Process-local project state, no cross-process lock -> per-project OS file lock
+  with focus request: one project, one window, enforced in Rust.
 
 - Task records in Git -> ignored by default: branch switches removed them.
 - Note anchor for task links -> link stored on the task only: one authoritative

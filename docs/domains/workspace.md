@@ -87,8 +87,8 @@ the Angular event subscription and refresh (`src/app/core/services/tauri/work-sy
 
 ## 4. Angular
 
-`WorkApiService.projectOpen/projectClose/launchArgs/windowNew/projectHistory*`
-wrap the seven project commands and normalize object vs string rejections
+`WorkApiService.projectOpen/projectOpenElsewhere/projectFocusExisting/projectClose/launchArgs/windowNew/projectHistory*`
+wrap project commands and normalize object vs string rejections
 (`src/app/core/services/tauri/work-api.service.ts:41-53`,
 `src/app/core/services/tauri/work-api.service.ts:72-91`).
 
@@ -119,14 +119,17 @@ Stores/signals:
 ## 5. Flows
 
 **Startup:** app calls `ProjectStartupService.initialize`; it fetches
-`launch_args` and `project_history` together, chooses explicit folder, otherwise
-last project unless `newWindow`, checks existence, loads the node folder, then
+`launch_args` and `project_history` together. For `--folder`, it probes
+ownership and requests focus from an existing holder; successful focus exits
+this process, while an unresponsive holder leaves startup empty with a notice.
+Without `--folder`, an ordinary process quietly skips a saved folder held
+elsewhere; `--new-window` starts empty. It checks existence, loads the node folder, then
 waits/restores workspace state (`src/app/core/services/project-startup.service.ts:23-48`,
 `src/app/shared/models/project-startup.model.ts:3-12`). The exact path is:
 UI/init -> API -> Rust commands -> `ProjectState` -> refresh.
-The startup rule is launch folder, then saved last project for an ordinary
-process, then no folder. A missing launch folder or missing saved folder starts
-empty without an error.
+The startup rule is launch folder (focus holder and exit if held), then saved
+last project unless held elsewhere, then empty for `--new-window` or a missing
+folder. Missing folders start empty without an error.
 
 **Subscribe/open/refresh:** `WorkSyncService` subscribes to work events in its
 constructor, observes `NodeStore.rootPath`, then clears caches and awaits event
@@ -135,10 +138,23 @@ folder, refreshes history, awaits task/note refresh, and starts proposal/run/
 workflow refreshes concurrently (`src/app/core/services/tauri/work-sync.service.ts:50-68`,
 `src/app/core/services/tauri/work-sync.service.ts:85-115`).
 
-**Open via UI:** component/service calls `EditorCommands.openProject`;
-save current state, close tabs, load folder, restore workspace state
+**Open via UI:** component/service calls `EditorCommands.openProject`; first it
+probes ownership and asks a holder to focus. A focused or unresponsive holder
+leaves current tabs and project untouched. For an unheld folder it saves current
+state, closes tabs, loads folder, restores workspace state
 (`src/app/feature/editor/editor.commands.ts:294-310`). Node root change triggers
-`WorkSyncService` to subscribe/close/open/refresh.
+`WorkSyncService` to subscribe/close/open/refresh. If Rust open loses a race and
+returns `AlreadyOpen`, Angular closes tabs without saving the rejected
+workspace state, closes the requested folder, clears project caches, shows a
+notice, and does not retry. Workspace state writes and restores are guarded by
+the currently open root. The prior workspace state was saved before its tabs
+closed, so reopening that project can restore it; its visible tabs are closed
+in this race path.
+
+**New window:** `ProjectHistoryService.openInNewWindow` does not spawn when the
+folder is already this window's project or an existing holder is focused or
+unresponsive. A permitted spawn receives the folder; startup repeats the
+ownership check to cover the race.
 
 Rust locks the canonical project path for the lifetime of `ProjectState`.
 Opening the same path in another process returns `AlreadyOpen` before service
@@ -180,9 +196,13 @@ Window close and process quit mutate no history.
 - `project_open`/close history behavior and run cancellation are in command
   implementations rather than a separate project service
   (`src-tauri/src/commands/project.rs:63-121`).
-- Same-project exclusion and the focus signal are enforced in Rust; UI flow
-  and startup exit remain pending (slice 3). `ProjectState`, watchers, codemap state, and run state remain
-  process-local by decision.
+- Same-project exclusion, UI claim-before-load, startup checks/exit, and the
+  `window_new` flow are implemented. Each project has one OS lock in app data;
+  focus uses a request file and acknowledgment, not a socket, so there is no
+  listening port or new crate. `ProjectState`, watchers, codemap state, and run
+  state remain process-local by decision. Foreground restrictions, two-process
+  behavior, and a brief visible-window flash while `--folder` exits remain
+  unverified.
 - `project_lock::probe` leaves an empty `<key>.lock` file when a path is unheld; this is accepted.
 - Project history and launch arguments have no encryption, privacy/redaction
   guarantee, opt-out/retention UI beyond clearing, or sync/backup behavior.

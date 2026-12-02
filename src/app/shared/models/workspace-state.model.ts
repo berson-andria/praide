@@ -5,6 +5,10 @@ import type { Tab, TabContentType } from '../../core/store/tab.store';
 
 export const WORKSPACE_STATE_SCHEMA_VERSION = 1;
 
+export function workspaceStateRootIsOpen(stateRoot: string, currentRoot: string | null): boolean {
+  return currentRoot === stateRoot;
+}
+
 export interface PersistedWorkspaceTab {
   type: TabContentType;
   ref: string;
