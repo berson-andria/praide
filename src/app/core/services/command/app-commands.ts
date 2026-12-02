@@ -58,8 +58,8 @@ export function registerAppCommands(): void {
     if (!id) return;
     await editorCommand.closeTab(id);
   });
-  commands.register('tab.next', () => cycleTab(tabStore, +1));
-  commands.register('tab.previous', () => cycleTab(tabStore, -1));
+  commands.register('tab.next', () => tabStore.cycleTab(+1));
+  commands.register('tab.previous', () => tabStore.cycleTab(-1));
   commands.register('navigation.back', () => navigation.back());
   commands.register('navigation.forward', () => navigation.forward());
 
@@ -82,11 +82,4 @@ export function registerAppCommands(): void {
   });
   const blame = inject(GitBlameService);
   commands.register('git.toggleBlame', () => blame.toggle());
-}
-
-function cycleTab(store: InstanceType<typeof TabStore>, direction: 1 | -1): void {
-  const tabs = store.openTabs();
-  if (tabs.length < 2) return;
-  const current = tabs.indexOf(store.activeTabId() ?? '');
-  store.activate(tabs[(current + direction + tabs.length) % tabs.length]);
 }

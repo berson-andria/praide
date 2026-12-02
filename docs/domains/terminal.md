@@ -135,4 +135,3 @@ and the service is [`services/pty.rs:185-195`](../../src-tauri/src/services/pty.
   ([`pty.rs:54-67`](../../src-tauri/src/services/pty.rs:54)).
 ## 7. Logic in the wrong layer
 
-No PTY lifecycle or session-state logic remains in the Tauri command module; the commands delegate to `PtyService`.

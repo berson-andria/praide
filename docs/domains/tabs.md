@@ -86,7 +86,3 @@ In `MainPanel` (`src/app/layout/panels/main/main.ts`, `main-panel.html`, `main-p
 
 ## 7. Logic in the wrong layer
 
-| File:line | What it does | Where it belongs |
-|---|---|---|
-| `src/app/core/services/command/app-commands.ts:83-88` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
-
