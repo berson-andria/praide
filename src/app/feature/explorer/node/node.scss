@@ -9,6 +9,7 @@
   gap: 0.25em;
   cursor: pointer;
   background-color: var(--color-surface-panel);
+  font-size: var(--font-size-ui);
   &.is-active {
     background-color: var(--color-surface-hover);
   }
