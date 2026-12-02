@@ -207,24 +207,7 @@ commands and `model_test_local`/`fetch()` -> update `models.registry` through
 
 ## 6. Gaps
 
-- Rust's settings access remains read-only and limited to the user model
-  registry; workspace settings are not merged into run model configuration.
 - `setting.store.ts` exists as an empty file and is unused.
-- There is no settings Tauri event; Angular does not need an event listener
-  because it writes and owns both signal state and files.
-- Model registry JSON is parsed in the component; registry schema validation
-  is not a Rust/type-safe service boundary [models-settings.ts:290](../../src/app/feature/setting/model-setting/models-settings.ts#L290).
-- The repository's `tests/` contains no tests for `secret_set`, `secret_get`,
-  `secret_delete`, or `model_test_local`; those commands have no local test
-  module (`src-tauri/src/commands/secrets.rs:1-35`,
-  `src-tauri/src/commands/models.rs:1-110`).
-- Unknown ids in `lsp.disabledServers` and `lsp.preferredServers`, and unknown
-  language ids in `lsp.dontAskLanguages`, remain in the string lists but do not
-  match any registered server/language. Legacy `lsp.<id>.enabled`,
-  `commandPath`, and `args` keys are not in `SETTINGS`; `filterValues` drops
-  them from the in-memory settings values (`src/app/feature/setting/settings.registry.ts:82-330`;
-  `src/app/feature/setting/settings.service.ts:233-254`).
-
 ## 7. Logic in the wrong layer
 
 | Path:line | Finding |

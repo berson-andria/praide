@@ -132,9 +132,6 @@ and the Rust call is [`pty.rs:182-192`](../../src-tauri/src/commands/pty.rs:182)
 
 - No dedicated Rust terminal service; PTY lifecycle currently lives in a command
   module ([`pty.rs`](../../src-tauri/src/commands/pty.rs)).
-- There is no terminal store, persisted session list, or broadcast event;
-  state is service-owned and PTY event delivery is a per-session Channel
-  ([`terminal.service.ts:142-146`](../../src/app/feature/terminal/terminal.service.ts:142)).
 - Create and write/resize errors are not normalized to structured service
   errors; they remain plain Tauri strings or are swallowed
   ([`pty.rs:151-192`](../../src-tauri/src/commands/pty.rs:151),
@@ -143,9 +140,6 @@ and the Rust call is [`pty.rs:182-192`](../../src-tauri/src/commands/pty.rs:182)
   `SHELL` fallback and Windows `powershell.exe` are implemented, but end-to-end
   coverage outside the current Windows environment is unverified
   ([`pty.rs:40-48`](../../src-tauri/src/commands/pty.rs:40)).
-- A real shell session and all resize/write/exit behavior are unverified
-  by this pass; source inspection is complete, runtime behavior is not.
-
 ## 7. Logic in the wrong layer
 
 | Path:line | Finding | Reason |

@@ -153,39 +153,12 @@ Window close and process quit mutate no history.
 
 ## 6. Gaps
 
-- The Rust `ProjectState` does not emit `project:reloaded` on open/close;
-  Angular coordinates refresh (`src-tauri/src/services/project.rs:133-180`,
-  `src/app/core/services/tauri/work-sync.service.ts:93-115`).
 - `project_open`/close history behavior and run cancellation are in command
   implementations rather than a separate project service
   (`src-tauri/src/commands/project.rs:63-121`).
-- Rust history snapshots retain missing folders and mark them `missing: true`;
-  Angular filters those entries from the frontend `projects` list but preserves
-  `lastProject`. A later refresh includes a folder again if it exists
-  (`src-tauri/src/services/session_history.rs:90-99`,
-  `src/app/core/services/project-history.service.ts:14-21`,
-  `src/app/shared/models/project-startup.model.ts:3-12`).
-- History is capped at 10 newest entries and is stored in
-  `<app-data>/last-session.json` with a `<app-data>/last-session.lock`
-  (`src-tauri/src/services/session_history.rs:9-12`,
-  `src-tauri/src/services/session_history.rs:42-54`,
-  `src-tauri/src/services/session_history.rs:119-139`).
-- Corrupt or schema-v2 history is treated as empty; behavior of concurrent
-  stale writes is lock/merge-based and tested
-  (`src-tauri/src/services/session_history.rs:61-74`,
-  `src-tauri/src/services/session_history.rs:147-156`,
-  `src-tauri/src/services/session_history.rs:215-260`).
-- `launch_args` reads process args `--folder` and `--new-window`; it returns
-  `{ folder, newWindow }`, and `ProjectStartupService` is its caller
-  (`src-tauri/src/commands/project.rs:23-36`,
-  `src/app/core/services/project-startup.service.ts:23-27`).
 - No cross-process same-project lock is implemented. Two processes may therefore
   open the same folder and run workflows concurrently; `ProjectState`, watchers,
   codemap state, and run state remain process-local by decision.
-- Cross-process end-to-end smoke coverage for launch arguments, quit/relaunch,
-  missing folders, and nearly simultaneous history writes is not recorded in
-  the workspace tests. Rust and startup pure-function tests cover the merge
-  and selection rules, but do not prove actual OS-process behavior.
 - Project history and launch arguments have no encryption, privacy/redaction
   guarantee, opt-out/retention UI beyond clearing, or sync/backup behavior.
 

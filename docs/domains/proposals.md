@@ -1,11 +1,15 @@
 # Proposals
 
+## 1. Purpose and ownership
+
 Workflows may suggest tasks, but a suggestion is stored as a proposal and does
 not become a task until a user accepts it. Proposals are records in
 `.praide/runs/proposals/<id>.json`; they are not task statuses. The project root
 is the only `.praide` directory.
 
-## Proposal record
+## 2. Data shapes
+
+### Proposal record
 
 Records use camelCase. `kind` and `payload` must agree:
 
@@ -38,7 +42,31 @@ unknown fields, including identity and status fields.
 Proposal text is untrusted data. The UI must render it as plain text, never as
 HTML, and must not send it to a model as instructions.
 
-## UI commands
+## 3. Rust
+
+### Services
+
+#### Limits and validation
+
+Creation rejects invalid input with `Validation` and identifies the field:
+
+- `title` and each subtask title: 1–200 characters.
+- `description` and `acceptanceCriteria`, including subtask descriptions: at
+  most 10,000 characters each.
+- Task `subTasks`: at most 50 entries; `tasks.items`: at most 20 entries;
+  `subtasks.items`: at most 50 entries.
+- Batch keys match `[A-Za-z0-9_-]{1,32}` and are unique. `dependsOnKey` must
+  refer to an earlier item.
+- Serialized payload: at most 65,536 bytes.
+- At most 20 proposals per run, counting pending and decided proposals.
+- Every `dependsOn`, `linkedNoteIds` entry, `sourceTaskId`, and subtask
+  `taskId` must refer to an existing record when submitted. They are checked
+  again on acceptance, including dependencies and targets removed after
+  submission.
+
+### Commands
+
+#### UI commands
 
 Commands are asynchronous and always use the UI actor. Callers cannot choose
 an actor or a proposal status.
@@ -72,20 +100,7 @@ return `Forbidden`.
 their revisions, and emits one update per changed record. Unknown, malformed,
 and already seen ids are ignored. Calls may include at most 100 ids.
 
-## Events
-
-| Event | Payload |
-|---|---|
-| `proposal:created` | Full proposal |
-| `proposal:updated` | Full proposal |
-| `proposal:deleted` | `{ "id": string }` |
-
-Acceptance emits `task:created` for newly created tasks, then task updates for
-the parent or dependency reconciliation, `task:deleted` for a deleted source,
-and finally `proposal:updated`. Events are emitted after releasing the shared
-task/note/proposal mutation lock.
-
-## Workflow RPC
+#### Workflow RPC
 
 The only proposal-related RPC methods are:
 
@@ -103,25 +118,22 @@ task-create method. `proposals.accept`, `tasks.create`, and all other
 unlisted methods return method-not-found. Proposals remain available for
 review if their workflow later fails.
 
-## Limits and validation
+### Events
 
-Creation rejects invalid input with `Validation` and identifies the field:
+| Event | Payload |
+|---|---|
+| `proposal:created` | Full proposal |
+| `proposal:updated` | Full proposal |
+| `proposal:deleted` | `{ "id": string }` |
 
-- `title` and each subtask title: 1–200 characters.
-- `description` and `acceptanceCriteria`, including subtask descriptions: at
-  most 10,000 characters each.
-- Task `subTasks`: at most 50 entries; `tasks.items`: at most 20 entries;
-  `subtasks.items`: at most 50 entries.
-- Batch keys match `[A-Za-z0-9_-]{1,32}` and are unique. `dependsOnKey` must
-  refer to an earlier item.
-- Serialized payload: at most 65,536 bytes.
-- At most 20 proposals per run, counting pending and decided proposals.
-- Every `dependsOn`, `linkedNoteIds` entry, `sourceTaskId`, and subtask
-  `taskId` must refer to an existing record when submitted. They are checked
-  again on acceptance, including dependencies and targets removed after
-  submission.
+Acceptance emits `task:created` for newly created tasks, then task updates for
+the parent or dependency reconciliation, `task:deleted` for a deleted source,
+and finally `proposal:updated`. Events are emitted after releasing the shared
+task/note/proposal mutation lock.
 
-## Angular services
+## 4. Angular
+
+### Store signals
 
 ### `ProposalStore`
 
@@ -138,7 +150,11 @@ workspace are discarded.
 | `refresh()` | Coalesced proposal list on project open/reload |
 | `clear()` | Reset on workspace change |
 
-### `ProposalService`
+### Store/facade methods
+
+#### Angular services
+
+##### `ProposalService`
 
 Proposal inbox/planning projections and user decisions.
 
@@ -164,7 +180,7 @@ Exported pure editing helpers:
 - `removeSubtaskItem(payload, index)` returns a copied subtask payload without
   that item.
 
-### `ProposalNotifier`
+##### `ProposalNotifier`
 
 Purpose: group new notify proposals for the UI to present; it does not toast.
 
@@ -174,9 +190,9 @@ Purpose: group new notify proposals for the UI to present; it does not toast.
 and already-seen proposals, grouping each run with a 1000 ms quiet window and
 5000 ms maximum wait. It does not toast; the UI presents and dismisses groups.
 
-## UI recipes
+### UI recipes
 
-### Proposal inbox
+#### Proposal inbox
 
 1. Read `proposalService.notifications()` for pending notify items and
    `proposalService.unseenCount()` for the badge.
@@ -188,7 +204,7 @@ and already-seen proposals, grouping each run with a 1000 ms quiet window and
    records with `await proposalService.remove(proposal)`.
 5. Event-fed proposal signals update after Rust emits the changes.
 
-### Planning view (display proposals)
+#### Planning view (display proposals)
 
 1. Read `proposalService.display()` for pending proposals with
    `presentation: 'display'`.
@@ -199,7 +215,7 @@ and already-seen proposals, grouping each run with a 1000 ms quiet window and
    `proposalService.reject(proposal)`.
 4. The notifier never emits for display proposals.
 
-### Notification toast with grouping
+#### Notification toast with grouping
 
 1. Subscribe to `proposalNotifier.notifications$`.
 2. Each emission contains one run's grouped `proposalIds` and unique `kinds`,
@@ -209,7 +225,7 @@ and already-seen proposals, grouping each run with a 1000 ms quiet window and
 4. On dismissal call `proposalService.markSeen(notification.proposalIds)`.
    Already-seen proposals and display proposals do not create notifications.
 
-### Split-task approval
+#### Split-task approval
 
 1. Find a pending `kind: 'tasks'` proposal in `proposalService.all()` and make a
    deep editable copy with `editablePayload(proposal)`.
@@ -224,7 +240,16 @@ and already-seen proposals, grouping each run with a 1000 ms quiet window and
    or use `'delete'`. Rust creates the tasks before deleting the source and
    revalidates the final payload.
 
-## Known limits
+## 5. Flows
 
-- Proposals created before the app starts do not trigger notifier emissions.
+None.
+
+## 6. Gaps
+
+### Known limits
+
 - No bundled planning workflow currently creates `presentation: 'display'` proposals.
+
+## 7. Logic in the wrong layer
+
+None.

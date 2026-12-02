@@ -116,19 +116,6 @@ results; there is no shared structured error type.
 
 ## 6. Gaps
 
-- Explorer mutation ownership is incomplete: save/rename/delete/copy/mkdir use
-  Angular plugin-fs directly, not Rust services or Tauri commands.
-- Workspace search walks and searches files inside the Tauri command boundary;
-  it does not call an explicit Rust service function ([fs.rs](../../src-tauri/src/commands/fs.rs:120)).
-- Rust `FolderNode.isExpanded` has no TS field; Angular's separate UI state is the
-  only expansion source. This is intentionally a UI-state split, not established as
-  complete in Rust.
-- `FileNode.isDirty` exists on both sides, but Angular `isDirty` is declared and
-  Rust `isDirty` is produced; whether it is synchronized with TabStore is unverified.
-- External-edit conflict handling, own-save suppression, and watcher batching are
-  implemented in Angular because Rust emits generic filesystem events.
-- No automated tests for the explorer UI/store are present in the inspected frontend test tree. Relevant store and interaction code: `src/app/core/store/node.store.ts:164-206`, `src/app/feature/explorer/tree.ts:1-120`.
-
 ## 7. Logic in the wrong layer
 
 | File:line | What it does | Where it belongs |

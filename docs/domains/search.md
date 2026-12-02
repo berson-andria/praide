@@ -84,10 +84,6 @@ There is no dedicated search store or search event sync. The panel directly hold
 
 ## 6. Gaps
 
-- Task, code, and command modes are placeholders and are not implemented. [src/app/feature/search/search.ts](../../src/app/feature/search/search.ts:551)
-- Search has no Rust service, event, store, or structured search error code; errors are plain strings. [src-tauri/src/commands/search.rs](../../src-tauri/src/commands/search.rs:83) [docs/CONTEXT.md](../CONTEXT.md:86)
-- There is no automated search test file in the inspected Rust or Angular test trees; search implementation is in `src-tauri/src/commands/search.rs:83-244` and `src/app/feature/search/search.ts:302-399`.
-
 ## 7. Logic in the wrong layer
 
 | Path:line | Finding |

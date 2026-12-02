@@ -91,6 +91,8 @@ Last updated: 2026-11-30
 │   │   │   │   │   ├── lsp.registry.service.ts
 │   │   │   │   │   ├── missing-server-dialog.ts
 │   │   │   │   │   └── workspace-languages.service.ts
+│   │   │   │   ├── navigation/
+│   │   │   │   │   └── navigation.service.ts
 │   │   │   │   ├── notification/
 │   │   │   │   │   ├── notification-list.ts
 │   │   │   │   │   └── notification.service.ts
@@ -119,6 +121,7 @@ Last updated: 2026-11-30
 │   │   │   │   ├── settings-runtime.service.ts
 │   │   │   │   └── workspace-state.service.ts
 │   │   │   └── store/
+│   │   │       ├── navigation.store.ts
 │   │   │       ├── node.state.ts
 │   │   │       ├── node.store.ts
 │   │   │       ├── note.store.ts
@@ -477,6 +480,7 @@ Last updated: 2026-11-30
 │   └── tauri.conf.json
 ├── tests/
 │   ├── frontend-services.test.ts
+│   ├── navigation.test.ts
 │   ├── output.test.ts
 │   ├── project-startup.test.ts
 │   └── workspace-state.test.ts
@@ -517,7 +521,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Terminal | - | - | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
 | Search | `src-tauri/src/types/search.rs` | - | `src-tauri/src/commands/search.rs` | `src/app/feature/search/search.service.ts` | - | - | - | `docs/domains/search.md` |
 | Explorer and nodes | `src-tauri/src/types/workspace_node.rs` | `src-tauri/src/services/fs.rs` | `src-tauri/src/commands/fs.rs` | `src/app/core/services/file-system/file-system.service.ts` | `src/app/core/store/node.store.ts` | - | - | `docs/domains/explorer.md`<br>`docs/domains/nodes.md` |
-| Tabs and editor | - | - | - | - | `src/app/core/store/tab.store.ts` | `src/app/core/services/command/app-commands.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/feature/editor/editor.commands.ts`<br>`src/app/feature/editor/services/editor.service.ts`<br>`src/app/feature/editor/services/model-source.service.ts` | - | `docs/domains/tabs.md`<br>`docs/domains/editor.md` |
+| Tabs and editor | - | - | - | - | `src/app/core/store/tab.store.ts`<br>`src/app/core/store/navigation.store.ts` | `src/app/core/services/command/app-commands.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/navigation/navigation.service.ts`<br>`src/app/feature/editor/editor.commands.ts`<br>`src/app/feature/editor/services/editor.service.ts`<br>`src/app/feature/editor/services/model-source.service.ts` | - | `docs/domains/tabs.md`<br>`docs/domains/editor.md` |
 | Diagnostics | - | - | `src-tauri/src/commands/diagnostics.rs` | `src/app/core/services/diagnostics.service.ts` | - | `src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md#diagnostics` |
 | Anything else | - | - | - | `src/app/core/services/tauri/tauri-bridge.service.ts` | - | `src/app/core/services/close-handler.service.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/dialog/dialog.service.ts`<br>`src/app/core/services/layout.service.ts`<br>`src/app/core/services/message.service.ts`<br>`src/app/core/services/monitoring.service.ts`<br>`src/app/core/services/replace.service.ts`<br>`src/app/core/services/tauri/tauri-boot.service.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/feature/chat/chat.service.ts` | - | - |
 | Uncategorized | `src-tauri/src/types/mod.rs` | `src-tauri/src/services/mod.rs`<br>`src-tauri/src/services/service_error.rs`<br>`src-tauri/src/services/storage/mod.rs` | `src-tauri/src/commands/mod.rs` | - | - | - | - | - |

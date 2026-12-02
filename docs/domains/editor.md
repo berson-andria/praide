@@ -65,6 +65,7 @@ tab, editor, or Monaco state (MAP row:
 | `FolderNode { base flattened, is_expanded, children }` | `FolderNode { ...BaseNode, children }` | Rust has `isExpanded`; TS stores folder expansion in `FolderUiState` ([workspace_node.rs](../../src-tauri/src/types/workspace_node.rs):21, [node.state.ts](../../src/app/core/store/node.state.ts):20). |
 | - | `Tab { id, type, title?, data? }` / `TabState { openedTabs, focusHistory, diffTabs, dirty }` | No Rust tab shape ([tab.store.ts](../../src/app/core/store/tab.store.ts):5). |
 | - | `DiffSide`, `DiffRequest`, `DiffTab` | Angular-only diff-model metadata ([diff-tab.ts](../../src/app/feature/editor/features/diff-tab.ts):3). |
+| - | Navigation cursor location: `line`, `column` on `NavEntry` | Cursor positions are stored in navigation entries in `NavigationStore`, alongside tab history rather than in `EditorService` or `TabStore` ([navigation.store.ts](../../src/app/core/store/navigation.store.ts):3-12). |
 
 `Node` is Rust untagged `FileNode | FolderNode`; Angular is the same union shape
 ([workspace_node.rs](../../src-tauri/src/types/workspace_node.rs):30,
@@ -119,6 +120,7 @@ changes are watcher events owned by the watcher domain.
   mounting, model acquisition/release, dirty tracking, and save-state methods.
 - `ModelSourceService` maps working files and Git sides to Monaco models and
   refreshes live HEAD/index snapshots ([model-source.service.ts](../../src/app/feature/editor/services/model-source.service.ts):31).
+- `CodeEditor` forwards Monaco cursor changes to `NavigationService.recordCursor`; navigation entries store 1-based line and column values. When back/forward selects a cursor entry, `NavigationService` waits up to two seconds for `EditorService.revealPosition` to succeed; it makes no explicit clamp for a line that no longer exists, and the reveal is attempted with the recorded position. [code-editor.component.ts](../../src/app/feature/editor/features/code-editor.component.ts):115-121 [navigation.service.ts](../../src/app/core/services/navigation/navigation.service.ts):156-170
 
 ## 5. Main flows
 
@@ -148,25 +150,9 @@ changes are watcher events owned by the watcher domain.
   -> diff handle; no Rust editor event/store listener is involved
   ([tab.store.ts](../../src/app/core/store/tab.store.ts):108,
   [diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):157).
+- **Restore cursor during navigation:** Back/forward selects a `cursor` entry -> show or reopen its file -> `EditorService.revealPosition(tabId, line, column)` retries until success or the two-second timeout. If the document has fewer lines than the recorded line, the code does not explicitly clamp or remap the stored position. [navigation.service.ts](../../src/app/core/services/navigation/navigation.service.ts):142-170
 
 ## 6. Gaps
-
-- Rust tab/editor state does not exist; persistence is unverified.
-- In `DiffEditor.show()`, `skipFocus` is read from `commands.consumeSkipFocus`, but
-  `DiffEditor.shownTabId` is never set (always `null`), so `DiffEditor.show()`
-  never calls `handle.focus()` regardless of focus options
-  ([diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):78,
-  [diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):191).
-- `GitDiffService.openChange` accepts `{ preview?, focus? }`, but `focus` is only passed
-  when falling back to `openPath` for untracked/conflicted files; for diff changes, `openResolved`
-  does not accept or honor `focus` ([git-diff.service.ts](../../src/app/feature/git/services/git-diff.service.ts):63).
-- File saves bypass the Rust file-read/filesystem commands via plugin
-  `writeTextFile`, so save errors are plugin/Tauri behavior, unverified here.
-- External-edit reload for editor models is unverified in this scope.
-- The `Open file` diff button is a disabled/commented placeholder
-  ([diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):211).
-- `EditorService.loading` retries only failed dynamic imports; retry/unload
-  behavior beyond that is unverified.
 
 ## 7. Logic in the wrong layer
 
