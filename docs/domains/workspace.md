@@ -49,6 +49,7 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 | `ProjectState::open` | Validate and canonicalize directory, install task/note/proposal services, recover interrupted work. | `Validation`, `Io` (`src-tauri/src/services/project.rs:133-180`). |
 | `ProjectState::close` | Clear the held project state. | `Io` (`src-tauri/src/services/project.rs:228-234`). |
 | `project_lock::acquire/read_holder` | Hold one OS file lock per canonical project path under app-data `locks/`; JSON holder metadata is advisory. Opening an already-held path returns `AlreadyOpen`. | `AlreadyOpen`, `Io` (`src-tauri/src/services/project_lock.rs`). |
+| `project_lock::probe` / `project_focus::request_focus` | Probe shared project locks and signal an existing holder through an atomic `.focus` request acknowledged by its listener. | `FocusOutcome` (`src-tauri/src/services/project_lock.rs`, `src-tauri/src/services/project_focus.rs`). |
 | `ProjectState::root_path/services` | Read current root or require an open project. | `Io`, `NoProject` (`src-tauri/src/services/project.rs:213-227`). |
 | `session_history::record_open` | Record canonical path, timestamp, name, merge concurrent writes, and cap history. | `io::Result` (`src-tauri/src/services/session_history.rs:101-119`). |
 | `session_history::snapshot/remove_project/clear_projects/clear_last_project` | Build missing-aware snapshot or mutate history. | `io::Result` (`src-tauri/src/services/session_history.rs:76-99`, `src-tauri/src/services/session_history.rs:121-139`). |
@@ -65,6 +66,8 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 | `project_history` | — | `ProjectHistorySnapshot` |
 | `project_history_remove` | `path` | `void` |
 | `project_history_clear` | — | `void` |
+| `project_focus_existing` | `path` | `"focused" | "notHeld" | "unresponsive"` |
+| `project_open_elsewhere` | `path` | `boolean` |
 
 Registered in `src-tauri/src/lib.rs:79-85`; implementations and args are in
 `src-tauri/src/commands/project.rs:23-142`.
@@ -144,6 +147,17 @@ the currently open project and its lock. Holder JSON is best-effort advisory
 metadata; the OS lock file itself is never deleted. Run cancellation and
 history recording occur only after the requested project opens successfully.
 
+### Focus request
+
+An existing window can be asked to focus through `<app-data>/locks/<key>.focus`.
+The requester first probes the OS lock; a free project produces no request.
+When held, it briefly grants foreground permission on Windows when holder PID
+metadata is available, then atomically writes a nonce-bearing request. The
+holder polls only its current project's request, focuses its recorded window,
+and deletes the request as acknowledgment. Requests older than ten seconds or
+with invalid content are discarded. If a project switch kills a script, X's
+lock is released at the swap while that killed script may still be exiting.
+
 **Close:** UI saves/restores state first, closes tabs, then `NodeStore.closeFolder`;
 root change calls `project_close`, which cancels active runs and clears the last
 project marker (`src/app/feature/editor/editor.commands.ts:312-320`,
@@ -166,9 +180,10 @@ Window close and process quit mutate no history.
 - `project_open`/close history behavior and run cancellation are in command
   implementations rather than a separate project service
   (`src-tauri/src/commands/project.rs:63-121`).
-- Same-project access is enforced in Rust; focus signal and UI flow pending
-  (slices 2-3). `ProjectState`, watchers, codemap state, and run state remain
+- Same-project exclusion and the focus signal are enforced in Rust; UI flow
+  and startup exit remain pending (slice 3). `ProjectState`, watchers, codemap state, and run state remain
   process-local by decision.
+- `project_lock::probe` leaves an empty `<key>.lock` file when a path is unheld; this is accepted.
 - Project history and launch arguments have no encryption, privacy/redaction
   guarantee, opt-out/retention UI beyond clearing, or sync/backup behavior.
 

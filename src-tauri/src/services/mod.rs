@@ -5,6 +5,7 @@ pub mod lsp;
 pub mod models;
 pub mod note_service;
 pub mod project;
+pub mod project_focus;
 pub mod project_lock;
 pub mod proposal_service;
 pub mod runs;

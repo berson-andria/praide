@@ -34,8 +34,37 @@ pub fn run() {
             let handle = app.handle().clone();
             let resource_dir = app.path().resource_dir().ok();
             let app_data_dir = app.path().app_data_dir()?;
-            app.state::<services::project::ProjectState>()
+            app.try_state::<services::project::ProjectState>()
+                .ok_or_else(|| std::io::Error::other("ProjectState was not managed before setup"))?
                 .set_locks_dir(app_data_dir.join("locks"))?;
+            let key_handle = app.handle().clone();
+            let focus_handle = app.handle().clone();
+            let locks_dir = app_data_dir.join("locks");
+            let listener = services::project_focus::spawn_focus_listener(
+                locks_dir,
+                move || {
+                    key_handle
+                        .state::<services::project::ProjectState>()
+                        .held_key()
+                },
+                move || {
+                    let handle = focus_handle.clone();
+                    let callback_handle = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        let state = callback_handle.state::<services::project::ProjectState>();
+                        let label = state.held_window_label().unwrap_or_else(|| "main".into());
+                        let window = callback_handle
+                            .get_webview_window(&label)
+                            .or_else(|| callback_handle.get_webview_window("main"));
+                        if let Some(window) = window {
+                            let _ = window.unminimize();
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    });
+                },
+            );
+            app.manage(FocusListener { _handle: listener });
             app.manage(services::runs::RunManager::with_runtime_dirs(
                 resource_dir,
                 Some(app_data_dir),
@@ -89,6 +118,8 @@ pub fn run() {
             commands::watcher::watch_start,
             commands::watcher::watch_stop,
             commands::project::project_open,
+            commands::project::project_focus_existing,
+            commands::project::project_open_elsewhere,
             commands::project::project_close,
             commands::project::launch_args,
             commands::project::window_new,
@@ -172,4 +203,8 @@ pub fn run() {
             }
         }
     });
+}
+
+struct FocusListener {
+    _handle: services::project_focus::ListenerHandle,
 }

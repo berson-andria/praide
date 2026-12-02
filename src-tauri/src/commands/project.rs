@@ -1,5 +1,7 @@
 use crate::services::{
-    project::{ProjectState, TauriEventSink},
+    project::{strip_windows_verbatim_prefix, ProjectState, TauriEventSink},
+    project_focus::{self, FocusOutcome},
+    project_lock::{self, Probe},
     runs::RunManager,
     service_error::ServiceError,
     session_history::{self, HistorySnapshot},
@@ -10,6 +12,61 @@ use std::{
     process::{Command, Stdio},
 };
 use tauri::{AppHandle, Manager, State};
+
+#[tauri::command]
+pub fn project_focus_existing(path: String, state: State<'_, ProjectState>) -> &'static str {
+    let Ok(canonical) = canonical_project_path(&path) else {
+        return "notHeld";
+    };
+    let Ok(locks_dir) = state.locks_dir() else {
+        return "notHeld";
+    };
+    let outcome = project_focus::request_focus(
+        &locks_dir,
+        &canonical,
+        std::time::Duration::from_secs(2),
+        allow_foreground,
+    );
+    match outcome {
+        FocusOutcome::Focused => "focused",
+        FocusOutcome::NotHeld => "notHeld",
+        FocusOutcome::Unresponsive => "unresponsive",
+    }
+}
+
+#[tauri::command]
+pub fn project_open_elsewhere(path: String, state: State<'_, ProjectState>) -> bool {
+    let Ok(canonical) = canonical_project_path(&path) else {
+        return false;
+    };
+    let key = project_lock::path_key(&canonical);
+    if state.held_key().as_deref() == Some(&key) {
+        return false;
+    }
+    let Ok(locks_dir) = state.locks_dir() else {
+        return false;
+    };
+    matches!(
+        project_lock::probe(&locks_dir, &canonical),
+        Ok(Probe::Held(_))
+    )
+}
+
+fn canonical_project_path(path: &str) -> Result<String, std::io::Error> {
+    let canonical = std::path::Path::new(path).canonicalize()?;
+    Ok(strip_windows_verbatim_prefix(&canonical.to_string_lossy()).to_owned())
+}
+
+#[cfg(windows)]
+fn allow_foreground(pid: u32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+    unsafe {
+        AllowSetForegroundWindow(pid);
+    }
+}
+
+#[cfg(not(windows))]
+fn allow_foreground(_: u32) {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,9 +125,14 @@ pub async fn project_open(
     window: tauri::WebviewWindow,
 ) -> Result<String, ServiceError> {
     let opened = state
-        .open_with_run_guard_and_label(path, TauriEventSink(app.clone()), runs.guard(), window.label())
+        .open_with_run_guard_and_label(
+            path,
+            TauriEventSink(app.clone()),
+            runs.guard(),
+            window.label(),
+            || runs.cancel_for_project_change("project closed"),
+        )
         .map(|p| p.to_string_lossy().into_owned())?;
-    runs.cancel_for_project_change("project closed")?;
     let data_dir = app.path().app_data_dir().map_err(|error| {
         ServiceError::new(
             crate::services::service_error::ServiceErrorCode::Io,
