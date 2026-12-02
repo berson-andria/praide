@@ -65,11 +65,12 @@ pub async fn project_open(
     app: AppHandle,
     state: State<'_, ProjectState>,
     runs: State<'_, RunManager>,
+    window: tauri::WebviewWindow,
 ) -> Result<String, ServiceError> {
-    runs.cancel_for_project_change("project closed")?;
     let opened = state
-        .open_with_run_guard(path, TauriEventSink(app.clone()), runs.guard())
+        .open_with_run_guard_and_label(path, TauriEventSink(app.clone()), runs.guard(), window.label())
         .map(|p| p.to_string_lossy().into_owned())?;
+    runs.cancel_for_project_change("project closed")?;
     let data_dir = app.path().app_data_dir().map_err(|error| {
         ServiceError::new(
             crate::services::service_error::ServiceErrorCode::Io,

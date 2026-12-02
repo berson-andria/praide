@@ -17,6 +17,7 @@ pub enum ServiceErrorCode {
     Io,
     Corrupt,
     NoProject,
+    AlreadyOpen,
     RunActive,
     TrustRequired,
     WorkflowChoiceRequired,

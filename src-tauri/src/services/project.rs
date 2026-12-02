@@ -1,5 +1,6 @@
 use super::{
     note_service::NoteService,
+    project_lock::{self, LockError, LockInfo, ProjectLock},
     proposal_service::ProposalService,
     runs::recover_interrupted_runs,
     service_error::{Actor, ChangeEvent, EventSink, ServiceError, ServiceErrorCode},
@@ -76,9 +77,30 @@ pub struct ProjectServices {
     pub notes: NoteService,
     pub proposals: ProposalService,
 }
-#[derive(Default)]
-pub struct ProjectState(RwLock<Option<Arc<ProjectServices>>>);
+struct OpenProject {
+    services: Arc<ProjectServices>,
+    lock: ProjectLock,
+}
+pub struct ProjectState {
+    open: RwLock<Option<OpenProject>>,
+    locks_dir: RwLock<PathBuf>,
+}
+impl Default for ProjectState {
+    fn default() -> Self {
+        Self {
+            open: RwLock::new(None),
+            locks_dir: RwLock::new(std::env::temp_dir().join("praide-locks")),
+        }
+    }
+}
 impl ProjectState {
+    pub fn set_locks_dir(&self, path: PathBuf) -> Result<(), ServiceError> {
+        *self
+            .locks_dir
+            .write()
+            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))? = path;
+        Ok(())
+    }
     pub fn reload_changed(&self, batch_root: &Path, paths: &[PathBuf]) {
         self.reload_changed_with_retry(batch_root, paths, || {
             std::thread::sleep(std::time::Duration::from_millis(150));
@@ -137,6 +159,14 @@ impl ProjectState {
     ) -> Result<PathBuf, ServiceError> {
         self.open_internal(path, sink, None)
     }
+    pub fn open_with_lock_dir(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+        locks_dir: &Path,
+    ) -> Result<PathBuf, ServiceError> {
+        self.open_internal_at(path, sink, None, locks_dir, "")
+    }
     pub fn open_with_run_guard(
         &self,
         path: impl AsRef<Path>,
@@ -145,11 +175,40 @@ impl ProjectState {
     ) -> Result<PathBuf, ServiceError> {
         self.open_internal(path, sink, Some(run_guard))
     }
+    pub fn open_with_run_guard_and_label(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+        run_guard: Arc<dyn super::task_service::RunGuard>,
+        window_label: &str,
+    ) -> Result<PathBuf, ServiceError> {
+        let locks_dir = self
+            .locks_dir
+            .read()
+            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
+            .clone();
+        self.open_internal_at(path, sink, Some(run_guard), &locks_dir, window_label)
+    }
     fn open_internal(
         &self,
         path: impl AsRef<Path>,
         sink: impl EventSink + 'static,
         run_guard: Option<Arc<dyn super::task_service::RunGuard>>,
+    ) -> Result<PathBuf, ServiceError> {
+        let locks_dir = self
+            .locks_dir
+            .read()
+            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
+            .clone();
+        self.open_internal_at(path, sink, run_guard, &locks_dir, "")
+    }
+    fn open_internal_at(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+        run_guard: Option<Arc<dyn super::task_service::RunGuard>>,
+        locks_dir: &Path,
+        window_label: &str,
     ) -> Result<PathBuf, ServiceError> {
         let path = path.as_ref();
         if !path.is_dir() {
@@ -161,6 +220,41 @@ impl ProjectState {
             .canonicalize()
             .map_err(|e| ServiceError::validation(e.to_string()))?;
         let root = PathBuf::from(strip_windows_verbatim_prefix(&canonical.to_string_lossy()));
+        let canonical_string = root.to_string_lossy().into_owned();
+        let key = project_lock::path_key(&canonical_string);
+        let mut current = self
+            .open
+            .write()
+            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?;
+        let same_project = current
+            .as_ref()
+            .is_some_and(|opened| opened.lock.key() == key);
+        let new_lock = if same_project {
+            // Keep this process's existing OS handle; a second handle would self-conflict.
+            None
+        } else {
+            Some(
+                project_lock::acquire(
+                    locks_dir,
+                    &canonical_string,
+                    &LockInfo {
+                        pid: std::process::id(),
+                        window_label: window_label.to_owned(),
+                        path: canonical_string.clone(),
+                        schema_version: 1,
+                    },
+                )
+                .map_err(|error| match error {
+                    LockError::AlreadyHeld => ServiceError::new(
+                        ServiceErrorCode::AlreadyOpen,
+                        "Project is already open in another process",
+                    ),
+                    LockError::Io(error) => {
+                        ServiceError::new(ServiceErrorCode::Io, error.to_string())
+                    }
+                })?,
+            )
+        };
         let lock = Arc::new(Mutex::new(()));
         let sink: Arc<dyn EventSink> = Arc::new(sink);
         let mut task_service = TaskService::new(&root, lock.clone(), SharedSink(sink.clone()));
@@ -176,11 +270,16 @@ impl ProjectState {
             notes,
             proposals,
         });
-        *self
-            .0
-            .write()
-            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))? =
-            Some(shared.clone());
+        let lock = if same_project {
+            current.take().expect("same project exists").lock
+        } else {
+            new_lock.expect("new project lock acquired")
+        };
+        *current = Some(OpenProject {
+            services: shared.clone(),
+            lock,
+        });
+        drop(current);
         match shared.tasks.load() {
             Ok(tasks) => {
                 for task in tasks {
@@ -227,23 +326,24 @@ impl ProjectState {
         Ok(root)
     }
     pub fn services(&self) -> Result<Arc<ProjectServices>, ServiceError> {
-        self.0
+        self.open
             .read()
             .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
-            .clone()
+            .as_ref()
+            .map(|opened| opened.services.clone())
             .ok_or_else(|| ServiceError::new(ServiceErrorCode::NoProject, "No project is open"))
     }
     pub fn root_path(&self) -> Result<Option<PathBuf>, ServiceError> {
         Ok(self
-            .0
+            .open
             .read()
             .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
             .as_ref()
-            .map(|project| project.root.clone()))
+            .map(|opened| opened.services.root.clone()))
     }
     pub fn close(&self) -> Result<(), ServiceError> {
         *self
-            .0
+            .open
             .write()
             .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))? = None;
         Ok(())
@@ -481,6 +581,129 @@ mod tests {
             fs::read_to_string(malformed_directory.join("run.json")).unwrap(),
             "{"
         );
+    }
+    #[test]
+    fn same_project_reuses_lock_and_close_releases_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = tempfile::tempdir().unwrap();
+        let state = ProjectState::default();
+        state
+            .open_with_lock_dir(dir.path(), RecordingSink::default(), locks.path())
+            .unwrap();
+        state
+            .open_with_lock_dir(dir.path(), RecordingSink::default(), locks.path())
+            .unwrap();
+        assert!(matches!(
+            project_lock::acquire(
+                locks.path(),
+                &dir.path().canonicalize().unwrap().to_string_lossy(),
+                &LockInfo {
+                    pid: 1,
+                    window_label: String::new(),
+                    path: String::new(),
+                    schema_version: 1,
+                }
+            ),
+            Err(LockError::AlreadyHeld)
+        ));
+        state.close().unwrap();
+        assert!(project_lock::acquire(
+            locks.path(),
+            &dir.path().canonicalize().unwrap().to_string_lossy(),
+            &LockInfo {
+                pid: 1,
+                window_label: String::new(),
+                path: String::new(),
+                schema_version: 1,
+            }
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn refused_second_open_does_not_recover_interrupted_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = tempfile::tempdir().unwrap();
+        let first = ProjectState::default();
+        first
+            .open_with_lock_dir(dir.path(), RecordingSink::default(), locks.path())
+            .unwrap();
+        let task = first
+            .services()
+            .unwrap()
+            .tasks
+            .create(TaskItem::new("running"))
+            .unwrap();
+        first
+            .services()
+            .unwrap()
+            .tasks
+            .set_status(&task.id, TaskStatus::Running, task.rev, Actor::System)
+            .unwrap();
+        let second = ProjectState::default();
+        assert_eq!(
+            second
+                .open_with_lock_dir(dir.path(), RecordingSink::default(), locks.path())
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::AlreadyOpen
+        );
+        assert_eq!(
+            first
+                .services()
+                .unwrap()
+                .tasks
+                .get(&task.id)
+                .unwrap()
+                .status,
+            TaskStatus::Running
+        );
+    }
+
+    #[test]
+    fn locked_switch_failure_preserves_current_project() {
+        let x = tempfile::tempdir().unwrap();
+        let y = tempfile::tempdir().unwrap();
+        let locks = tempfile::tempdir().unwrap();
+        let state = ProjectState::default();
+        state
+            .open_with_lock_dir(x.path(), RecordingSink::default(), locks.path())
+            .unwrap();
+        let _other = project_lock::acquire(
+            locks.path(),
+            &y.path().canonicalize().unwrap().to_string_lossy(),
+            &LockInfo {
+                pid: 1,
+                window_label: String::new(),
+                path: String::new(),
+                schema_version: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state
+                .open_with_lock_dir(y.path(), RecordingSink::default(), locks.path())
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::AlreadyOpen
+        );
+        assert_eq!(
+            state.root_path().unwrap().unwrap(),
+            state.services().unwrap().root
+        );
+        assert!(matches!(
+            project_lock::acquire(
+                locks.path(),
+                &x.path().canonicalize().unwrap().to_string_lossy(),
+                &LockInfo {
+                    pid: 1,
+                    window_label: String::new(),
+                    path: String::new(),
+                    schema_version: 1,
+                },
+            ),
+            Err(LockError::AlreadyHeld)
+        ));
     }
     #[test]
     fn classifies_only_direct_valid_task_and_note_ids() {

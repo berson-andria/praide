@@ -34,6 +34,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let resource_dir = app.path().resource_dir().ok();
             let app_data_dir = app.path().app_data_dir()?;
+            app.state::<services::project::ProjectState>()
+                .set_locks_dir(app_data_dir.join("locks"))?;
             app.manage(services::runs::RunManager::with_runtime_dirs(
                 resource_dir,
                 Some(app_data_dir),

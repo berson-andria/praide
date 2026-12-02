@@ -23,6 +23,8 @@ last-opened timestamp for at most ten entries, plus the one last-project marker.
 `launch_args` is process input only (`--folder`, `--new-window`) and is not
 stored in history. It deliberately provides no privacy boundary, path
 redaction, secret handling, cloud sync, or cross-device backup.
+Project locks and their advisory holder sidecars live under
+`<app-data>/locks/` and are scoped to the canonical project path.
 
 ## 2. Data shapes
 
@@ -46,6 +48,7 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 |---|---|---|
 | `ProjectState::open` | Validate and canonicalize directory, install task/note/proposal services, recover interrupted work. | `Validation`, `Io` (`src-tauri/src/services/project.rs:133-180`). |
 | `ProjectState::close` | Clear the held project state. | `Io` (`src-tauri/src/services/project.rs:228-234`). |
+| `project_lock::acquire/read_holder` | Hold one OS file lock per canonical project path under app-data `locks/`; JSON holder metadata is advisory. Opening an already-held path returns `AlreadyOpen`. | `AlreadyOpen`, `Io` (`src-tauri/src/services/project_lock.rs`). |
 | `ProjectState::root_path/services` | Read current root or require an open project. | `Io`, `NoProject` (`src-tauri/src/services/project.rs:213-227`). |
 | `session_history::record_open` | Record canonical path, timestamp, name, merge concurrent writes, and cap history. | `io::Result` (`src-tauri/src/services/session_history.rs:101-119`). |
 | `session_history::snapshot/remove_project/clear_projects/clear_last_project` | Build missing-aware snapshot or mutate history. | `io::Result` (`src-tauri/src/services/session_history.rs:76-99`, `src-tauri/src/services/session_history.rs:121-139`). |
@@ -134,6 +137,13 @@ save current state, close tabs, load folder, restore workspace state
 (`src/app/feature/editor/editor.commands.ts:294-310`). Node root change triggers
 `WorkSyncService` to subscribe/close/open/refresh.
 
+Rust locks the canonical project path for the lifetime of `ProjectState`.
+Opening the same path in another process returns `AlreadyOpen` before service
+installation or interrupted-work recovery. A refused project switch preserves
+the currently open project and its lock. Holder JSON is best-effort advisory
+metadata; the OS lock file itself is never deleted. Run cancellation and
+history recording occur only after the requested project opens successfully.
+
 **Close:** UI saves/restores state first, closes tabs, then `NodeStore.closeFolder`;
 root change calls `project_close`, which cancels active runs and clears the last
 project marker (`src/app/feature/editor/editor.commands.ts:312-320`,
@@ -156,9 +166,9 @@ Window close and process quit mutate no history.
 - `project_open`/close history behavior and run cancellation are in command
   implementations rather than a separate project service
   (`src-tauri/src/commands/project.rs:63-121`).
-- No cross-process same-project lock is implemented. Two processes may therefore
-  open the same folder and run workflows concurrently; `ProjectState`, watchers,
-  codemap state, and run state remain process-local by decision.
+- Same-project access is enforced in Rust; focus signal and UI flow pending
+  (slices 2-3). `ProjectState`, watchers, codemap state, and run state remain
+  process-local by decision.
 - Project history and launch arguments have no encryption, privacy/redaction
   guarantee, opt-out/retention UI beyond clearing, or sync/backup behavior.
 

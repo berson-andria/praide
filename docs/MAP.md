@@ -461,6 +461,7 @@ Last updated: 2026-11-30
 │   │   │   ├── mod.rs
 │   │   │   ├── note_service.rs
 │   │   │   ├── project.rs
+│   │   │   ├── project_lock.rs
 │   │   │   ├── proposal_service.rs
 │   │   │   ├── service_error.rs
 │   │   │   ├── session_history.rs
@@ -502,7 +503,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 
 | Domain | Rust types | Rust service | Rust commands | Angular api | Angular store | Angular service | Python workflow | Doc |
 |---|---|---|---|---|---|---|---|---|
-| Project | - | `src-tauri/src/services/project.rs`<br>`src-tauri/src/services/session_history.rs` | `src-tauri/src/commands/project.rs` | `src/app/core/services/tauri/work-api.service.ts` | - | `src/app/core/services/project-history.service.ts`<br>`src/app/core/services/project-startup.service.ts`<br>`src/app/core/services/workspace-state.service.ts` | - | `docs/domains/workspace.md` |
+| Project | - | `src-tauri/src/services/project.rs`<br>`src-tauri/src/services/project_lock.rs`<br>`src-tauri/src/services/session_history.rs` | `src-tauri/src/commands/project.rs` | `src/app/core/services/tauri/work-api.service.ts` | - | `src/app/core/services/project-history.service.ts`<br>`src/app/core/services/project-startup.service.ts`<br>`src/app/core/services/workspace-state.service.ts` | - | `docs/domains/workspace.md` |
 | Frontend core | - | - | - | `src/app/core/services/tauri/work-api.service.ts`<br>`src/app/core/services/tauri/work-events.ts` | - | `src/app/core/services/tauri/api-error.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/core/services/proposals/proposal-notifier.service.ts` | - | `docs/domains/frontend-core.md` |
 | Tasks | `src-tauri/src/types/task.rs` | `src-tauri/src/services/task_service.rs` | `src-tauri/src/commands/tasks.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/task.store.ts` | `src/app/feature/tasks/task.service.ts` | - | `docs/domains/tasks-notes.md#tasks-notes` |
 | Notes | `src-tauri/src/types/note.rs` | `src-tauri/src/services/note_service.rs` | `src-tauri/src/commands/notes.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/note.store.ts` | `src/app/feature/notes/note.service.ts`<br>`src/app/shared/components/anchor-picker/picker.service.ts` | - | `docs/domains/tasks-notes.md#tasks-notes` |
