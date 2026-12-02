@@ -48,8 +48,8 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 |---|---|---|
 | `ProjectState::open` | Validate and canonicalize directory, install task/note/proposal services, recover interrupted work. | `Validation`, `Io` (`src-tauri/src/services/project.rs:133-180`). |
 | `ProjectState::close` | Clear the held project state. | `Io` (`src-tauri/src/services/project.rs:228-234`). |
-| `project_lock::acquire/read_holder` | Hold one OS file lock per canonical project path under app-data `locks/`; JSON holder metadata is advisory. Opening an already-held path returns `AlreadyOpen`. | `AlreadyOpen`, `Io` (`src-tauri/src/services/project_lock.rs`). |
-| `project_lock::probe` / `project_focus::request_focus` | Probe shared project locks and signal an existing holder through an atomic `.focus` request acknowledged by its listener. | `FocusOutcome` (`src-tauri/src/services/project_lock.rs`, `src-tauri/src/services/project_focus.rs`). |
+| `project_lock::acquire/read_holder` | Hold one OS file lock per canonical project path under app-data `locks/`; JSON holder metadata is advisory. Opening an already-held path returns `AlreadyOpen`. | `AlreadyOpen`, `Io` (`src-tauri/src/services/project_lock.rs:82-115`). |
+| `project_lock::probe` / `project_focus::request_focus` | Probe shared project locks and signal an existing holder through an atomic `.focus` request acknowledged by its listener. | `FocusOutcome` (`src-tauri/src/services/project_lock.rs:34-52`, `src-tauri/src/services/project_focus.rs:30-78,102-126`). |
 | `ProjectState::root_path/services` | Read current root or require an open project. | `Io`, `NoProject` (`src-tauri/src/services/project.rs:213-227`). |
 | `session_history::record_open` | Record canonical path, timestamp, name, merge concurrent writes, and cap history. | `io::Result` (`src-tauri/src/services/session_history.rs:101-119`). |
 | `session_history::snapshot/remove_project/clear_projects/clear_last_project` | Build missing-aware snapshot or mutate history. | `io::Result` (`src-tauri/src/services/session_history.rs:76-99`, `src-tauri/src/services/session_history.rs:121-139`). |
@@ -69,14 +69,25 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 | `project_focus_existing` | `path` | `"focused" | "notHeld" | "unresponsive"` |
 | `project_open_elsewhere` | `path` | `boolean` |
 
-Registered in `src-tauri/src/lib.rs:79-85`; implementations and args are in
-`src-tauri/src/commands/project.rs:23-142`.
+Registered in `src-tauri/src/lib.rs:120-128`; implementations and args are in
+`src-tauri/src/commands/project.rs:17-207`.
 
-The app deliberately does not use `tauri-plugin-single-instance`. A new window
-must start the current executable as a separate OS process. Windows spawning
-uses detached-process behavior; Unix spawning detaches the standard streams.
-Rust project state, watchers, codemap state, and run state are therefore still
-owned once per process.
+At app setup, `ProjectState` uses `<app-data>/locks/`; it holds one OS lock for
+the canonical project path while that project is open. A competing open returns
+`AlreadyOpen` before installing services or recovering interrupted work
+(`src-tauri/src/lib.rs:34-40`,
+`src-tauri/src/services/project.rs:254-305`,
+`src-tauri/src/services/project_lock.rs:82-108`). Focus coordination uses a
+nonce-bearing `.focus` request file, not a socket; there is no listening port
+or new crate. The holder removes the request after focusing its window
+(`src-tauri/src/services/project_focus.rs:30-78,102-126`).
+
+The app does not use `tauri-plugin-single-instance`. `window_new` starts the
+current executable as a separate OS process with `--new-window` and the
+optional `--folder` (`src-tauri/src/commands/project.rs:97-117`). Windows
+spawning uses detached-process behavior; Unix spawning detaches the standard
+streams. `ProjectState`, watchers, codemap state, and run state remain
+process-local (`src-tauri/src/lib.rs:24-32,68-79`).
 
 ### Events
 
@@ -91,6 +102,14 @@ the Angular event subscription and refresh (`src/app/core/services/tauri/work-sy
 wrap project commands and normalize object vs string rejections
 (`src/app/core/services/tauri/work-api.service.ts:41-53`,
 `src/app/core/services/tauri/work-api.service.ts:72-91`).
+
+`EditorCommands.openProject` checks/focuses a holder before preparing a
+workspace switch, closing tabs, or loading the requested folder;
+`ProjectHistoryService.openInNewWindow` similarly checks the current folder and
+holder before spawning (`src/app/feature/editor/editor.commands.ts:325-344`,
+`src/app/core/services/project-claim.service.ts:15-19`,
+`src/app/shared/models/project-claim.model.ts:20-35,50-59`,
+`src/app/core/services/project-history.service.ts:50-59`).
 
 Stores/signals:
 
@@ -125,7 +144,7 @@ this process, while an unresponsive holder leaves startup empty with a notice.
 Without `--folder`, an ordinary process quietly skips a saved folder held
 elsewhere; `--new-window` starts empty. It checks existence, loads the node folder, then
 waits/restores workspace state (`src/app/core/services/project-startup.service.ts:23-48`,
-`src/app/shared/models/project-startup.model.ts:3-12`). The exact path is:
+`src/app/shared/models/project-startup.model.ts:3-27`). The exact path is:
 UI/init -> API -> Rust commands -> `ProjectState` -> refresh.
 The startup rule is launch folder (focus holder and exit if held), then saved
 last project unless held elsewhere, then empty for `--new-window` or a missing
@@ -154,14 +173,18 @@ in this race path.
 **New window:** `ProjectHistoryService.openInNewWindow` does not spawn when the
 folder is already this window's project or an existing holder is focused or
 unresponsive. A permitted spawn receives the folder; startup repeats the
-ownership check to cover the race.
+ownership check to cover the race (`src/app/core/services/project-history.service.ts:50-59`,
+`src-tauri/src/commands/project.rs:97-117`,
+`src/app/core/services/project-startup.service.ts:25-60`).
 
 Rust locks the canonical project path for the lifetime of `ProjectState`.
 Opening the same path in another process returns `AlreadyOpen` before service
 installation or interrupted-work recovery. A refused project switch preserves
 the currently open project and its lock. Holder JSON is best-effort advisory
 metadata; the OS lock file itself is never deleted. Run cancellation and
-history recording occur only after the requested project opens successfully.
+history recording occur only after the requested project opens successfully
+(`src-tauri/src/services/project.rs:254-343`,
+`src-tauri/src/commands/project.rs:120-148`).
 
 ### Focus request
 
@@ -171,8 +194,11 @@ When held, it briefly grants foreground permission on Windows when holder PID
 metadata is available, then atomically writes a nonce-bearing request. The
 holder polls only its current project's request, focuses its recorded window,
 and deletes the request as acknowledgment. Requests older than ten seconds or
-with invalid content are discarded. If a project switch kills a script, X's
-lock is released at the swap while that killed script may still be exiting.
+with invalid content are discarded
+(`src-tauri/src/commands/project.rs:17-34,57-65`,
+`src-tauri/src/services/project_focus.rs:30-78,102-126`,
+`src-tauri/src/lib.rs:41-68`). If a project switch kills a script, X's lock
+is released at the swap while that killed script may still be exiting.
 
 **Close:** UI saves/restores state first, closes tabs, then `NodeStore.closeFolder`;
 root change calls `project_close`, which cancels active runs and clears the last
@@ -196,12 +222,9 @@ Window close and process quit mutate no history.
 - `project_open`/close history behavior and run cancellation are in command
   implementations rather than a separate project service
   (`src-tauri/src/commands/project.rs:63-121`).
-- Same-project exclusion, UI claim-before-load, startup checks/exit, and the
-  `window_new` flow are implemented. Each project has one OS lock in app data;
-  focus uses a request file and acknowledgment, not a socket, so there is no
-  listening port or new crate. `ProjectState`, watchers, codemap state, and run
-  state remain process-local by decision. Foreground restrictions, two-process
-  behavior, and a brief visible-window flash while `--folder` exits remain
+- Foreground restrictions around focus remain unverified.
+- Two-process lock, focus, and refusal behavior remain unverified.
+- A brief visible-window flash while a focused `--folder` launch exits remains
   unverified.
 - `project_lock::probe` leaves an empty `<key>.lock` file when a path is unheld; this is accepted.
 - Project history and launch arguments have no encryption, privacy/redaction
