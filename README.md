@@ -5,9 +5,17 @@
 ---
 
 > [!NOTE]
-> **Project Status: Active Development**
+> **Preview release — not stable**
 >
-> The editor, integrated terminal, file explorer, Git tools, LSP bridge, settings, Rust code map, task/note/run/proposal services, and stdlib-only Python SDK are implemented. Search supports file-name and text queries plus text replacement; task, code, and command search modes are placeholders. Notifications provide info/error and progress-task notices. Run and step summaries are shown in the run view; patch review controls and a proposal inbox are not implemented. Workflow settings, trust review, and the missing-entry choice dialog are present. Real model-backed workflow and packaged-build behavior have not been verified.
+> Praide is a preview release, not a stable release. It has been tested on
+> Windows only; macOS and Linux are untested. Run, workflows, trust review,
+> the choice dialog, proposals, and patches are outside the supported release
+> surface and will be redesigned. The editor, integrated terminal, file
+> explorer, Git tools, LSP bridge, settings, Rust code map, task/note/run/
+> proposal services, and stdlib-only Python SDK are implemented. Search
+> supports file-name and text queries plus text replacement; task, code, and
+> command search modes are placeholders. Patch review controls and a proposal
+> inbox are not implemented.
 
 ---
 
@@ -21,7 +29,9 @@ Praide separates discovery from extraction. A code map gives the model structure
 
 The IDE is an open host rather than a closed agent. Project, global, and bundled Python workflows communicate with Rust over JSON-RPC and use the first-class SDK to read tasks and notes, inspect run context, report progress, read selected project files, and propose work.
 
-Praide is a native desktop application: Rust owns project data and process lifecycle; Angular provides the workspace UI and caches; Python workflows run as separate processes.
+Praide is a native desktop application: Rust owns Praide records and host
+services; Angular owns UI state, settings, and lightweight workspace file
+operations; Python workflows communicate with Rust over JSON-RPC.
 
 ---
 
@@ -32,13 +42,15 @@ Praide is a native desktop application: Rust owns project data and process lifec
 - Tree-sitter extracts Rust code symbols and computes body hashes for the Rust code map.
 - Call and callee information supports structural code discovery.
 - Tasks and notes keep plans, dependencies, acceptance criteria, and contextual links separate from prompts.
-- The explorer, Monaco editor, LSP bridge, terminal, diagnostics, search, and Git tools provide the surrounding workbench.
+- The explorer, Monaco editor, LSP bridge, terminal, diagnostics, search, Git tools, and navigation history provide the surrounding workbench.
 
 ### 2. Tasks, Notes, Runs, and Proposals
 
-- Rust services own task, note, proposal, and run records.
+- Rust services own task, note, proposal, run, and patch records.
 - Task status transitions and revisions are enforced in Rust.
 - Workflow runs execute Python separately and expose run context, steps, resume state, and finish results.
+- Same-project exclusion uses one OS lock per project in app data; focus uses a request file and acknowledgment.
+- Git, askpass, and PTY logic live in their own Rust services; commands validate and delegate.
 - Scripts may propose tasks or subtasks; scripts cannot create tasks directly or mark tasks complete.
 - Proposal records and the proposal stores are implemented for task, batch, and subtask kinds.
 
@@ -49,20 +61,19 @@ Each workflow scope has a single `main.py` entry: project
 directory, or Praide's bundled default at `sdk/python/workflows/main.py`. A
 valid project workflow takes precedence; when a project workflow folder has
 files but no `main.py`, Rust requires a source choice and remembers it for that
-project; the full Angular choice flow is in progress. Project workflow trust is
+project. The choice dialog is present but incomplete. Project workflow trust is
 reviewed in Settings, covers the whole folder, and is stored in app data rather
 than the repository. Approved scripts run with the user's permissions.
 
 The bundled default workflow reads task context and proposes edits through
-patches, or proposes splitting a task. Scripts cannot write workspace files:
-the patch review UI is in progress, and only the user-side apply/discard
-operations can change workspace files. Task and subtask proposals remain
-pending until a user accepts or rejects them; the proposal inbox UI is in
-progress.
+patches, or proposes splitting a task. Scripts cannot write workspace files;
+only user-side apply/discard operations can change workspace files. Task and
+subtask proposals remain pending until a user accepts or rejects them. Patch
+review controls and the proposal inbox are not implemented.
 
 The stdlib-only SDK in `sdk/python/praide` communicates with Rust using
 JSON-RPC 2.0. Stdout is reserved for RPC; Python `print()` output goes to
-stderr and becomes run-log output. Its API v1 methods are:
+stderr and becomes run-log output. Current SDK methods (subject to change):
 
 `hello`, `run.context`, `run.finish`, `tasks.get`, `tasks.list`, `notes.get`,
 `notes.for_task`, `models.list`, `models.complete`, `files.read`, `files.list`,
@@ -86,13 +97,15 @@ Settings and model entries are managed in the Angular app. Rust owns API-key sto
 ```text
 ┌──────────────── Angular UI ─────────────────┐
 │ Monaco  │  Explorer  │  Tasks/Notes  │  Runs │
-│ Signals-based stores and caches             │
+│ UI state, tab/editor navigation history     │
+│ Settings and lightweight workspace file ops│
 └───────────────────────┬─────────────────────┘
-                        │ Tauri commands / events
+                        │ Tauri commands / events / fs plugin
 ┌───────────────────────▼─────────────────────┐
 │             Rust core (Tauri)               │
-│ project  │ task  │ note  │ proposal │ run    │
-│ codemap  │ watcher │ LSP │ Git │ terminal   │
+│ Praide records: task, note, proposal, run,  │
+│ patch; Git, askpass, LSP, PTY, search,      │
+│ watcher, codemap, and model broker         │
 └───────────┬─────────────────────────────────┘
             │ JSON-RPC 2.0 over child stdin/stdout
 ┌───────────▼─────────────────────────────────┐
@@ -109,6 +122,10 @@ Settings and model entries are managed in the Angular app. Rust owns API-key sto
 **Icons:** `@ng-icons/lucide` and `@ng-icons/bootstrap-icons`
 
 Recent projects are stored in the application data directory as a device-local history, not in the opened project folder. The workspace domain documents this behavior in `docs/domains/workspace.md`.
+Rust retains missing folders in history; the frontend hides them. Same-project
+exclusion uses one OS lock per project in app data; focus uses a request file
+and acknowledgment, with no socket, listening port, or new crate. Project
+state, watchers, codemap state, and run state remain process-local.
 
 ---
 
@@ -116,11 +133,11 @@ Recent projects are stored in the application data directory as a device-local h
 
 - [x] **Monaco Editor Core:** multi-tab editing, model lifecycle, syntax highlighting.
 - [x] **Custom LSP Client:** process bridge, JSON-RPC, diagnostics, semantic tokens.
-- [x] **IDE Shell:** explorer, terminal, output, file-name/text search and text replacement, Git tools, and workspace panels. Task/code/command search modes are placeholders (`src/app/feature/search/search.html:178-188`).
+- [x] **IDE Shell:** explorer, terminal, output, file-name/text search and text replacement, Git tools, workspace panels, same-project exclusion, and back/forward navigation history. Task/code/command search modes are placeholders (`src/app/feature/search/search.html:178-188`).
 - [x] **Rust Code Map:** Tree-sitter extraction for Rust; additional grammars planned.
 - [ ] **Code Map Panel:** planned.
 - [x] **Reference Graph Engine:** lexical caller/callee graph (LSP call hierarchy resolution planned)
-- [x] **Python runner and SDK (runs, steps, proposals):** services implemented.
+- [x] **Python runner and SDK (runs, steps, proposals):** services implemented; outside the supported release surface pending redesign.
 - [x] **Bundled default workflow:** code implemented; real model/app trial unverified.
 - [x] **Task and Note Management:** Rust services, stores, Angular facades, and task/note screens.
 - [x] **Output panel:** Git and Language Server channels with level filter and per-channel clear; logs are in-memory (`src/app/feature/output/output.service.ts:1`).
@@ -128,7 +145,8 @@ Recent projects are stored in the application data directory as a device-local h
 - [x] **Run and step summaries:** run view renders outcomes, summaries, step results, patch summaries, and changed paths.
 - [ ] **Patch review controls:** services support loading/apply/discard; run view displays patch summaries and paths without review controls.
 - [ ] **Proposal inbox and planning view:** proposal services, decisions, and grouped notifications exist; no inbox screen.
-- [x] **Workflow settings and trust UI:** settings screen and trust dialog exist; the missing-entry choice dialog exists.
+- [x] **Git, askpass, and PTY services:** Rust services own process logic; commands delegate.
+- [x] **Workflow settings and trust UI:** settings screen and trust dialog exist; the missing-entry choice dialog is incomplete and outside the supported release surface.
 - [ ] **TypeScript Code Map Grammar:** planned.
 - [ ] **Model-call usage display:** planned.
 
@@ -172,6 +190,7 @@ cargo test
 - [Codemap](docs/domains/codemap.md)
 - [Editor](docs/domains/editor.md)
 - [Explorer](docs/domains/explorer.md)
+- [Nodes](docs/domains/nodes.md)
 - [Git](docs/domains/git.md)
 - [LSP](docs/domains/lsp.md)
 - [Models and Settings](docs/domains/settings.md)
@@ -182,7 +201,10 @@ cargo test
 - [Patches](docs/domains/patches.md)
 - [Proposals](docs/domains/proposals.md)
 - [Runs](docs/domains/runs.md)
+- [Search](docs/domains/search.md)
+- [Tabs](docs/domains/tabs.md)
 - [Terminal](docs/domains/terminal.md)
+- [Watcher and Filesystem](docs/domains/watcher-fs.md)
 - [Workspace](docs/domains/workspace.md)
 
 The module map links each domain to its code and documentation.

@@ -8,18 +8,30 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 
 ## Ownership and boundaries
 
-- Rust owns project data and enforces validation, status transitions, and
-  mutation rules. Angular and the Python SDK are clients so that UI and
-  automation cannot drift into separate data models or policy.
+- Rust owns Praide's own records (tasks, notes, proposals, runs, patches) and
+  the host services where speed matters or the work must never run in the
+  frontend: Git, LSP processes, PTY, search, watcher, codemap, and model
+  broker. Angular owns UI state (tabs, editor state, nodes, notices, output),
+  settings (read and written through the Tauri fs plugin, at project level or
+  in app data), and lightweight workspace file operations through the same
+  plugin. "Project data" never means the user's source files.
+- Rust keeps missing folders in history; the frontend hides them.
+- Same-project exclusion uses one OS lock per project in app data. Focus uses
+  a request file and acknowledgment, with no socket, listening port, or new
+  crate. `ProjectState`, watchers, codemap state, and run state remain
+  process-local.
+- Git, askpass, and PTY logic live in their own Rust services; commands only
+  validate and delegate.
+- Navigation history (back/forward) is part of tabs (tab history) and the
+  editor (cursor position).
 - Tauri commands and JSON-RPC methods call the same Rust services. This keeps
   authorization and validation at the service boundary rather than duplicating
   them in transports.
 - Events are the synchronization mechanism for Angular caches. Components do
   not mutate cache state, keeping local UI state from becoming a second
   authoritative copy.
-- Angular owns settings because they are UI preferences with existing user and
-  workspace scopes. Rust reads settings only where a host operation requires
-  them.
+- Angular owns settings, read and written through the Tauri fs plugin at
+  project level or in app data.
 - The Python SDK communicates with Rust over JSON-RPC and never reads or writes
   project files. Keeping the on-disk representation private allows storage
   changes without breaking workflows.
@@ -34,12 +46,10 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 - The languages a folder uses come from a small walk of the folder, not the code map: it answers in
   milliseconds, needs no open workspace, and is not limited to languages the code map can extract.
 - Notices are Angular-owned UI state. Long work is a task notice the user cannot close, so it stays visible.
-- Project ownership uses one OS file lock per project in app data. Focus is a request file with acknowledgment; files are not a socket, so this needs no new crate or listening port.
-
 ## Project data
 
-- Tasks, notes, proposals, and run records are project data managed by Rust.
-  Settings remain separate because Angular owns their writes.
+- Rust owns Praide records: tasks, notes, proposals, runs, and patches.
+  Settings are Angular-owned and read and written through the Tauri fs plugin.
 - One file per task or note limits the scope of writes and reduces conflicts
   when project data is shared intentionally. Atomic replacement prevents
   partially written records.
@@ -73,9 +83,12 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 
 ## Superseded decisions
 
-- Process-local project state, no cross-process lock -> per-project OS file lock
-  with focus request: one project, one window, enforced in Rust.
-
+- Rust owns all project data -> Rust owns Praide records and heavy host work;
+  Angular owns UI state, settings and lightweight workspace file operations
+  via the Tauri fs plugin.
+- Missing folders marked missing in the UI -> Rust keeps them, the frontend
+  hides them.
+- Git/PTY/askpass logic in commands -> own Rust services.
 - Task records in Git -> ignored by default: branch switches removed them.
 - Note anchor for task links -> link stored on the task only: one authoritative
   link avoids duplicated state that could drift.
@@ -94,7 +107,7 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   changes remain an explicit user action.
 - Per-task workflow field -> rejected: routing belongs in `main.py`, not task
   metadata.
-- Branch per task -> patches apply to the working tree in v1: task branch
+- Branch per task -> patches apply to the working tree: task branch
   metadata does not change the patch target.
 - Full-record create inputs -> dedicated input types: clients must not choose
   identity, status, timestamps, schema version, or revision.
