@@ -60,7 +60,10 @@ than failing the whole index
 Tree-sitter extraction emits Rust functions, methods, structs, enums, traits,
 signatures, spans, body hashes, and call references
 (`src-tauri/src/services/codemap/extract.rs:34-57,80-123,229-258`).
-The call graph resolves by name and syntax kind; `exact` is false when more
+The call graph resolves by name and syntax kind within the caller's language
+family; TypeScript, TSX, JavaScript, and JSX share the `js` family. Other
+detected languages resolve only within their own family. Files with no
+detected language resolve only against other undetected files. `exact` is false when more
 than one candidate remains (`src-tauri/src/services/codemap/graph.rs:12-70`,
 `src-tauri/src/types/codemap.rs:130-136`).
 
@@ -156,8 +159,8 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
   `src-tauri/src/services/codemap/store.rs:289-296`,
   `src-tauri/src/commands/codemap.rs:47-178`,
   `src/app/core/services/codemap/codemap.service.ts:57-112`).
-- Caller/callee matching is syntactic and name-based, not compiler resolution;
-  ambiguous results are returned with `exact: false`
+- Caller/callee matching is syntactic and name-based within a language family,
+  not compiler resolution; ambiguous results are returned with `exact: false`
   (`src-tauri/src/services/codemap/graph.rs:12-70`,
   `src-tauri/src/types/codemap.rs:130-136`).
 - `CodeMapService` also opens the missing-language dialog and reads/writes its
