@@ -57,9 +57,12 @@ than failing the whole index
 | `symbol` (`src-tauri/src/services/codemap/service.rs:327`) | Looks up a symbol by id. | Unknown id is `Ok(None)`. |
 | `symbol_source` (`src-tauri/src/services/codemap/service.rs:332`) | Reads the symbol's current file and slices its stored byte range. | File read and out-of-bounds errors return as `String`. |
 
-Tree-sitter extraction emits Rust functions, methods, structs, enums, traits,
-signatures, spans, body hashes, and call references
-(`src-tauri/src/services/codemap/extract.rs:34-57,80-123,229-258`).
+Tree-sitter extraction emits symbols for Rust, TypeScript, TSX, JavaScript,
+and Python. Rust uses its dedicated walker; the other languages adapt the
+language pack's structure and symbol results
+(`src-tauri/src/services/codemap/extract.rs`,
+`src-tauri/src/services/codemap/structure.rs`). Non-Rust languages currently
+have symbols but no call graph. Zig remains enabled only in test builds.
 The call graph resolves by name and syntax kind within the caller's language
 family; TypeScript, TSX, JavaScript, and JSX share the `js` family. Other
 detected languages resolve only within their own family. Files with no
@@ -145,8 +148,8 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
 
 ## 6. Confirmed limitations
 
-- Production extraction is Rust-only; Zig is enabled only in tests
-  (`src-tauri/src/services/codemap/languages.rs:11-15`). Other files can
+- Production extraction supports Rust, TypeScript, TSX, JavaScript, and Python;
+  Zig is enabled only in tests (`src-tauri/src/services/codemap/languages.rs`). Other files can
   appear in the tree without parsed symbols; files above 1 MB are not parsed
   (`src-tauri/src/services/codemap/service.rs:20,169-180`).
 - Initial indexing uses `WalkBuilder` git-ignore handling. Incremental watcher

@@ -443,6 +443,7 @@ Last updated: 2026-12-02
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── service.rs
 │   │   │   │   ├── store.rs
+│   │   │   │   ├── structure.rs
 │   │   │   │   └── tree.rs
 │   │   │   ├── lsp/
 │   │   │   │   ├── detect.rs

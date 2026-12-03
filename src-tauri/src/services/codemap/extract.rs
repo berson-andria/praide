@@ -44,9 +44,12 @@ impl Extractor {
             out: Vec::new(),
             calls: Vec::new(),
         };
-        match lang {
-            "rust" => walk.rust(tree.root_node(), false),
-            other => return Err(format!("no extractor for {other}")),
+        if lang == "rust" {
+            walk.rust(tree.root_node(), false);
+        } else if languages::can_extract(lang) {
+            return super::structure::extract(lang, file, source);
+        } else {
+            return Err(format!("no extractor for {lang}"));
         }
         Ok(Extracted {
             symbols: walk.out,

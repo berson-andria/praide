@@ -9,9 +9,9 @@ use tree_sitter_language_pack as pack;
 
 /// Languages we have an extractor for (see `extract.rs`). A language is added here and given a branch there.
 const EXTRACTABLE: &[&str] = if cfg!(test) {
-    &["rust", "zig"]
+    &["rust", "zig", "typescript", "tsx", "javascript", "python"]
 } else {
-    &["rust"]
+    &["rust", "typescript", "tsx", "javascript", "python"]
 };
 
 pub fn can_extract(lang: &str) -> bool {

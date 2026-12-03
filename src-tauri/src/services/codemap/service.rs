@@ -508,6 +508,82 @@ mod tests {
         assert!(links.iter().all(|link| !link.exact));
     }
 
+    #[test]
+    fn callers_of_stays_within_the_target_language_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let rust_caller = stored_symbol("src/main.rs", "caller", "rust-caller");
+        let rust_run = stored_symbol("src/lib.rs", "run", "rust-run");
+        let python_run = stored_symbol("scripts/lib.py", "run", "python-run");
+        add_record(
+            &mut svc,
+            "src/main.rs",
+            vec![rust_caller.clone()],
+            vec![CallRef {
+                from: rust_caller.id.clone(),
+                name: "run".into(),
+                qualifier: None,
+                kind: CallKind::Bare,
+            }],
+        );
+        add_record(&mut svc, "src/lib.rs", vec![rust_run.clone()], vec![]);
+        add_record(&mut svc, "scripts/lib.py", vec![python_run.clone()], vec![]);
+
+        let rust_callers = svc.callers_of(&rust_run.id).unwrap();
+        assert!(rust_callers.iter().any(|link| link.symbol.id == rust_caller.id));
+        let python_callers = svc.callers_of(&python_run.id).unwrap();
+        assert!(!python_callers
+            .iter()
+            .any(|link| link.symbol.id == rust_caller.id));
+    }
+
+    #[test]
+    fn callers_of_includes_callers_from_the_shared_javascript_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let ts_caller = stored_symbol("src/main.ts", "ts_caller", "ts-caller");
+        let js_caller = stored_symbol("src/main.js", "js_caller", "js-caller");
+        let ts_run = stored_symbol("src/lib.ts", "run", "ts-run");
+        let call = |caller: &Symbol| CallRef {
+            from: caller.id.clone(),
+            name: "run".into(),
+            qualifier: None,
+            kind: CallKind::Bare,
+        };
+        add_record(&mut svc, "src/main.ts", vec![ts_caller.clone()], vec![call(&ts_caller)]);
+        add_record(&mut svc, "src/main.js", vec![js_caller.clone()], vec![call(&js_caller)]);
+        add_record(&mut svc, "src/lib.ts", vec![ts_run.clone()], vec![]);
+
+        let callers = svc.callers_of(&ts_run.id).unwrap();
+        assert!(callers.iter().any(|link| link.symbol.id == ts_caller.id));
+        assert!(callers.iter().any(|link| link.symbol.id == js_caller.id));
+    }
+
+    #[test]
+    fn callers_of_excludes_files_without_a_language_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let unknown_caller = stored_symbol("src/main.unknownext", "caller", "unknown-caller");
+        let rust_run = stored_symbol("src/lib.rs", "run", "rust-run");
+        add_record(
+            &mut svc,
+            "src/main.unknownext",
+            vec![unknown_caller.clone()],
+            vec![CallRef {
+                from: unknown_caller.id.clone(),
+                name: "run".into(),
+                qualifier: None,
+                kind: CallKind::Bare,
+            }],
+        );
+        add_record(&mut svc, "src/lib.rs", vec![rust_run.clone()], vec![]);
+
+        let callers = svc.callers_of(&rust_run.id).unwrap();
+        assert!(!callers
+            .iter()
+            .any(|link| link.symbol.id == unknown_caller.id));
+    }
+
     fn write(dir: &tempfile::TempDir, rel: &str, text: &str) -> PathBuf {
         let p = dir.path().join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
