@@ -661,6 +661,25 @@ mod tests {
     }
 
     #[test]
+    fn non_rust_call_edges_resolve_in_the_service() {
+        languages::test_support::ensure("typescript");
+        languages::test_support::ensure("python");
+        for (file, source, caller_qn, target_qn) in [
+            ("src/a.ts", "class C { method() { this.helper(); } helper() {} }", "C::method", "C::helper"),
+            ("src/a.py", "class C:\n    def method(self):\n        self.helper()\n    def helper(self):\n        pass\n", "C::method", "C::helper"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write(&dir, file, source);
+            let mut svc = open(&dir);
+            svc.index_workspace(&|_| {}).unwrap();
+            let target = find(&svc, target_qn);
+            let callees = svc.callees_of(&find(&svc, caller_qn)).unwrap();
+            assert_eq!(callees.first().map(|l| (l.exact, l.symbol.id.as_str())), Some((true, target.as_str())));
+            assert!(svc.callers_of(&target).unwrap().iter().any(|l| l.symbol.qualified_name == caller_qn));
+        }
+    }
+
+    #[test]
     fn lists_every_file_and_skips_ignored_folders() {
         let dir = tempfile::tempdir().unwrap();
         write(&dir, "a.rs", "fn a() {}\nfn b() {}");

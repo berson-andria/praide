@@ -437,6 +437,8 @@ Last updated: 2026-12-02
 │   │   │   └── watcher.rs
 │   │   ├── services/
 │   │   │   ├── codemap/
+│   │   │   │   ├── call_specs.json
+│   │   │   │   ├── call_specs.rs
 │   │   │   │   ├── extract.rs
 │   │   │   │   ├── graph.rs
 │   │   │   │   ├── languages.rs

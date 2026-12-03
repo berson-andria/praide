@@ -59,10 +59,20 @@ than failing the whole index
 
 Tree-sitter extraction emits symbols for Rust, TypeScript, TSX, JavaScript,
 and Python. Rust uses its dedicated walker; the other languages adapt the
-language pack's structure and symbol results
-(`src-tauri/src/services/codemap/extract.rs`,
-`src-tauri/src/services/codemap/structure.rs`). Non-Rust languages currently
-have symbols but no call graph. Zig remains enabled only in test builds.
+language pack's structure and symbol results, then run the spec-driven call
+extractor (`src-tauri/src/services/codemap/extract.rs`,
+`src-tauri/src/services/codemap/structure.rs`,
+`src-tauri/src/services/codemap/call_specs.rs`). Zig remains enabled only in
+test builds. Calls inside nested functions and closures are attributed to the
+outer symbol as well as being collected for any nested callable symbol that
+the structure extractor emits.
+
+Call extraction recognizes plain identifiers and direct member expressions
+or Python attributes. `new Foo()` and Python class instantiation are not call
+edges. Calls through an imported namespace (`import * as u; u.f()`) are
+classified as Method calls and will not match plain functions. Dynamic calls
+and decorator calls are ignored. Non-Rust files are parsed twice: once by the
+structure adapter and once by the call extractor.
 The call graph resolves by name and syntax kind within the caller's language
 family; TypeScript, TSX, JavaScript, and JSX share the `js` family. Other
 detected languages resolve only within their own family. Files with no
@@ -153,8 +163,8 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
   appear in the tree without parsed symbols; files above 1 MB are not parsed
   (`src-tauri/src/services/codemap/service.rs:20,169-180`).
 - In non-Rust languages, class-property arrow functions without a name are
-  skipped and interface members are not listed. Call graph extraction is
-  currently available only for Rust.
+  skipped and interface members are not listed. Call extraction has the
+  limitations described above.
 - Initial indexing uses `WalkBuilder` git-ignore handling. Incremental watcher
   updates read only root `.gitignore`, root `.git/info/exclude`, and fixed
   patterns; they do not read nested `.gitignore` files

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::codemap::{CallRef, Extracted, Symbol};
 
 /// Bump when the saved shape changes: old files are then ignored and rebuilt.
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -503,6 +503,10 @@ mod tests {
         let old = Store::open(&path).unwrap();
         assert_eq!(old.symbol_count().unwrap(), 0);
         assert!(old.file_states().unwrap().is_empty());
+        fs::write(&path, r#"{"version":5,"files":[],"symbols":[{"id":"a::f::function","file":"a","kind":"function","name":"f","qualifiedName":"f","signature":"f()","startByte":0,"endByte":1,"startLine":1,"endLine":1,"parent":null,"bodyHash":"h","summary":null,"summaryHash":null}],"calls":{}}"#).unwrap();
+        let v5 = Store::open(&path).unwrap();
+        assert_eq!(v5.symbol_count().unwrap(), 0);
+        assert!(v5.file_states().unwrap().is_empty());
     }
 
     #[test]
