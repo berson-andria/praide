@@ -28,8 +28,10 @@ after-text.
 #### RPC
 
 `patch.propose` accepts `title`, optional `summary`, and edits. Replace edits
-require an existing file, a non-empty search string, and exactly one match in
-the evolving text. Multiple replace edits on one file are applied in order.
+require an existing file or a file created earlier in the same patch, a
+non-empty search string, and exactly one match in the evolving text. Multiple
+replace edits on one file are applied in order. A write followed by replace on
+the same new path is valid and the replace searches the staged write content.
 Write edits replace a whole file; a missing file is `create`, an existing file
 is `modify` with `baseSha256` and `before`.
 

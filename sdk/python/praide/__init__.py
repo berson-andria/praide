@@ -1,26 +1,37 @@
+from __future__ import annotations
+
 import json
+import os
 import sys
 from dataclasses import dataclass
 
 API_VERSION = 1
 
-_rpc_stdout = sys.stdout
-_rpc_stdin = sys.stdin
+_rpc_stdout_fd = os.dup(1)
+_rpc_stdin_fd = os.dup(0)
+os.dup2(2, 1)
+_devnull_fd = os.open(os.devnull, os.O_RDONLY)
+os.dup2(_devnull_fd, 0)
+os.close(_devnull_fd)
+_rpc_stdout = os.fdopen(_rpc_stdout_fd, "w", encoding="utf-8", newline="\n")
+_rpc_stdin = os.fdopen(_rpc_stdin_fd, "r", encoding="utf-8", newline="\n")
 sys.stdout = sys.stderr
 
 _request_id = 0
 _hello_complete = False
+_host_closed = False
 
 
 class PraideError(Exception):
-    def __init__(self, code, message):
-        self.code = code
+    def __init__(self, code, message, rpc_code=None):
+        self.code = str(code)
         self.message = message
+        self.rpc_code = rpc_code
         super().__init__(f"{code}: {message}")
 
 
 def _send(method, params):
-    global _request_id
+    global _request_id, _host_closed
     _request_id += 1
     request_id = _request_id
     request = {
@@ -29,24 +40,40 @@ def _send(method, params):
         "method": method,
         "params": params,
     }
-    _rpc_stdout.write(json.dumps(request, separators=(",", ":")) + "\n")
-    _rpc_stdout.flush()
+    line = json.dumps(request, separators=(",", ":"), ensure_ascii=False) + "\n"
+    encoded = line.encode("utf-8")
+    if len(encoded) > 1_000_000:
+        raise PraideError("RequestTooLarge", f"request too large: {len(encoded)} bytes, limit 1000000")
+    try:
+        _rpc_stdout.write(line)
+        _rpc_stdout.flush()
+    except (OSError, BrokenPipeError):
+        _host_closed = True
+        sys.exit(1)
 
     line = _rpc_stdin.readline()
     if not line:
+        _host_closed = True
         sys.exit(1)
     try:
         response = json.loads(line)
     except json.JSONDecodeError as error:
         raise PraideError("ProtocolError", "The host returned invalid JSON") from error
-    if response.get("id") != request_id:
+    if response.get("id") != request_id and not (response.get("id") is None and "error" in response):
         raise PraideError("ProtocolError", "The host returned a mismatched request id")
     if "error" in response:
         error = response["error"]
-        details = error.get("data") or {}
+        details = error.get("data")
+        if not isinstance(details, dict):
+            details = {}
+        numeric_code = error.get("code")
+        code = details.get("code")
+        if code is None:
+            code = {-32700: "ParseError", -32600: "InvalidRequest", -32601: "MethodNotFound", -32602: "InvalidParams"}.get(numeric_code, "RpcError")
         raise PraideError(
-            details.get("code", error.get("code")),
+            code,
             details.get("message", error.get("message", "RPC error")),
+            numeric_code if isinstance(numeric_code, int) else None,
         )
     if "result" not in response:
         raise PraideError("ProtocolError", "The host returned no result")
@@ -148,8 +175,11 @@ class _Files:
         return call("files.read", params)
 
     @staticmethod
-    def list(path=""):
-        return call("files.list", {"path": path})
+    def list(path="", max_entries=None):
+        params = {"path": path}
+        if max_entries is not None:
+            params["maxEntries"] = max_entries
+        return call("files.list", params)
 
 
 class _Patch:
@@ -244,15 +274,36 @@ class _Step:
         return self
 
     def __exit__(self, exception_type, exception, traceback):
+        if _host_closed or exception_type is SystemExit:
+            return False
         if exception is None:
-            run.step_finish(self.subtask_id, "needs_review", summary=self.summary)
+            run.step_finish(self.subtask_id, "needs_review", summary=_truncate(self.summary, 2000))
         else:
             run.step_finish(
                 self.subtask_id,
                 "failed",
-                reason=str(exception)[:500],
+                reason=_truncate(str(exception), 500),
             )
         return False
+
+
+def _truncate(value, limit):
+    if value is None or len(value) <= limit:
+        return value
+    return value[: limit - 1] + "…"
+
+
+def batch_item(key, title, description=None, anchors=None, linked_note_ids=None,
+               sub_tasks=None, depends_on=None, depends_on_key=None,
+               acceptance_criteria=None, branch=None):
+    """Build a batch item. key is required; anchors is a list of
+    {kind, path, label?, lineNumber?} dictionaries."""
+    values = {"key": key, "title": title, "description": description,
+              "anchors": anchors, "linkedNoteIds": linked_note_ids,
+              "subTasks": sub_tasks, "dependsOn": depends_on,
+              "dependsOnKey": depends_on_key,
+              "acceptanceCriteria": acceptance_criteria, "branch": branch}
+    return {name: value for name, value in values.items() if value is not None}
 
 
 def edit_replace(path, search, replace):

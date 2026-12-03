@@ -50,7 +50,8 @@ Last updated: 2026-12-02
 │       │   ├── edit-file.py
 │       │   └── steps.py
 │       ├── tests/
-│       │   └── test_default_workflow.py
+│       │   ├── test_default_workflow.py
+│       │   └── test_protocol.py
 │       └── workflows/
 │           ├── context.py
 │           ├── main.py
