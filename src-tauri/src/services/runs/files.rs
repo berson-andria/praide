@@ -468,6 +468,7 @@ pub fn propose(
         if path.exists() {
             read_text_file(&path)?;
         }
+        let already_staged = text_by_path.contains_key(&display);
         let entry = text_by_path.entry(display.clone()).or_insert_with(|| {
             if path.exists() {
                 let bytes = fs::read(&path).unwrap_or_default();
@@ -484,7 +485,7 @@ pub fn propose(
             }
         });
         if is_replace {
-            if !path.is_file() {
+            if !already_staged && !path.is_file() {
                 return Err(ServiceError::validation(format!(
                     "Replace file must exist: {display}"
                 )));
@@ -1100,6 +1101,98 @@ mod tests {
         .unwrap_err();
         assert_eq!(result.code, ServiceErrorCode::Validation);
         assert!(!dir.path().join("large.txt").exists());
+    }
+
+    #[test]
+    fn propose_write_then_replace_stages_new_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-stage",
+            &task_id,
+            &project.root,
+            vec![
+                PatchEdit::Write {
+                    path: "a/b/c.txt".into(),
+                    content: "before".into(),
+                },
+                PatchEdit::Replace {
+                    path: "a/b/c.txt".into(),
+                    search: "before".into(),
+                    replace: "after".into(),
+                },
+            ],
+            "staged",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(patch.files[0].after, "after");
+        patch_apply(
+            project.as_ref(),
+            "run-stage",
+            &patch.id,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a/b/c.txt")).unwrap(),
+            "after"
+        );
+    }
+
+    #[test]
+    fn propose_replace_rejects_path_not_on_disk_or_staged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let error = propose(
+            project.as_ref(),
+            "run-missing",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Replace {
+                path: "missing.txt".into(),
+                search: "x".into(),
+                replace: "y".into(),
+            }],
+            "missing",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap_err();
+        assert!(error.message.contains("Replace file must exist"));
+    }
+
+    #[test]
+    fn patch_apply_creates_nested_parent_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-nested",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "a/b/c.txt".into(),
+                content: "nested".into(),
+            }],
+            "nested",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        patch_apply(
+            project.as_ref(),
+            "run-nested",
+            &patch.id,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a/b/c.txt")).unwrap(),
+            "nested"
+        );
     }
 
     #[test]
