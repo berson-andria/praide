@@ -152,6 +152,9 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
   Zig is enabled only in tests (`src-tauri/src/services/codemap/languages.rs`). Other files can
   appear in the tree without parsed symbols; files above 1 MB are not parsed
   (`src-tauri/src/services/codemap/service.rs:20,169-180`).
+- In non-Rust languages, class-property arrow functions without a name are
+  skipped and interface members are not listed. Call graph extraction is
+  currently available only for Rust.
 - Initial indexing uses `WalkBuilder` git-ignore handling. Incremental watcher
   updates read only root `.gitignore`, root `.git/info/exclude`, and fixed
   patterns; they do not read nested `.gitignore` files

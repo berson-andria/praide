@@ -102,3 +102,19 @@ mod family_tests {
         assert_eq!(family("a.unknown-extension"), None);
     }
 }
+
+#[cfg(test)]
+mod extract_language_tests {
+    use super::{can_extract, detect};
+    use std::path::Path;
+
+    #[test]
+    fn supported_languages_and_extensions_are_detected() {
+        for lang in ["typescript", "tsx", "javascript", "python", "rust"] {
+            assert!(can_extract(lang), "{lang}");
+        }
+        assert!(!can_extract("cobol"));
+        assert_eq!(detect(Path::new("a.tsx")), Some("tsx"));
+        assert_eq!(detect(Path::new("a.py")), Some("python"));
+    }
+}

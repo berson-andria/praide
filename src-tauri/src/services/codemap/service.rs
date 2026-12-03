@@ -530,7 +530,9 @@ mod tests {
         add_record(&mut svc, "scripts/lib.py", vec![python_run.clone()], vec![]);
 
         let rust_callers = svc.callers_of(&rust_run.id).unwrap();
-        assert!(rust_callers.iter().any(|link| link.symbol.id == rust_caller.id));
+        assert!(rust_callers
+            .iter()
+            .any(|link| link.symbol.id == rust_caller.id));
         let python_callers = svc.callers_of(&python_run.id).unwrap();
         assert!(!python_callers
             .iter()
@@ -550,8 +552,18 @@ mod tests {
             qualifier: None,
             kind: CallKind::Bare,
         };
-        add_record(&mut svc, "src/main.ts", vec![ts_caller.clone()], vec![call(&ts_caller)]);
-        add_record(&mut svc, "src/main.js", vec![js_caller.clone()], vec![call(&js_caller)]);
+        add_record(
+            &mut svc,
+            "src/main.ts",
+            vec![ts_caller.clone()],
+            vec![call(&ts_caller)],
+        );
+        add_record(
+            &mut svc,
+            "src/main.js",
+            vec![js_caller.clone()],
+            vec![call(&js_caller)],
+        );
         add_record(&mut svc, "src/lib.ts", vec![ts_run.clone()], vec![]);
 
         let callers = svc.callers_of(&ts_run.id).unwrap();
@@ -591,6 +603,48 @@ mod tests {
         p
     }
 
+    #[test]
+    fn indexes_python_and_typescript_symbols_under_their_files() {
+        let dir = tempfile::tempdir().unwrap();
+        languages::test_support::ensure("python");
+        languages::test_support::ensure("typescript");
+        write(&dir, "src/app.py", "def py_func():\n    pass\n");
+        write(&dir, "src/app.ts", "function tsFunc() {}\n");
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        svc.index_workspace(&|_| {}).unwrap();
+        let TreeNode::Folder { children, .. } = svc.tree().unwrap() else {
+            panic!()
+        };
+        let TreeNode::Folder { children, .. } = children
+            .iter()
+            .find(|n| matches!(n, TreeNode::Folder { path, .. } if path == "src"))
+            .unwrap()
+        else {
+            panic!()
+        };
+        let file_symbols = |name: &str| -> Vec<(String, String)> {
+            let TreeNode::File { path, symbols, .. } = children
+                .iter()
+                .find(|n| matches!(n, TreeNode::File { name: n, .. } if n == name))
+                .unwrap()
+            else {
+                panic!()
+            };
+            symbols
+                .iter()
+                .map(|s| (path.clone(), s.name.clone()))
+                .collect()
+        };
+        assert_eq!(
+            file_symbols("app.py"),
+            vec![("src/app.py".into(), "py_func".into())]
+        );
+        assert_eq!(
+            file_symbols("app.ts"),
+            vec![("src/app.ts".into(), "tsFunc".into())]
+        );
+    }
+
     fn open(dir: &tempfile::TempDir) -> CodeMapService {
         languages::test_support::ensure("rust");
         CodeMapService::open(dir.path()).unwrap()
@@ -627,7 +681,7 @@ mod tests {
 
         let mut svc = open(&dir);
         let stats = svc.index_workspace(&|_| {}).unwrap();
-        assert_eq!((stats.scanned, stats.symbols), (4, 3));
+        assert_eq!((stats.scanned, stats.symbols), (4, 4));
         assert!(svc.search("nope", 10).unwrap().is_empty());
 
         let TreeNode::Folder { children, .. } = svc.tree().unwrap() else {
@@ -653,7 +707,7 @@ mod tests {
                 "dir:src",
                 "dir:styles",
                 "file:a.rs:rust:2",
-                "file:app.ts:other:0"
+                "file:app.ts:typescript:1"
             ]
         );
     }

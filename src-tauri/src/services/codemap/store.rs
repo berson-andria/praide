@@ -499,6 +499,10 @@ mod tests {
         assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
         fs::write(&path, r#"{"version":3,"files":[],"symbols":[]}"#).unwrap();
         assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
+        fs::write(&path, r#"{"version":4,"files":[],"symbols":[]}"#).unwrap();
+        let old = Store::open(&path).unwrap();
+        assert_eq!(old.symbol_count().unwrap(), 0);
+        assert!(old.file_states().unwrap().is_empty());
     }
 
     #[test]
