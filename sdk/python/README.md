@@ -155,7 +155,28 @@ Run outcomes are `needs_review` and `failed`; these map to the task's correspond
 
 ## Testing a workflow
 
-Run a workflow from the Praide app and inspect its run log; Python `print()` output is written there. The repository has Python `unittest` tests for SDK protocol behavior and the bundled default workflow, plus Rust tests for the host. A mock host for testing workflows without the app is planned and not built.
+`praide_mock` is a stdlib-only host approximation for running workflow scripts without Praide, `uv`, or a model. Rust remains authoritative: behavior can differ, and the mock's rule-by-rule record is in [`FIDELITY.md`](praide_mock/FIDELITY.md).
+
+From `sdk/python`, run:
+
+The command is `python -m praide_mock`:
+
+```sh
+python -m praide_mock examples/hello.py --fixture tests/fixtures/mock.json
+```
+
+Pass `--uv` to use `uv run --script` (including PEP 723 dependencies), `--timeout N` to set the default 60-second timeout, and `--json` for the complete result. A fixture is JSON with `task` (the current task, including optional `subTasks`), `tasks` (other tasks), `notes`, `project_dir` (an existing read-only directory), `models` (`registry` entries and optional `default` id), `model_responses` (canned completions consumed in order), and optional `attempt` and `previous`. Library users can provide a callable as `model_responses`.
+
+`MockHost(fixture).run(script_path)` returns `MockResult`: `exit_code`, `timed_out`, `outcome`, `summary`, `reason`, stderr `log`, recorded `proposals`, staged `patches` (including resulting text), `steps`, and ordered `calls`. The test fixture and usage are exercised in [`test_mock_host.py`](tests/test_mock_host.py). For example:
+
+```python
+from praide_mock import MockHost
+
+result = MockHost({"task": {"id": "t1", "title": "Demo"}, "project_dir": "."}).run("examples/hello.py")
+assert result.outcome == "needs_review"
+```
+
+The CLI exits 0 for `needs_review`, and 1 otherwise. It explicitly approximates the app host; behavior can differ.
 
 ## Known limits and open items
 

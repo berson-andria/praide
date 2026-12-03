@@ -739,6 +739,8 @@ To open an older attempt's log, call
 
 ### Python SDK usage
 
+For app-free workflow assertions, `sdk/python/praide_mock/` provides a stdlib-only host approximation; Rust remains authoritative. See its [`FIDELITY.md`](../../sdk/python/praide_mock/FIDELITY.md) for rule coverage and known differences.
+
 The stdlib-only SDK is imported from `praide`. It performs the `hello` handshake on the first RPC call. At import it duplicates the host protocol descriptors, redirects fd 1 and Python `sys.stdout` to stderr, and replaces fd 0 with `/dev/null`; child processes therefore cannot corrupt or consume the protocol. RPC text streams explicitly use UTF-8 and LF, JSON is compact with non-ASCII characters unescaped, and each request is flushed. The host launches `uv` with `PYTHONUTF8=1`.
 
 Requests are limited to 1,000,000 UTF-8 bytes including the trailing newline. The SDK raises `PraideError("RequestTooLarge", ...)` without writing an oversized request. `PraideError.code` is a string and `rpc_code` retains the original numeric JSON-RPC code when present. Step context managers truncate summary and reason to 2000 and 500 characters; direct `run.step_finish()` values pass through unchanged.

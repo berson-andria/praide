@@ -53,6 +53,8 @@ class DocumentationTests(unittest.TestCase):
             "edit_write",
             "batch_item",
             "ModelResponse",
+            "MockHost",
+            "`python -m praide_mock`",
         ):
             with self.subTest(name=name):
                 self.assertIn(name, doc)

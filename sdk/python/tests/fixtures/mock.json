@@ -1,0 +1,15 @@
+{
+  "project_dir": ".",
+  "task": {
+    "id": "example-task",
+    "title": "Example workflow task",
+    "description": "Read this task and report its title.",
+    "linkedNoteIds": []
+  },
+  "notes": [],
+  "models": {
+    "registry": [],
+    "default": null
+  },
+  "model_responses": []
+}

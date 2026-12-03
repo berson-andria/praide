@@ -44,16 +44,45 @@ Last updated: 2026-12-02
 │       │   ├── propose_split.py
 │       │   └── steps.py
 │       ├── praide/
+│       │   ├── __pycache__/
+│       │   │   ├── __init__.cpython-313.pyc
+│       │   │   └── __init__.cpython-314.pyc
 │       │   └── __init__.py
+│       ├── praide_mock/
+│       │   ├── __pycache__/
+│       │   │   ├── __init__.cpython-313.pyc
+│       │   │   └── host.cpython-313.pyc
+│       │   ├── FIDELITY.md
+│       │   ├── __init__.py
+│       │   ├── __main__.py
+│       │   └── host.py
 │       ├── templates/
 │       │   ├── blank.py
 │       │   ├── edit-file.py
 │       │   └── steps.py
 │       ├── tests/
+│       │   ├── __pycache__/
+│       │   │   ├── test_default_workflow.cpython-313.pyc
+│       │   │   ├── test_default_workflow.cpython-314.pyc
+│       │   │   ├── test_docs.cpython-313.pyc
+│       │   │   ├── test_docs.cpython-314.pyc
+│       │   │   ├── test_mock_host.cpython-313.pyc
+│       │   │   ├── test_protocol.cpython-313.pyc
+│       │   │   └── test_protocol.cpython-314.pyc
 │       │   ├── test_default_workflow.py
 │       │   ├── test_docs.py
+│       │   ├── test_mock_host.py
 │       │   └── test_protocol.py
 │       ├── workflows/
+│       │   ├── __pycache__/
+│       │   │   ├── context.cpython-313.pyc
+│       │   │   ├── context.cpython-314.pyc
+│       │   │   ├── main.cpython-313.pyc
+│       │   │   ├── main.cpython-314.pyc
+│       │   │   ├── parse.cpython-313.pyc
+│       │   │   ├── parse.cpython-314.pyc
+│       │   │   ├── prompts.cpython-313.pyc
+│       │   │   └── prompts.cpython-314.pyc
 │       │   ├── context.py
 │       │   ├── main.py
 │       │   ├── parse.py
@@ -521,7 +550,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Tasks | `src-tauri/src/types/task.rs` | `src-tauri/src/services/task_service.rs` | `src-tauri/src/commands/tasks.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/task.store.ts` | `src/app/feature/tasks/task.service.ts` | - | `docs/domains/tasks-notes.md#tasks-notes` |
 | Notes | `src-tauri/src/types/note.rs` | `src-tauri/src/services/note_service.rs` | `src-tauri/src/commands/notes.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/note.store.ts` | `src/app/feature/notes/note.service.ts`<br>`src/app/shared/components/anchor-picker/picker.service.ts` | - | `docs/domains/tasks-notes.md#tasks-notes` |
 | Proposals | `src-tauri/src/types/proposal.rs` | `src-tauri/src/services/proposal_service.rs` | `src-tauri/src/commands/proposals.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/proposal.store.ts` | `src/app/core/services/proposals/proposal-notifier.service.ts`<br>`src/app/core/services/proposals/proposal.service.ts` | - | `docs/domains/proposals.md` |
-| Runs and workflows | - | `src-tauri/src/services/runs/mod.rs`<br>`src-tauri/src/services/runs/rpc.rs`<br>`src-tauri/src/services/runs/files.rs`<br>`src-tauri/src/services/runs/workflows.rs`<br>`src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/runs.rs` (`run_start`, `run_cancel`, `run_get`, `run_list`, `run_log`, `workflow_status`, `workflow_choose`, `workflow_choice_clear`, `workflow_templates`, `workflow_template_get`, `workflow_create`, `workspace_trust_status`, `workspace_trust`, `workspace_trust_revoke`) | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/run.store.ts` | `src/app/core/services/runs/run.service.ts`<br>`src/app/core/services/runs/workflow.service.ts`<br>`src/app/core/services/file-system/workspace-watcher.service.ts`<br>`src/app/feature/setting/workflow-settings/workflow-settings.ts` | `sdk/python/workflows/main.py`<br>`sdk/python/templates/blank.py`<br>`sdk/python/templates/steps.py`<br>`sdk/python/templates/edit-file.py` | `sdk/python/README.md`<br>`docs/domains/runs.md#runs`<br>`docs/domains/patches.md`<br>`docs/domains/model.md` |
+| Runs and workflows | - | `src-tauri/src/services/runs/mod.rs`<br>`src-tauri/src/services/runs/rpc.rs`<br>`src-tauri/src/services/runs/files.rs`<br>`src-tauri/src/services/runs/workflows.rs`<br>`src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/runs.rs` (`run_start`, `run_cancel`, `run_get`, `run_list`, `run_log`, `workflow_status`, `workflow_choose`, `workflow_choice_clear`, `workflow_templates`, `workflow_template_get`, `workflow_create`, `workspace_trust_status`, `workspace_trust`, `workspace_trust_revoke`) | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/run.store.ts` | `src/app/core/services/runs/run.service.ts`<br>`src/app/core/services/runs/workflow.service.ts`<br>`src/app/core/services/file-system/workspace-watcher.service.ts`<br>`src/app/feature/setting/workflow-settings/workflow-settings.ts` | `sdk/python/workflows/main.py`<br>`sdk/python/templates/blank.py`<br>`sdk/python/templates/steps.py`<br>`sdk/python/templates/edit-file.py`<br>`sdk/python/praide_mock/` | `sdk/python/README.md`<br>`docs/domains/runs.md#runs`<br>`docs/domains/patches.md`<br>`docs/domains/model.md` |
 | Patches | - | `src-tauri/src/services/runs/files.rs` | `src-tauri/src/commands/runs.rs` (`patch_list`, `patch_get`, `patch_discard`, `patch_apply`) | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/patch.store.ts` | `src/app/core/services/patches/patch.service.ts` | - | `docs/domains/patches.md` |
 | Watcher and fs | - | `src-tauri/src/services/watcher.rs` | `src-tauri/src/commands/watcher.rs` | `src/app/core/services/file-system/file-system.service.ts` | - | `src/app/core/services/file-system/workspace-watcher.service.ts` | - | `docs/domains/watcher-fs.md` |
 | Codemap | `src-tauri/src/types/codemap.rs` | `src-tauri/src/services/codemap/extract.rs`<br>`src-tauri/src/services/codemap/graph.rs`<br>`src-tauri/src/services/codemap/languages.rs`<br>`src-tauri/src/services/codemap/mod.rs`<br>`src-tauri/src/services/codemap/service.rs`<br>`src-tauri/src/services/codemap/store.rs`<br>`src-tauri/src/services/codemap/tree.rs` | `src-tauri/src/commands/codemap.rs` | `src/app/core/services/codemap/codemap.service.ts` | - | - | - | `docs/domains/codemap.md` |
