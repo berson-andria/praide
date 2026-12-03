@@ -19,7 +19,7 @@ task/note/proposal/run contracts are documented separately in
 
 | Rust | Angular / wire shape | Difference |
 |---|---|---|
-| `Symbol` (`src-tauri/src/types/codemap.rs:44`) | `CodeSymbol` (`src/app/core/services/codemap/codemap.service.ts:9`) | Same camelCase fields. Rust `Option` fields serialize as `null`; TypeScript uses nullable fields. `SymbolKind` matches the same five string values (`src-tauri/src/types/codemap.rs:5`, `src/app/core/services/codemap/codemap.service.ts:7`). |
+| `Symbol` (`src-tauri/src/types/codemap.rs:44`) | `CodeSymbol` (`src/app/core/services/codemap/codemap.service.ts:9`) | Same camelCase fields. Rust `Option` fields serialize as `null`; TypeScript uses nullable fields. `SymbolKind` matches the same eight string values (`src-tauri/src/types/codemap.rs:5`, `src/app/core/services/codemap/codemap.service.ts:7`). |
 | `Link` (`src-tauri/src/types/codemap.rs:130`) | `CodeLink` (`src/app/core/services/codemap/codemap.service.ts:27`) | Same `{ symbol, exact }` shape. |
 | `TreeNode` (`src-tauri/src/types/codemap.rs:142`) | `CodeMapNode` (`src/app/core/services/codemap/codemap.service.ts:32`) | Same `type: 'folder' | 'file'` tagged union and fields. |
 | `IndexProgress` (`src-tauri/src/types/codemap.rs:77`) | `IndexProgress` (`src/app/core/services/codemap/codemap.service.ts:36`) | Same `done`, `total`. |

@@ -481,4 +481,51 @@ fn caller(p: P) {
         let syms = run(src);
         assert_eq!(syms[0].signature, "fn f(a: i32, b: i32) -> i32");
     }
+    #[test]
+    fn spike() {
+        use tree_sitter_language_pack as pack;
+        let dir = std::env::temp_dir().join("praide-test-grammars");
+        pack::configure(&pack::PackConfig {
+            cache_dir: Some(dir),
+            languages: None,
+            groups: None,
+        })
+        .unwrap();
+        for (lang, src) in [
+        ("typescript", "class A { run(): void { this.step(); } }\nconst f = () => g();\ninterface I {}\ntype T = string;\nfunction top() { function inner() {} }"),
+        ("python", "class A:\n    def run(self):\n        self.step()\n\ndef top():\n    def inner(): pass\n"),
+    ] {
+        if !pack::has_parser(lang) { pack::download(&[lang]).unwrap(); }
+        let r = pack::process(src, &pack::ProcessConfig::new(lang).all()).unwrap();
+        println!("== {lang}\n{:#?}", r.structure);
+        println!("tags query: {:?}", pack::get_tags_query(lang).map(|q| q.len()));
+    }
+    }
+    #[test]
+    fn spike2() {
+        use tree_sitter_language_pack as pack;
+        fn show(items: &[pack::StructureItem], d: usize) {
+            for i in items {
+                println!("{}{:?} {:?}", "  ".repeat(d), i.kind, i.name);
+                show(&i.children, d + 1);
+            }
+        }
+        let dir = std::env::temp_dir().join("praide-test-grammars");
+        pack::configure(&pack::PackConfig {
+            cache_dir: Some(dir),
+            languages: None,
+            groups: None,
+        })
+        .unwrap();
+        for (lang, src) in [
+        ("rust", "struct S;\nimpl<T> Wrapper<T> { fn get(&self) { fn inner() {} } }\ntrait Sh { fn area(&self); }\nmod util { pub fn add() {} }"),
+        ("typescript", "type T = string;\nenum E { A }\nnamespace N { export function g() {} }\nexport class B { constructor() {} static make() {} }"),
+    ] {
+        if !pack::has_parser(lang) { pack::download(&[lang]).unwrap(); }
+        let r = pack::process(src, &pack::ProcessConfig::new(lang).all()).unwrap();
+        println!("== {lang}");
+        show(&r.structure, 0);
+        for s in &r.symbols { println!("sym {:?} {}", s.kind, s.name); }
+    }
+    }
 }

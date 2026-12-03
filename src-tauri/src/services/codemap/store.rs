@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::codemap::{CallRef, Extracted, Symbol};
 
 /// Bump when the saved shape changes: old files are then ignored and rebuilt.
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -372,6 +372,21 @@ mod tests {
     }
 
     #[test]
+    fn stores_new_symbol_kinds() {
+        let mut store = Store::in_memory();
+        let kinds = [crate::types::codemap::SymbolKind::Class, crate::types::codemap::SymbolKind::Interface, crate::types::codemap::SymbolKind::Type];
+        let symbols = kinds.into_iter().enumerate().map(|(i, kind)| Symbol {
+            id: format!("a.rs::S{i}::{}", kind.as_str()), file: "a.rs".into(), kind,
+            name: format!("S{i}"), qualified_name: format!("S{i}"), signature: String::new(),
+            start_byte: i, end_byte: i + 1, start_line: i + 1, end_line: i + 1,
+            parent: None, body_hash: format!("h{i}"), summary: None, summary_hash: None,
+        }).collect();
+        store.replace_file(&rec("a.rs", "h"), &Extracted { symbols, calls: vec![] }).unwrap();
+        let round_trip = store.symbols_for_file("a.rs").unwrap();
+        assert_eq!(round_trip.iter().map(|s| s.kind).collect::<Vec<_>>(), kinds);
+    }
+
+    #[test]
     fn summary_is_kept_when_unchanged_stale_when_edited() {
         let mut store = Store::in_memory();
         store
@@ -455,6 +470,8 @@ mod tests {
         fs::write(&path, "{ not json").unwrap();
         assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
         fs::write(&path, r#"{"version":999,"files":[],"symbols":[]}"#).unwrap();
+        assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
+        fs::write(&path, r#"{"version":3,"files":[],"symbols":[]}"#).unwrap();
         assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
     }
 

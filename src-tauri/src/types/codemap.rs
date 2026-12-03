@@ -8,6 +8,9 @@ pub enum SymbolKind {
     Struct,
     Enum,
     Trait,
+    Class,
+    Interface,
+    Type,
 }
 
 impl SymbolKind {
@@ -18,6 +21,9 @@ impl SymbolKind {
             SymbolKind::Struct => "struct",
             SymbolKind::Enum => "enum",
             SymbolKind::Trait => "trait",
+            SymbolKind::Class => "class",
+            SymbolKind::Interface => "interface",
+            SymbolKind::Type => "type",
         }
     }
 
@@ -28,6 +34,9 @@ impl SymbolKind {
             "struct" => SymbolKind::Struct,
             "enum" => SymbolKind::Enum,
             "trait" => SymbolKind::Trait,
+            "class" => SymbolKind::Class,
+            "interface" => SymbolKind::Interface,
+            "type" => SymbolKind::Type,
             _ => return None,
         })
     }
@@ -35,6 +44,26 @@ impl SymbolKind {
     /// Kinds that get a behavioral summary and take part in the call graph.
     pub fn is_callable(self) -> bool {
         matches!(self, SymbolKind::Function | SymbolKind::Method)
+    }
+}
+
+#[cfg(test)]
+mod symbol_kind_tests {
+    use super::SymbolKind;
+
+    #[test]
+    fn new_kinds_have_wire_strings_and_are_not_callable() {
+        for (kind, wire) in [
+            (SymbolKind::Class, "class"),
+            (SymbolKind::Interface, "interface"),
+            (SymbolKind::Type, "type"),
+        ] {
+            assert_eq!(kind.as_str(), wire);
+            assert_eq!(SymbolKind::parse(wire), Some(kind));
+            assert!(!kind.is_callable());
+            assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{wire}\""));
+            assert_eq!(serde_json::from_str::<SymbolKind>(&format!("\"{wire}\"" )).unwrap(), kind);
+        }
     }
 }
 
