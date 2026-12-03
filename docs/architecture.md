@@ -8,22 +8,24 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 
 ## Ownership and boundaries
 
-- Rust owns Praide's own records (tasks, notes, proposals, runs, patches) and
-  the host services where speed matters or the work must never run in the
-  frontend: Git, LSP processes, PTY, search, watcher, codemap, and model
-  broker. Angular owns UI state (tabs, editor state, nodes, notices, output),
-  settings (read and written through the Tauri fs plugin, at project level or
-  in app data), and lightweight workspace file operations through the same
-  plugin. "Project data" never means the user's source files.
-- Rust keeps missing folders in history; the frontend hides them.
+- Rust owns Praide's records (tasks, notes, proposals, runs, patches) and host
+  services where speed matters or work must never run in the frontend: Git,
+  LSP processes, PTY, search, watcher, codemap, and model broker. Angular owns
+  UI state (tabs, editor state, nodes, notices, output), settings read and
+  written through the Tauri fs plugin in the project or app data, and
+  lightweight workspace file operations through that plugin. Project data
+  does not include user source files.
+- Rust retains missing folders in project history and the frontend hides them.
+  This preserves recent-project history while keeping unavailable folders out
+  of the frontend list.
 - Same-project exclusion uses one OS lock per project in app data. Focus uses
-  a request file and acknowledgment, with no socket, listening port, or new
-  crate. `ProjectState`, watchers, codemap state, and run state remain
-  process-local.
-- Git, askpass, and PTY logic live in their own Rust services; commands only
-  validate and delegate.
-- Navigation history (back/forward) is part of tabs (tab history) and the
-  editor (cursor position).
+  a request file and acknowledgment; there is no socket, listening port, or
+  new crate. `ProjectState`, watchers, codemap state, and run state are
+  process-local by decision.
+- Git, askpass, and PTY logic live in their own Rust services; commands
+  validate and delegate, keeping process logic with each host service.
+- Navigation back/forward belongs to tab history, while editor navigation
+  records cursor positions.
 - Tauri commands and JSON-RPC methods call the same Rust services. This keeps
   authorization and validation at the service boundary rather than duplicating
   them in transports.
@@ -35,6 +37,8 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 - The Python SDK communicates with Rust over JSON-RPC and never reads or writes
   project files. Keeping the on-disk representation private allows storage
   changes without breaking workflows.
+- The SDK keeps private copies of the protocol file descriptors so workflow
+  output and child processes cannot consume or write protocol streams.
 - Rust owns the language-server registry and detection of what can run, because binary resolution
   and, later, installs are host operations and the list ships with a release. Angular owns the
   user's choices (disabled and preferred servers) because they are settings.

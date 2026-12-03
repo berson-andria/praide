@@ -10,9 +10,9 @@
 > Praide is a preview release, not a stable release. It has been tested on
 > Windows only; macOS and Linux are untested. Run, workflows, trust review,
 > the choice dialog, proposals, and patches are outside the supported release
-> surface and will be redesigned. The editor, integrated terminal, file
+> surface yet and will be redesigned. The editor, integrated terminal, file
 > explorer, Git tools, LSP bridge, settings, Rust code map, task/note/run/
-> proposal services, and stdlib-only Python SDK are implemented. Search
+> proposal services, and Python SDK are implemented. Search
 > supports file-name and text queries plus text replacement; task, code, and
 > command search modes are placeholders. Patch review controls and a proposal
 > inbox are not implemented.
@@ -28,6 +28,11 @@ Most AI coding tools retrieve context as a probabilistic black box and wrap it i
 Praide separates discovery from extraction. A code map gives the model structured symbol and reference information instead of dumping whole project files into every prompt. Tasks and contextual notes retain the work to be done and the decisions around it.
 
 The IDE is an open host rather than a closed agent. Project, global, and bundled Python workflows communicate with Rust over JSON-RPC and use the first-class SDK to read tasks and notes, inspect run context, report progress, read selected project files, and propose work.
+
+Praide is a preview release, not a stable release. It has been tested on
+Windows only; macOS and Linux are untested. Runs, workflows, trust review, the
+choice dialog, proposals, and patches are not part of the supported release
+surface yet and will be redesigned.
 
 Praide is a native desktop application: Rust owns Praide records and host
 services; Angular owns UI state, settings, and lightweight workspace file
@@ -75,8 +80,9 @@ The stdlib-only SDK in `sdk/python/praide` communicates with Rust using
 JSON-RPC 2.0. Stdout is reserved for RPC; Python `print()` output goes to
 stderr and becomes run-log output. Current SDK methods (subject to change):
 
-See the [Python SDK API guide](sdk/python/README.md) for workflow-author
-documentation and the complete method reference.
+See the [Python SDK guide](sdk/python/README.md) for workflow-author
+documentation and the method reference. The `praide_mock` package provides a
+host approximation for testing workflows without the app; it is not bundled.
 
 `hello`, `run.context`, `run.finish`, `tasks.get`, `tasks.list`, `notes.get`,
 `notes.for_task`, `models.list`, `models.complete`, `files.read`, `files.list`,
@@ -109,6 +115,8 @@ Settings and model entries are managed in the Angular app. Rust owns API-key sto
 │ Praide records: task, note, proposal, run,  │
 │ patch; Git, askpass, LSP, PTY, search,      │
 │ watcher, codemap, and model broker         │
+│ one app-data OS lock per project; local    │
+│ project, watcher, codemap, and run state   │
 └───────────┬─────────────────────────────────┘
             │ JSON-RPC 2.0 over child stdin/stdout
 ┌───────────▼─────────────────────────────────┐
@@ -126,9 +134,11 @@ Settings and model entries are managed in the Angular app. Rust owns API-key sto
 
 Recent projects are stored in the application data directory as a device-local history, not in the opened project folder. The workspace domain documents this behavior in `docs/domains/workspace.md`.
 Rust retains missing folders in history; the frontend hides them. Same-project
-exclusion uses one OS lock per project in app data; focus uses a request file
-and acknowledgment, with no socket, listening port, or new crate. Project
-state, watchers, codemap state, and run state remain process-local.
+exclusion uses one app-data OS lock per project. Focus uses a request file and
+acknowledgment, with no socket, listening port, or new crate. ProjectState,
+watchers, codemap state, and run state remain process-local. Git, askpass, and
+PTY process logic lives in dedicated Rust services; commands validate and
+delegate. Navigation history tracks tabs and editor cursor positions.
 
 ---
 
@@ -137,21 +147,21 @@ state, watchers, codemap state, and run state remain process-local.
 - [x] **Monaco Editor Core:** multi-tab editing, model lifecycle, syntax highlighting.
 - [x] **Custom LSP Client:** process bridge, JSON-RPC, diagnostics, semantic tokens.
 - [x] **IDE Shell:** explorer, terminal, output, file-name/text search and text replacement, Git tools, workspace panels, same-project exclusion, and back/forward navigation history. Task/code/command search modes are placeholders (`src/app/feature/search/search.html:178-188`).
-- [x] **Rust Code Map:** Tree-sitter extraction for Rust; additional grammars planned.
-- [ ] **Code Map Panel:** planned.
-- [x] **Reference Graph Engine:** lexical caller/callee graph (LSP call hierarchy resolution planned)
+- [x] **Rust Code Map:** Tree-sitter extraction for Rust, TypeScript, TSX, JavaScript, and Python; parsers are installed on demand.
+- [ ] **Code Map Panel:** not present; planned.
+- [x] **Reference Graph Engine:** lexical caller/callee graph; LSP call hierarchy resolution remains a gap.
 - [x] **Python runner and SDK (runs, steps, proposals):** services implemented; outside the supported release surface pending redesign.
 - [x] **Bundled default workflow:** code implemented; real model/app trial unverified.
 - [x] **Task and Note Management:** Rust services, stores, Angular facades, and task/note screens.
 - [x] **Output panel:** Git and Language Server channels with level filter and per-channel clear; logs are in-memory (`src/app/feature/output/output.service.ts:1`).
 - [x] **Language servers:** six registry entries, PATH detection, per-language choice, and managed installs into app data. The archive installer is configured for Windows rust-analyzer; npm and uv entries use their package managers.
 - [x] **Run and step summaries:** run view renders outcomes, summaries, step results, patch summaries, and changed paths.
-- [ ] **Patch review controls:** services support loading/apply/discard; run view displays patch summaries and paths without review controls.
+- [ ] **Patch review controls:** patch records and apply/discard services exist; review controls are outside the supported release surface pending redesign.
 - [ ] **Proposal inbox and planning view:** proposal services, decisions, and grouped notifications exist; no inbox screen.
 - [x] **Git, askpass, and PTY services:** Rust services own process logic; commands delegate.
 - [x] **Workflow settings and trust UI:** settings screen and trust dialog exist; the missing-entry choice dialog is incomplete and outside the supported release surface.
-- [ ] **TypeScript Code Map Grammar:** planned.
 - [ ] **Model-call usage display:** planned.
+- [ ] **Remaining domain gaps:** chat-tab persistence; project-history privacy controls; LSP install cancellation/exit handling; model settings and diagnostics; notification limits/restoration; terminal error handling; bundled planning workflow; and domain-listed logic-layer cleanup.
 
 ---
 
@@ -188,6 +198,7 @@ cargo test
 ## Documentation
 - [Module Map](docs/MAP.md)
 - [Python SDK API](sdk/python/README.md)
+- [Python SDK mock host](sdk/python/README.md)
 - [Architecture](docs/architecture.md)
 - [Context](docs/CONTEXT.md)
 - [Frontend Core](docs/domains/frontend-core.md)
