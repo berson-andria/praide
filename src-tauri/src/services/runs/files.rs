@@ -833,7 +833,8 @@ mod tests {
         assert_eq!(read.bytes, 6);
         assert_eq!(read.sha256, sha256(b"abcdef"));
         let mut names = list_files(dir.path(), "", None).unwrap();
-        names.retain(|entry| entry.name == "src" || entry.name == ".env" || entry.name == ".praide");
+        names
+            .retain(|entry| entry.name == "src" || entry.name == ".env" || entry.name == ".praide");
         assert_eq!(names.len(), 1);
     }
 

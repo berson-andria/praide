@@ -62,7 +62,10 @@ mod symbol_kind_tests {
             assert_eq!(SymbolKind::parse(wire), Some(kind));
             assert!(!kind.is_callable());
             assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{wire}\""));
-            assert_eq!(serde_json::from_str::<SymbolKind>(&format!("\"{wire}\"" )).unwrap(), kind);
+            assert_eq!(
+                serde_json::from_str::<SymbolKind>(&format!("\"{wire}\"")).unwrap(),
+                kind
+            );
         }
     }
 }

@@ -140,7 +140,11 @@ fn binary_in(dir: &Path, install: &Install) -> Option<PathBuf> {
 
 /// Removes everything Praide installed for one server.
 pub fn uninstall(root: &Path, id: &str) -> Result<(), String> {
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
         return Err(format!("invalid language server id '{id}'"));
     }
     let dir = root.join(id);
@@ -197,7 +201,12 @@ pub fn install(
     }
     fs::create_dir_all(&dir)
         .map_err(|e| fail(format!("could not create {}: {e}", dir.display())))?;
-    report(progress(Phase::Preparing, 0, None, format!("Installing {}", def.name)));
+    report(progress(
+        Phase::Preparing,
+        0,
+        None,
+        format!("Installing {}", def.name),
+    ));
 
     match run(def, method, &dir, cancel, report).and_then(|()| finish(method, &dir, &version)) {
         Ok(command) => {
@@ -240,7 +249,8 @@ fn finish(method: &Install, dir: &Path, version: &str) -> Result<PathBuf, Instal
             .map_or(0, |d| d.as_secs()),
     };
     let text = serde_json::to_string(&marker).map_err(|e| fail(e.to_string()))?;
-    fs::write(dir.join(MARKER), text).map_err(|e| fail(format!("could not finish the install: {e}")))?;
+    fs::write(dir.join(MARKER), text)
+        .map_err(|e| fail(format!("could not finish the install: {e}")))?;
     Ok(command)
 }
 
@@ -253,7 +263,9 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), InstallError> {
 }
 
 fn remove_incomplete(server_dir: &Path) {
-    let Ok(entries) = fs::read_dir(server_dir) else { return };
+    let Ok(entries) = fs::read_dir(server_dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let dir = entry.path();
         if dir.is_dir() && !dir.join(MARKER).is_file() {
@@ -289,7 +301,12 @@ fn run_download(
     let archive = dir.join(".download");
     download(asset, &archive, cancel, report)?;
 
-    report(progress(Phase::Extracting, 0, None, format!("Extracting {}", asset.file_name())));
+    report(progress(
+        Phase::Extracting,
+        0,
+        None,
+        format!("Extracting {}", asset.file_name()),
+    ));
     check_cancel(cancel)?;
     match asset.archive {
         Archive::Zip => extract_zip_entry(&archive, &asset.bin, &dir.join(asset.file_name()))?,
@@ -323,7 +340,8 @@ fn download(
     let total = response.body().content_length();
     let mut reader = response.into_body().into_reader();
 
-    let mut file = File::create(dest).map_err(|e| fail(format!("could not write the download: {e}")))?;
+    let mut file =
+        File::create(dest).map_err(|e| fail(format!("could not write the download: {e}")))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     let mut done = 0u64;
@@ -344,15 +362,31 @@ fn download(
         file.write_all(&buffer[..n])
             .map_err(|e| fail(format!("could not write the download: {e}")))?;
         if last_report.map_or(true, |t| t.elapsed() >= Duration::from_millis(100)) {
-            report(progress(Phase::Downloading, done, total, format!("Downloading {}", asset.file_name())));
+            report(progress(
+                Phase::Downloading,
+                done,
+                total,
+                format!("Downloading {}", asset.file_name()),
+            ));
             last_report = Some(Instant::now());
         }
     }
-    file.flush().map_err(|e| fail(format!("could not write the download: {e}")))?;
+    file.flush()
+        .map_err(|e| fail(format!("could not write the download: {e}")))?;
     drop(file);
-    report(progress(Phase::Downloading, done, total.or(Some(done)), format!("Downloaded {}", asset.file_name())));
+    report(progress(
+        Phase::Downloading,
+        done,
+        total.or(Some(done)),
+        format!("Downloaded {}", asset.file_name()),
+    ));
 
-    report(progress(Phase::Verifying, 0, None, "Verifying the download"));
+    report(progress(
+        Phase::Verifying,
+        0,
+        None,
+        "Verifying the download",
+    ));
     let actual = format!("{:x}", hasher.finalize());
     if !actual.eq_ignore_ascii_case(&asset.sha256) {
         return Err(fail(format!(
@@ -365,23 +399,31 @@ fn download(
 
 /// Extracts exactly one entry, under a name chosen by us, so an archive cannot write anywhere else.
 fn extract_zip_entry(archive: &Path, entry: &str, dest: &Path) -> Result<(), InstallError> {
-    let file = File::open(archive).map_err(|e| fail(format!("could not read the download: {e}")))?;
+    let file =
+        File::open(archive).map_err(|e| fail(format!("could not read the download: {e}")))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| fail(format!("the download is not a valid zip file: {e}")))?;
     let mut item = zip
         .by_name(entry)
         .map_err(|_| fail(format!("'{entry}' was not found in the downloaded archive")))?;
     if !item.is_file() {
-        return Err(fail(format!("'{entry}' in the downloaded archive is not a file")));
+        return Err(fail(format!(
+            "'{entry}' in the downloaded archive is not a file"
+        )));
     }
     if item.size() > MAX_UNPACKED_BYTES {
-        return Err(fail(format!("'{entry}' in the downloaded archive is larger than expected")));
+        return Err(fail(format!(
+            "'{entry}' in the downloaded archive is larger than expected"
+        )));
     }
-    let mut out = File::create(dest).map_err(|e| fail(format!("could not write {}: {e}", dest.display())))?;
+    let mut out =
+        File::create(dest).map_err(|e| fail(format!("could not write {}: {e}", dest.display())))?;
     let copied = std::io::copy(&mut (&mut item).take(MAX_UNPACKED_BYTES + 1), &mut out)
         .map_err(|e| fail(format!("could not extract '{entry}': {e}")))?;
     if copied > MAX_UNPACKED_BYTES {
-        return Err(fail(format!("'{entry}' in the downloaded archive is larger than expected")));
+        return Err(fail(format!(
+            "'{entry}' in the downloaded archive is larger than expected"
+        )));
     }
     drop(out);
     #[cfg(unix)]
@@ -409,11 +451,20 @@ fn run_npm(
             def.name, def.install_hint
         )));
     };
-    report(progress(Phase::Installing, 0, None, "Installing with npm (this can take a minute)…"));
+    report(progress(
+        Phase::Installing,
+        0,
+        None,
+        "Installing with npm (this can take a minute)…",
+    ));
     let mut cmd = Command::new(npm);
-    cmd.args(["install", "--prefix"])
-        .arg(dir)
-        .args(["--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--loglevel=error"]);
+    cmd.args(["install", "--prefix"]).arg(dir).args([
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-package-lock",
+        "--loglevel=error",
+    ]);
     for package in packages {
         cmd.arg(format!("{}@{}", package.name, package.version));
     }
@@ -434,7 +485,12 @@ fn run_uv(
             def.name, def.install_hint
         )));
     };
-    report(progress(Phase::Installing, 0, None, "Installing with uv (this can take a minute)…"));
+    report(progress(
+        Phase::Installing,
+        0,
+        None,
+        "Installing with uv (this can take a minute)…",
+    ));
     let mut cmd = Command::new(uv);
     let extras = if uv_install.extras.is_empty() {
         String::new()
@@ -442,7 +498,10 @@ fn run_uv(
         format!("[{}]", uv_install.extras.join(","))
     };
     cmd.args(["tool", "install"])
-        .arg(format!("{}{extras}=={}", uv_install.package, uv_install.version))
+        .arg(format!(
+            "{}{extras}=={}",
+            uv_install.package, uv_install.version
+        ))
         .env("UV_TOOL_DIR", dir.join("tool"))
         .env("UV_TOOL_BIN_DIR", dir.join("bin"));
     run_tool(cmd, "uv", cancel)
@@ -450,7 +509,10 @@ fn run_uv(
 
 /// Node must be on PATH, and recent enough when the server says so (npm only warns about this).
 fn check_node(def: &ServerDef, min: Option<&str>) -> Result<(), InstallError> {
-    let by_hand = format!("Install Node.js, or install {} by hand: {}", def.name, def.install_hint);
+    let by_hand = format!(
+        "Install Node.js, or install {} by hand: {}",
+        def.name, def.install_hint
+    );
     let Some(node) = find_on_path("node") else {
         return Err(fail(format!("Node.js was not found on PATH. {by_hand}")));
     };
@@ -465,7 +527,9 @@ fn check_node(def: &ServerDef, min: Option<&str>) -> Result<(), InstallError> {
         .map_err(|e| fail(format!("could not run Node.js: {e}. {by_hand}")))?;
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let Some(found) = parse_version(&text) else {
-        return Err(fail(format!("could not read the Node.js version ('{text}'). {by_hand}")));
+        return Err(fail(format!(
+            "could not read the Node.js version ('{text}'). {by_hand}"
+        )));
     };
     if found < min {
         return Err(fail(format!(
@@ -478,7 +542,9 @@ fn check_node(def: &ServerDef, min: Option<&str>) -> Result<(), InstallError> {
 
 /// Runs a package manager to completion, polling the cancel flag. On cancel the whole process tree is stopped.
 fn run_tool(mut cmd: Command, what: &str, cancel: &AtomicBool) -> Result<(), InstallError> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     hide_window(&mut cmd);
     let mut child = cmd
         .spawn()
@@ -516,7 +582,10 @@ fn run_tool(mut cmd: Command, what: &str, cancel: &AtomicBool) -> Result<(), Ins
         return Ok(());
     }
     let detail = if err.trim().is_empty() { out } else { err };
-    Err(fail(format!("{what} failed ({status}): {}", last_lines(&detail, 12))))
+    Err(fail(format!(
+        "{what} failed ({status}): {}",
+        last_lines(&detail, 12)
+    )))
 }
 
 /// Reads a pipe to the end on its own thread, keeping only the last few kilobytes.
@@ -563,7 +632,9 @@ fn kill_tree(child: &mut Child) {
     {
         use std::os::windows::process::CommandExt;
         let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let taskkill = Path::new(&system_root).join("System32").join("taskkill.exe");
+        let taskkill = Path::new(&system_root)
+            .join("System32")
+            .join("taskkill.exe");
         let _ = Command::new(taskkill)
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
             .stdout(Stdio::null())
@@ -662,12 +733,24 @@ mod tests {
         assert_eq!(fs::read(&installed.command).unwrap(), b"program");
         assert_eq!(installed.command, root.path().join("tool/1.0.0/tool"));
         assert!(root.path().join("tool/1.0.0").join(MARKER).is_file());
-        assert!(!root.path().join("tool/1.0.0/.download").exists(), "the archive is deleted");
-        assert!(!root.path().join("tool/1.0.0/other.txt").exists(), "only the program is extracted");
+        assert!(
+            !root.path().join("tool/1.0.0/.download").exists(),
+            "the archive is deleted"
+        );
+        assert!(
+            !root.path().join("tool/1.0.0/other.txt").exists(),
+            "only the program is extracted"
+        );
         assert_eq!(managed_command(&def, root.path()), Some(installed.command));
         assert_eq!(
             phases,
-            [Phase::Preparing, Phase::Downloading, Phase::Verifying, Phase::Extracting, Phase::Done]
+            [
+                Phase::Preparing,
+                Phase::Downloading,
+                Phase::Verifying,
+                Phase::Extracting,
+                Phase::Done
+            ]
         );
 
         // Installing again needs no network: point the url at nothing.
@@ -682,7 +765,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (result, _) = run_install(&def, root.path());
         match result {
-            Err(InstallError::Failed(message)) => assert!(message.contains("checksum"), "{message}"),
+            Err(InstallError::Failed(message)) => {
+                assert!(message.contains("checksum"), "{message}")
+            }
             other => panic!("expected a checksum failure, got {other:?}"),
         }
         assert!(!root.path().join("tool/1.0.0").exists());
@@ -696,7 +781,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         match run_install(&def, root.path()).0 {
             Err(InstallError::Failed(message)) => {
-                assert!(message.contains("not found in the downloaded archive"), "{message}")
+                assert!(
+                    message.contains("not found in the downloaded archive"),
+                    "{message}"
+                )
             }
             other => panic!("expected a failure, got {other:?}"),
         }
@@ -748,10 +836,16 @@ mod tests {
         fake_install(root.path(), "pyx", "1.0.0", 5, &bin);
         fake_install(root.path(), "pyx", "1.5.0", 9, &bin);
         let def = uv_def("2.0.0");
-        assert_eq!(managed_command(&def, root.path()), Some(root.path().join("pyx/1.5.0/bin").join(&bin)));
+        assert_eq!(
+            managed_command(&def, root.path()),
+            Some(root.path().join("pyx/1.5.0/bin").join(&bin))
+        );
 
         fake_install(root.path(), "pyx", "2.0.0", 1, &bin);
-        assert_eq!(managed_command(&def, root.path()), Some(root.path().join("pyx/2.0.0/bin").join(&bin)));
+        assert_eq!(
+            managed_command(&def, root.path()),
+            Some(root.path().join("pyx/2.0.0/bin").join(&bin))
+        );
     }
 
     #[test]
@@ -837,12 +931,17 @@ mod tests {
     fn real_rust_analyzer_download() {
         let registry = super::super::registry::registry().unwrap();
         let def = registry.get("rust-analyzer").unwrap().clone();
-        let Install::Download(download) = def.install.clone().unwrap() else { panic!() };
+        let Install::Download(download) = def.install.clone().unwrap() else {
+            panic!()
+        };
         // Use the Windows asset on any OS: the point is the real download, checksum and extraction.
         let mut here = BTreeMap::new();
         here.insert(platform_key(), download.platforms["windows-x86_64"].clone());
         let def = ServerDef {
-            install: Some(Install::Download(DownloadInstall { version: download.version, platforms: here })),
+            install: Some(Install::Download(DownloadInstall {
+                version: download.version,
+                platforms: here,
+            })),
             ..def
         };
         let root = tempfile::tempdir().unwrap();
@@ -859,8 +958,15 @@ mod tests {
         let def = registry.get("pylsp").unwrap();
         let root = tempfile::tempdir().unwrap();
         let installed = run_install(def, root.path()).0.unwrap();
-        let output = Command::new(&installed.command).arg("--version").output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let output = Command::new(&installed.command)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     /// Installs the registry entry named by `LSP_REAL_ID` for real, then runs it with `--version`
@@ -868,19 +974,34 @@ mod tests {
     #[test]
     #[ignore = "set LSP_REAL_ID; needs network and the tool the method uses"]
     fn real_install_of_the_server_named_by_the_environment() {
-        let Ok(id) = std::env::var("LSP_REAL_ID") else { panic!("set LSP_REAL_ID to a registry id") };
+        let Ok(id) = std::env::var("LSP_REAL_ID") else {
+            panic!("set LSP_REAL_ID to a registry id")
+        };
         let registry = super::super::registry::registry().unwrap();
         let def = registry.get(&id).unwrap();
         let temp = tempfile::tempdir().unwrap();
-        let root = std::env::var_os("LSP_REAL_ROOT").map_or_else(|| temp.path().to_path_buf(), PathBuf::from);
+        let root = std::env::var_os("LSP_REAL_ROOT")
+            .map_or_else(|| temp.path().to_path_buf(), PathBuf::from);
         let (result, phases) = run_install(def, &root);
         let installed = result.unwrap();
-        println!("installed {} {} at {}; phases {phases:?}", def.id, installed.version, installed.command.display());
+        println!(
+            "installed {} {} at {}; phases {phases:?}",
+            def.id,
+            installed.version,
+            installed.command.display()
+        );
         assert_eq!(managed_command(def, &root), Some(installed.command.clone()));
         if let Some(args) = &def.verify_args {
-            let output = Command::new(&installed.command).args(args).output().unwrap();
+            let output = Command::new(&installed.command)
+                .args(args)
+                .output()
+                .unwrap();
             println!("{}", String::from_utf8_lossy(&output.stdout));
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         }
     }
 
@@ -892,6 +1013,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let installed = run_install(def, root.path()).0.unwrap();
         assert!(installed.command.is_file(), "{:?}", installed.command);
-        assert!(root.path().join("docker-langserver/0.15.0/node_modules/.bin").is_dir());
+        assert!(root
+            .path()
+            .join("docker-langserver/0.15.0/node_modules/.bin")
+            .is_dir());
     }
 }

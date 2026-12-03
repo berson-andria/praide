@@ -157,9 +157,7 @@ fn migrate_legacy_task_anchor(object: &mut serde_json::Map<String, serde_json::V
     let Some(legacy_anchor) = object.remove("anchor") else {
         return;
     };
-    let has_anchors = object
-        .get("anchors")
-        .is_some_and(|value| !value.is_null());
+    let has_anchors = object.get("anchors").is_some_and(|value| !value.is_null());
     if !has_anchors && !legacy_anchor.is_null() {
         object.insert(
             "anchors".to_string(),
@@ -290,7 +288,10 @@ mod tests {
             panic!("expected tasks payload");
         };
         assert_eq!(batch.items[0].anchors.as_ref().map(Vec::len), Some(1));
-        assert_eq!(batch.items[0].anchors.as_ref().unwrap()[0].path, "src/lib.rs");
+        assert_eq!(
+            batch.items[0].anchors.as_ref().unwrap()[0].path,
+            "src/lib.rs"
+        );
     }
 
     #[test]

@@ -136,12 +136,16 @@ impl Install {
     /// None when this machine has no way to install it (a download with no asset for this platform).
     pub fn summary(&self) -> Option<InstallSummary> {
         match self {
-            Install::Download(d) => d.platforms.contains_key(&platform_key()).then(|| InstallSummary {
-                method: "download",
-                requires: None,
-                version: d.version.clone(),
-                min_node: None,
-            }),
+            Install::Download(d) => {
+                d.platforms
+                    .contains_key(&platform_key())
+                    .then(|| InstallSummary {
+                        method: "download",
+                        requires: None,
+                        version: d.version.clone(),
+                        min_node: None,
+                    })
+            }
             Install::Npm(n) => Some(InstallSummary {
                 method: "npm",
                 requires: Some("npm"),
@@ -267,7 +271,9 @@ fn is_version(s: &str) -> bool {
 fn is_package_name(s: &str) -> bool {
     !s.is_empty()
         && !s.contains("..")
-        && s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'@')
+        && s.bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'@')
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'@' | b'/'))
 }
@@ -286,7 +292,8 @@ fn is_archive_path(s: &str) -> bool {
         && !s.starts_with('/')
         && !s.ends_with('/')
         && !s.contains(['\\', ':'])
-        && s.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && s.split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// `22.22.2` -> (22, 22, 2). Missing minor or patch count as 0.
@@ -310,9 +317,9 @@ fn validate_install(id: &str, install: &Install) -> Result<(), String> {
             }
             for (platform, asset) in platforms {
                 if platform.is_empty()
-                    || !platform
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+                    || !platform.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'
+                    })
                 {
                     return bad(format!("invalid platform '{platform}'"));
                 }
@@ -320,16 +327,25 @@ fn validate_install(id: &str, install: &Install) -> Result<(), String> {
                     return bad(format!("{platform}: the url must be https"));
                 }
                 if asset.sha256.len() != 64
-                    || !asset.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    || !asset
+                        .sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
                 {
-                    return bad(format!("{platform}: sha256 must be 64 lowercase hex digits"));
+                    return bad(format!(
+                        "{platform}: sha256 must be 64 lowercase hex digits"
+                    ));
                 }
                 if !is_archive_path(&asset.bin) {
                     return bad(format!("{platform}: invalid bin '{}'", asset.bin));
                 }
             }
         }
-        Install::Npm(NpmInstall { packages, bin, min_node }) => {
+        Install::Npm(NpmInstall {
+            packages,
+            bin,
+            min_node,
+        }) => {
             if packages.is_empty() {
                 return bad("no packages".into());
             }
@@ -347,7 +363,12 @@ fn validate_install(id: &str, install: &Install) -> Result<(), String> {
                 }
             }
         }
-        Install::Uv(UvInstall { package, version, extras, bin }) => {
+        Install::Uv(UvInstall {
+            package,
+            version,
+            extras,
+            bin,
+        }) => {
             if !is_package_name(package) || !is_version(version) {
                 return bad(format!("invalid package {package}=={version}"));
             }
@@ -398,15 +419,38 @@ mod tests {
     #[test]
     fn embedded_registry_has_the_expected_install_methods() {
         let registry = registry().unwrap();
-        let method = |id: &str| registry.get(id).unwrap().install.as_ref().unwrap().summary().map(|s| s.method);
+        let method = |id: &str| {
+            registry
+                .get(id)
+                .unwrap()
+                .install
+                .as_ref()
+                .unwrap()
+                .summary()
+                .map(|s| s.method)
+        };
         assert_eq!(method("pylsp"), Some("uv"));
         assert_eq!(method("yaml-language-server"), Some("npm"));
-        assert_eq!(registry.get("typescript-language-server").unwrap().install.as_ref().unwrap().dir_version(), "6.1.0");
+        assert_eq!(
+            registry
+                .get("typescript-language-server")
+                .unwrap()
+                .install
+                .as_ref()
+                .unwrap()
+                .dir_version(),
+            "6.1.0"
+        );
     }
 
     #[test]
     fn servers_are_ordered_by_priority_then_id() {
-        let json = file(&[def("b", "py", 20), def("a", "py", 20), def("c", "py", 10), def("z", "rs", 1)]);
+        let json = file(&[
+            def("b", "py", 20),
+            def("a", "py", 20),
+            def("c", "py", 10),
+            def("z", "rs", 1),
+        ]);
         let registry = Registry::parse(&json).unwrap();
         let ids: Vec<&str> = registry.for_language("py").map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
@@ -456,7 +500,10 @@ mod tests {
             r#"{"method":"download","version":"1","platforms":{"windows-x86_64":{"url":"https://x/a.zip","sha256":"00","archive":"zip","bin":"a.exe"}}}"#,
         ];
         for case in cases {
-            assert!(Registry::parse(&file(&[with_install(case)])).is_err(), "{case}");
+            assert!(
+                Registry::parse(&file(&[with_install(case)])).is_err(),
+                "{case}"
+            );
         }
         let sha = "a".repeat(64);
         let climbing = with_install(&format!(
@@ -472,7 +519,12 @@ mod tests {
             r#"{{"method":"download","version":"1","platforms":{{"plan9-mips":{{"url":"https://x/a.zip","sha256":"{sha}","archive":"zip","bin":"a"}}}}}}"#
         );
         let registry = Registry::parse(&file(&[with_install(&other)])).unwrap();
-        assert!(registry.servers()[0].install.as_ref().unwrap().summary().is_none());
+        assert!(registry.servers()[0]
+            .install
+            .as_ref()
+            .unwrap()
+            .summary()
+            .is_none());
     }
 
     #[test]

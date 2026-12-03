@@ -1891,7 +1891,9 @@ mod tests {
             run_directory: project.root.join(".praide/runs/integration-run"),
             sink: Arc::new(NoopSink),
             version_mismatch: Arc::new(AtomicBool::new(false)),
-            trace_path: project.root.join(".praide/runs/integration-run/trace.jsonl"),
+            trace_path: project
+                .root
+                .join(".praide/runs/integration-run/trace.jsonl"),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry::default()),
                 Arc::new(ModelCallControl::default()),

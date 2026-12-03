@@ -12,8 +12,18 @@ use serde::Serialize;
 
 /// Folders that hold dependencies or build output, not the user's own files.
 const SKIP_DIRS: &[&str] = &[
-    ".git", "node_modules", "target", ".venv", "venv", "__pycache__", ".tox", "dist", "build",
-    ".angular", ".next", ".cache",
+    ".git",
+    "node_modules",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".tox",
+    "dist",
+    "build",
+    ".angular",
+    ".next",
+    ".cache",
 ];
 const MAX_FILES: usize = 100_000;
 const MAX_TIME: Duration = Duration::from_secs(3);
@@ -46,7 +56,9 @@ fn scan_with(root: &Path, max_files: usize, max_time: Duration) -> Result<Census
         .follow_links(false)
         .filter_entry(|entry| {
             let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
-            !(is_dir && entry.depth() > 0 && SKIP_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()))
+            !(is_dir
+                && entry.depth() > 0
+                && SKIP_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()))
         })
         .build();
 
@@ -58,8 +70,16 @@ fn scan_with(root: &Path, max_files: usize, max_time: Duration) -> Result<Census
         }
         census.files += 1;
         let name = entry.file_name().to_string_lossy();
-        match Path::new(entry.file_name()).extension().and_then(|e| e.to_str()) {
-            Some(ext) => *census.extensions.entry(ext.to_ascii_lowercase()).or_default() += 1,
+        match Path::new(entry.file_name())
+            .extension()
+            .and_then(|e| e.to_str())
+        {
+            Some(ext) => {
+                *census
+                    .extensions
+                    .entry(ext.to_ascii_lowercase())
+                    .or_default() += 1
+            }
             None => *census.filenames.entry(name.to_string()).or_default() += 1,
         }
         if name.len() > 10 && name.to_ascii_lowercase().starts_with("dockerfile.") {
@@ -87,7 +107,15 @@ mod tests {
     #[test]
     fn counts_extensions_case_insensitively_and_special_names() {
         let dir = tempfile::tempdir().unwrap();
-        for f in ["src/a.ts", "src/b.TS", "src/c.rs", "Dockerfile", "docker/Dockerfile.dev", "Makefile", "README.md"] {
+        for f in [
+            "src/a.ts",
+            "src/b.TS",
+            "src/c.rs",
+            "Dockerfile",
+            "docker/Dockerfile.dev",
+            "Makefile",
+            "README.md",
+        ] {
             touch(dir.path(), f);
         }
         let census = scan(dir.path()).unwrap();
@@ -96,7 +124,10 @@ mod tests {
         assert_eq!(census.extensions["md"], 1);
         assert_eq!(census.filenames["Dockerfile"], 1);
         assert_eq!(census.filenames["Makefile"], 1);
-        assert_eq!(census.filenames["Dockerfile.dev"], 1, "Dockerfile.dev is also recorded by name");
+        assert_eq!(
+            census.filenames["Dockerfile.dev"], 1,
+            "Dockerfile.dev is also recorded by name"
+        );
         assert_eq!(census.files, 7);
         assert!(!census.truncated);
     }
@@ -105,15 +136,24 @@ mod tests {
     fn skips_dependency_and_build_folders_but_not_hidden_source_folders() {
         let dir = tempfile::tempdir().unwrap();
         for f in [
-            "node_modules/pkg/index.js", "target/debug/x.rs", ".git/hooks/pre-commit.sample",
-            "dist/main.js", "a/node_modules/deep.js", ".venv/lib/site.py", ".github/workflows/ci.yml", "src/main.rs",
+            "node_modules/pkg/index.js",
+            "target/debug/x.rs",
+            ".git/hooks/pre-commit.sample",
+            "dist/main.js",
+            "a/node_modules/deep.js",
+            ".venv/lib/site.py",
+            ".github/workflows/ci.yml",
+            "src/main.rs",
         ] {
             touch(dir.path(), f);
         }
         let census = scan(dir.path()).unwrap();
         assert_eq!(census.extensions.get("js"), None);
         assert_eq!(census.extensions.get("py"), None);
-        assert_eq!(census.extensions["yml"], 1, "hidden folders such as .github are scanned");
+        assert_eq!(
+            census.extensions["yml"], 1,
+            "hidden folders such as .github are scanned"
+        );
         assert_eq!(census.extensions["rs"], 1);
         assert_eq!(census.files, 2);
     }
@@ -168,7 +208,11 @@ mod tests {
             let folder = dir.path().join(format!("pkg{}/sub{}", d / 100, d % 100));
             fs::create_dir_all(&folder).unwrap();
             for f in 0..20 {
-                fs::write(folder.join(format!("f{f}.{}", ["ts", "rs", "py", "yaml"][f % 4])), "").unwrap();
+                fs::write(
+                    folder.join(format!("f{f}.{}", ["ts", "rs", "py", "yaml"][f % 4])),
+                    "",
+                )
+                .unwrap();
             }
         }
         let started = Instant::now();

@@ -32,10 +32,16 @@ pub enum Source {
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Availability {
     /// `command` is the absolute path to run.
-    Available { command: String, source: Source },
+    Available {
+        command: String,
+        source: Source,
+    },
     Missing,
     /// Found on PATH, but running it with its verify arguments failed.
-    Broken { command: String, reason: String },
+    Broken {
+        command: String,
+        reason: String,
+    },
 }
 
 /// `use_path`: whether programs on the user's PATH count. A working PATH program wins over Praide's
@@ -156,12 +162,17 @@ mod tests {
     fn missing_and_relative_entries_find_nothing() {
         let a = tempfile::tempdir().unwrap();
         assert_eq!(find_in("tool", vec![a.path().to_path_buf()], &[""]), None);
-        assert_eq!(find_in("tool", vec![PathBuf::new(), PathBuf::from("rel")], &[""]), None);
+        assert_eq!(
+            find_in("tool", vec![PathBuf::new(), PathBuf::from("rel")], &[""]),
+            None
+        );
     }
 
     #[test]
     fn works_separates_a_good_program_from_a_failing_one() {
-        let Some(cargo) = std::env::var_os("CARGO") else { return };
+        let Some(cargo) = std::env::var_os("CARGO") else {
+            return;
+        };
         let cargo = PathBuf::from(cargo);
         assert!(works(&cargo, &["--version".to_string()]).is_ok());
         assert!(works(&cargo, &["--definitely-not-an-option".to_string()]).is_err());
