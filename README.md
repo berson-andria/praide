@@ -75,6 +75,9 @@ The stdlib-only SDK in `sdk/python/praide` communicates with Rust using
 JSON-RPC 2.0. Stdout is reserved for RPC; Python `print()` output goes to
 stderr and becomes run-log output. Current SDK methods (subject to change):
 
+See the [Python SDK API guide](sdk/python/README.md) for workflow-author
+documentation and the complete method reference.
+
 `hello`, `run.context`, `run.finish`, `tasks.get`, `tasks.list`, `notes.get`,
 `notes.for_task`, `models.list`, `models.complete`, `files.read`, `files.list`,
 `patch.propose`, `step.start`, `step.finish`, `tasks.propose`,
@@ -184,6 +187,7 @@ cargo test
 
 ## Documentation
 - [Module Map](docs/MAP.md)
+- [Python SDK API](sdk/python/README.md)
 - [Architecture](docs/architecture.md)
 - [Context](docs/CONTEXT.md)
 - [Frontend Core](docs/domains/frontend-core.md)
