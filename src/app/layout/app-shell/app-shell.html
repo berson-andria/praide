@@ -73,6 +73,13 @@
           <button class="menu-item" role="menuitem">
             Setting <span class="chip" (click)="dialogService.openSettingDialog()">Ctrl + ,</span>
           </button>
+          <button
+            class="menu-item"
+            role="menuitem"
+            (click)="updateService.checkForUpdates('manual')"
+          >
+            Check for updates...
+          </button>
           <button class="menu-item" role="menuitem" (click)="close()">Exit</button>
         </div>
       </div>

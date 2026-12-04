@@ -195,6 +195,6 @@ export class NoticeList {
   /** Cancel on a running task leaves the notice to its owner; on a finished one (Try again) it closes. */
   protected run(n: Notice): void {
     n.action?.run();
-    if (!n.task) this.notices.dismiss(n.id);
+    if (!n.task && !n.action?.keepOpen) this.notices.dismiss(n.id);
   }
 }

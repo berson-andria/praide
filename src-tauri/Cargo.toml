@@ -3,6 +3,7 @@ name = "praide"
 version = "0.5.0"
 description = "Progammable Agent IDE"
 authors = ["Berson Andriamanjary Constantin"]
+license-file = "../LICENSE"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -45,6 +46,10 @@ dirs = "6"
 sha2 = "0.10"
 ureq = { version = "3.5.2", features = ["platform-verifier"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -34,6 +34,8 @@ Windows only; macOS and Linux are untested. Runs, workflows, trust review, the
 choice dialog, proposals, and patches are not part of the supported release
 surface yet and will be redesigned.
 
+The app contacts GitHub at launch to check for updates.
+
 Praide is a native desktop application: Rust owns Praide records and host
 services; Angular owns UI state, settings, and lightweight workspace file
 operations; Python workflows communicate with Rust over JSON-RPC.
@@ -223,3 +225,10 @@ cargo test
 - [Workspace](docs/domains/workspace.md)
 
 The module map links each domain to its code and documentation.
+
+## License
+
+The app is licensed under the license in [`LICENSE`](LICENSE). The Python SDK
+in [`sdk/python/`](sdk/python/) has its own [`LICENSE`](sdk/python/LICENSE).
+Third-party dependency notices are in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

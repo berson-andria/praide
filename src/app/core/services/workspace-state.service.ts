@@ -44,6 +44,8 @@ export class WorkspaceStateService {
   private writeQueue: Promise<void> = Promise.resolve();
   private allowCloseOnce = false;
   private closeInProgress = false;
+  private closeGuard?: () => Promise<boolean>;
+  private pendingCloseAction?: () => Promise<boolean>;
 
   constructor() {
     effect(() => {
@@ -81,10 +83,21 @@ export class WorkspaceStateService {
         if (this.closeInProgress) return;
         this.closeInProgress = true;
         try {
+          if (this.closeGuard && !(await this.closeGuard())) {
+            this.pendingCloseAction = undefined;
+            return;
+          }
           await this.flushCurrentProject();
+          const closeAction = this.pendingCloseAction;
+          this.pendingCloseAction = undefined;
+          if (closeAction) {
+            await closeAction();
+            return;
+          }
           this.allowCloseOnce = true;
           await getCurrentWindow().close();
         } catch (error) {
+          this.pendingCloseAction = undefined;
           this.allowCloseOnce = false;
           this.notices.error(`Could not save workspace state before closing: ${String(error)}`);
         } finally {
@@ -92,6 +105,21 @@ export class WorkspaceStateService {
         }
       })
       .catch((error) => console.error('Could not register workspace-state close handler', error));
+  }
+
+  setCloseGuard(guard: () => Promise<boolean>): void {
+    this.closeGuard = guard;
+  }
+
+  async closeWithAction(action: () => Promise<boolean>): Promise<void> {
+    if (this.pendingCloseAction) throw new Error('An app close action is already pending.');
+    this.pendingCloseAction = action;
+    try {
+      await getCurrentWindow().close();
+    } catch (error) {
+      if (this.pendingCloseAction === action) this.pendingCloseAction = undefined;
+      throw error;
+    }
   }
 
   /** Flushes the outgoing project's last complete state before tabs or nodes are cleared. */

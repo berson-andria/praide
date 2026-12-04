@@ -283,6 +283,10 @@ export class EditorCommands {
     return this.closeTabs(this.tabs.openTabs());
   }
 
+  prepareForAppClose(): Promise<boolean> {
+    return this.resolveUnsaved([...new Set(this.tabs.dirtyIds())]);
+  }
+
   /** Asks about unsaved changes once for the whole group. Returns false if the user cancelled or a save failed. */
   async closeTabs(tabIds: string[]): Promise<boolean> {
     const closing = new Set(tabIds.map((id) => this.ownerOf(id)));
@@ -293,23 +297,27 @@ export class EditorCommands {
         this.tabs.isDirty(fileId) && this.editor.ownersOf(fileId).every((o) => closing.has(o)),
     );
 
-    if (atRisk.length) {
-      const choice =
-        atRisk.length === 1
-          ? await this.messageService.askSaveDirtyFile(atRisk.map((id) => this.nodes.nameOf(id))[0])
-          : await this.messageService.askSaveDirtyFiles(atRisk.length);
-      if (choice === 'Cancel') return false;
-      if (choice === 'Don`t save') {
-        atRisk.forEach((id) => this.editor.discardChanges(id));
-      } else {
-        for (const id of atRisk) if (!(await this.saveFile(id))) return false;
-      }
-    }
+    if (!(await this.resolveUnsaved(atRisk))) return false;
 
     const activeTab = this.tabs.closeMany(tabIds);
     if (!activeTab) return true;
     this.nodes.setActiveNode(activeTab);
     this.nodes.selectNode(activeTab, 'single');
+    return true;
+  }
+
+  private async resolveUnsaved(fileIds: string[]): Promise<boolean> {
+    if (!fileIds.length) return true;
+    const choice =
+      fileIds.length === 1
+        ? await this.messageService.askSaveDirtyFile(this.nodes.nameOf(fileIds[0]))
+        : await this.messageService.askSaveDirtyFiles(fileIds.length);
+    if (choice === 'Cancel') return false;
+    if (choice === 'Don`t save') {
+      fileIds.forEach((id) => this.editor.discardChanges(id));
+      return true;
+    }
+    for (const id of fileIds) if (!(await this.saveFile(id))) return false;
     return true;
   }
 

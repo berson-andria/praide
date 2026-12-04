@@ -19,6 +19,7 @@ export interface Notice {
 export interface NoticeAction {
   label: string;
   run: () => void;
+  keepOpen?: boolean;
 }
 
 /**
@@ -34,6 +35,7 @@ export interface ActionOutcome {
 export interface NoticeOptions {
   title?: string;
   action?: NoticeAction;
+  persistent?: boolean;
 }
 
 export interface TaskOptions {
@@ -105,8 +107,9 @@ export class NoticeManager {
 
   /** Shows a message that disappears by itself after 4 seconds. Returns its id, for an early dismiss(). */
   info(text: string, options: NoticeOptions = {}): number {
-    const id = this.add({ kind: 'info', text, closable: true, ...options });
-    this.schedule(id, AUTO_DISMISS_MS);
+    const { persistent = false, ...noticeOptions } = options;
+    const id = this.add({ kind: 'info', text, closable: true, ...noticeOptions });
+    if (!persistent) this.schedule(id, AUTO_DISMISS_MS);
     return id;
   }
 

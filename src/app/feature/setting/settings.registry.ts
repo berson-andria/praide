@@ -44,6 +44,7 @@ export const SECTIONS: Section[] = [
   { id: 'codemap', label: 'Code Map', order: 6 },
   { id: 'tasks', label: 'Tasks', order: 7 },
   { id: 'agents', label: 'Agents', order: 8 },
+  { id: 'updates', label: 'Updates', order: 9 },
   { id: 'diagnostics', label: 'Diagnostics', order: 10 },
 ];
 
@@ -58,6 +59,7 @@ function setting(
   status: SettingStatus,
   description: string,
   options?: SettingOption[],
+  label?: string,
 ): SettingDef {
   return {
     key: `${section}.${name}`,
@@ -65,11 +67,13 @@ function setting(
     default: defaultValue,
     scope,
     section,
-    label: name
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .split(/[._-]/)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(' '),
+    label:
+      label ??
+      name
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .split(/[._-]/)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' '),
     description,
     ...(options ? { options } : {}),
     status,
@@ -328,6 +332,17 @@ export const SETTINGS: SettingDef[] = [
     'both',
     planned,
     'Enable the default agent workflow.',
+  ),
+  setting(
+    'updates',
+    'autoInstall',
+    'boolean',
+    false,
+    'user',
+    active,
+    'Praide always checks for updates at startup. Automatically download an update when one is available.',
+    undefined,
+    'Always check for updates; auto-download',
   ),
 
   setting(

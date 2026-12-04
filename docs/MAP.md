@@ -25,6 +25,7 @@ Last updated: 2026-12-02
 │   │   ├── tabs.md
 │   │   ├── tasks-notes.md
 │   │   ├── terminal.md
+│   │   ├── updater.md
 │   │   ├── watcher-fs.md
 │   │   └── workspace.md
 │   ├── CONTEXT.md
@@ -32,6 +33,7 @@ Last updated: 2026-12-02
 │   ├── UNWIRED.local.md
 │   └── architecture.md
 ├── scripts/
+│   ├── check-version.mjs
 │   ├── docs-check.mjs
 │   └── docs-tree.mjs
 ├── sdk/
@@ -51,6 +53,7 @@ Last updated: 2026-12-02
 │       ├── praide_mock/
 │       │   ├── __pycache__/
 │       │   │   ├── __init__.cpython-313.pyc
+│       │   │   ├── __main__.cpython-313.pyc
 │       │   │   └── host.cpython-313.pyc
 │       │   ├── FIDELITY.md
 │       │   ├── __init__.py
@@ -69,6 +72,8 @@ Last updated: 2026-12-02
 │       │   │   ├── test_mock_host.cpython-313.pyc
 │       │   │   ├── test_protocol.cpython-313.pyc
 │       │   │   └── test_protocol.cpython-314.pyc
+│       │   ├── fixtures/
+│       │   │   └── mock.json
 │       │   ├── test_default_workflow.py
 │       │   ├── test_docs.py
 │       │   ├── test_mock_host.py
@@ -87,6 +92,7 @@ Last updated: 2026-12-02
 │       │   ├── main.py
 │       │   ├── parse.py
 │       │   └── prompts.py
+│       ├── LICENSE
 │       └── README.md
 ├── src/
 │   ├── app/
@@ -152,6 +158,7 @@ Last updated: 2026-12-02
 │   │   │   │   ├── project-startup.service.ts
 │   │   │   │   ├── replace.service.ts
 │   │   │   │   ├── settings-runtime.service.ts
+│   │   │   │   ├── update.service.ts
 │   │   │   │   └── workspace-state.service.ts
 │   │   │   └── store/
 │   │   │       ├── navigation.store.ts
@@ -526,6 +533,7 @@ Last updated: 2026-12-02
 │   ├── navigation.test.ts
 │   ├── output.test.ts
 │   ├── project-startup.test.ts
+│   ├── update.service.test.ts
 │   └── workspace-state.test.ts
 ├── .gitignore
 ├── .prettierrc
@@ -555,6 +563,7 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | Watcher and fs | - | `src-tauri/src/services/watcher.rs` | `src-tauri/src/commands/watcher.rs` | `src/app/core/services/file-system/file-system.service.ts` | - | `src/app/core/services/file-system/workspace-watcher.service.ts` | - | `docs/domains/watcher-fs.md` |
 | Codemap | `src-tauri/src/types/codemap.rs` | `src-tauri/src/services/codemap/extract.rs`<br>`src-tauri/src/services/codemap/graph.rs`<br>`src-tauri/src/services/codemap/languages.rs`<br>`src-tauri/src/services/codemap/mod.rs`<br>`src-tauri/src/services/codemap/service.rs`<br>`src-tauri/src/services/codemap/store.rs`<br>`src-tauri/src/services/codemap/tree.rs` | `src-tauri/src/commands/codemap.rs` | `src/app/core/services/codemap/codemap.service.ts` | - | - | - | `docs/domains/codemap.md` |
 | Settings and models | - | `src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/models.rs` | - | `src/app/core/store/setting.store.ts` (empty, unused) | `src/app/feature/setting/settings.service.ts`<br>`src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md`<br>`docs/domains/model.md` |
+| Updater | - | `tauri-plugin-updater`<br>`tauri-plugin-process` | - | `@tauri-apps/plugin-updater`<br>`@tauri-apps/plugin-process` | - | `src/app/core/services/update.service.ts`<br>`src/app/core/services/notification/notification.service.ts` | - | `docs/domains/updater.md` |
 | Secrets | - | - | `src-tauri/src/commands/secrets.rs` | - | - | `src/app/feature/setting/model-setting/models-settings.ts` | - | `docs/domains/settings.md` |
 | Git | - | `src-tauri/src/services/askpass.rs`<br>`src-tauri/src/services/git.rs` | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
 | LSP | - | `src-tauri/src/services/lsp/mod.rs`<br>`src-tauri/src/services/lsp/registry.rs`<br>`src-tauri/src/services/lsp/detect.rs`<br>`src-tauri/src/services/lsp/install.rs`<br>`src-tauri/src/services/lsp/servers.json` | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts`<br>`src/app/core/services/lsp/lsp.registry.service.ts`<br>`src/app/core/services/lsp/lsp-install.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts`<br>`src/app/core/services/lsp/lsp-selection.ts`<br>`src/app/core/services/lsp/lsp-servers.ts`<br>`src/app/core/services/lsp/lsp-prompt.service.ts`<br>`src/app/core/services/lsp/missing-server-dialog.ts`<br>`src/app/core/services/lsp/lsp-text.ts`<br>`src/app/feature/setting/lsp-settings/lsp-settings.ts` | - | `docs/domains/lsp.md` |

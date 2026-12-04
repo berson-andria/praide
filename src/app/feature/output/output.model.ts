@@ -5,12 +5,13 @@ export type OutputLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
 export const OUTPUT_LEVELS: readonly OutputLevel[] = ['trace', 'debug', 'info', 'warn', 'error'];
 
 /** Well-known channel identifiers. Adding a channel = one entry in OUTPUT_CHANNELS. */
-export type OutputChannelId = 'git' | 'lsp';
+export type OutputChannelId = 'git' | 'lsp' | 'updates';
 
 /** Static channel registry. The UI iterates this; callers use the id directly. */
 export const OUTPUT_CHANNELS: readonly { id: OutputChannelId; label: string }[] = [
   { id: 'git', label: 'Git' },
   { id: 'lsp', label: 'Language Servers' },
+  { id: 'updates', label: 'Updates' },
 ];
 
 /** A single log entry stored in an output channel. */

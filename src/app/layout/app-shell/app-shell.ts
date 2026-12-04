@@ -1,10 +1,12 @@
 import { WorkflowService } from './../../core/services/runs/workflow.service';
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   computed,
   effect,
   inject,
+  isDevMode,
   NgZone,
   signal,
   untracked,
@@ -61,6 +63,9 @@ import { NoEntry, NoEntryResult } from '../../shared/components/no-entry/no-entr
 import { findNodeByPath } from '../../core/services/file-system/external-watcher.utils';
 import { LspBridgeService } from '../../core/services/lsp/lsp-bridge.service';
 import { NavigationService } from '../../core/services/navigation/navigation.service';
+import { UpdateService } from '../../core/services/update.service';
+import { WorkspaceStateService } from '../../core/services/workspace-state.service';
+import { CommandService } from '../../core/services/command/command.service';
 
 @Component({
   selector: 'app-shell',
@@ -121,6 +126,9 @@ export class AppShell {
   readonly projectHistory = inject(ProjectHistoryService);
   readonly workflowService = inject(WorkflowService);
   readonly dialogService = inject(DialogService);
+  readonly appCommands = inject(CommandService);
+  private readonly updateService = inject(UpdateService);
+  private readonly workspaceState = inject(WorkspaceStateService);
 
   private readonly lsp = inject(LspBridgeService);
 
@@ -161,6 +169,10 @@ export class AppShell {
 
   constructor() {
     this.currentWindow = getCurrentWindow();
+    this.workspaceState.setCloseGuard(() => this.commands.prepareForAppClose());
+    afterNextRender(() => {
+      if (!isDevMode()) void this.updateService.checkForUpdates('startup');
+    });
     effect(() => {
       const root = this.nodeStore.rootPath();
 

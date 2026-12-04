@@ -9,7 +9,16 @@
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist/praide/browser"
   },
-  "plugins": { "fs": { "requireLiteralLeadingDot": false } },
+  "plugins": {
+    "fs": { "requireLiteralLeadingDot": false },
+    "updater": {
+      "pubkey": "REPLACE_WITH_PUBLIC_KEY",
+      "endpoints": [
+        "https://github.com/berson-andria/cairn-ide/releases/latest/download/latest.json"
+      ],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "app": {
     "windows": [
       {
@@ -27,6 +36,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "resources": {
       "../sdk/python/praide/*.py": "sdk/python/praide/",

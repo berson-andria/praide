@@ -9,9 +9,11 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "docs:tree": "node scripts/docs-tree.mjs",
-    "docs:check": "node scripts/docs-check.mjs"
+    "docs:check": "node scripts/docs-check.mjs",
+    "check:version": "node scripts/check-version.mjs"
   },
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "@angular/cdk": "^22.1.7",
     "@angular/common": "^22.0.1",
@@ -30,7 +32,9 @@
     "@tauri-apps/plugin-fs": "^2.5.2",
     "@tauri-apps/plugin-log": "^2.9.1",
     "@tauri-apps/plugin-opener": "^2",
+    "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-shell": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",

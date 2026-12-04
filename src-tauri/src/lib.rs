@@ -20,7 +20,7 @@ pub fn run_askpass_helper() -> ExitCode {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(commands::fs::SearchCancellation(Arc::new(AtomicBool::new(
             false,
         ))))
@@ -86,8 +86,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![
+        .plugin(tauri_plugin_shell::init());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    let app = builder.invoke_handler(tauri::generate_handler![
             commands::fs::read_directory_content,
             commands::fs::get_files,
             commands::fs::read_text_file,
