@@ -127,7 +127,7 @@ export class AppShell {
   readonly workflowService = inject(WorkflowService);
   readonly dialogService = inject(DialogService);
   readonly appCommands = inject(CommandService);
-  private readonly updateService = inject(UpdateService);
+  protected readonly updateService = inject(UpdateService);
   private readonly workspaceState = inject(WorkspaceStateService);
 
   private readonly lsp = inject(LspBridgeService);

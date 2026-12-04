@@ -50,30 +50,28 @@
     </div>
   }
   <div class="workspace-content">
-    @if (nodeStore.rootPath()) {
-      @if (!activeTab()) {
-        <empty-workspace />
-      } @else {
-        @switch (activeTab()?.kind) {
-          @case ('task') {
-            <app-task-view [taskId]="activeTab()?.id" />
-          }
-          @case ('review') {
-            <p>task review view</p>
-          }
-          @case ('note') {
-            <note-view [noteId]="activeTab()?.id" />
-          }
-          @case ('chat') {
-            <app-chat [chatId]="activeTab()!.id" />
-          }
-          @default {
-            <text-editor />
-          }
+    @if (!nodeStore.rootPath() && !activeTab()) {
+      <no-folder />
+    } @else if (!activeTab()) {
+      <empty-workspace />
+    } @else {
+      @switch (activeTab()?.kind) {
+        @case ('task') {
+          <app-task-view [taskId]="activeTab()?.id" />
+        }
+        @case ('review') {
+          <p>task review view</p>
+        }
+        @case ('note') {
+          <note-view [noteId]="activeTab()?.id" />
+        }
+        @case ('chat') {
+          <app-chat [chatId]="activeTab()!.id" />
+        }
+        @default {
+          <text-editor />
         }
       }
-    } @else {
-      <no-folder />
     }
   </div>
 </div>
