@@ -186,6 +186,7 @@ fn denied_component(name: &str) -> bool {
     lower == ".git" || lower == ".praide" || secret_name(name) || windows_component_invalid(name)
 }
 
+#[cfg(test)]
 pub fn is_denied_name(name: &str) -> bool {
     secret_name(name)
 }

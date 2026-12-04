@@ -147,6 +147,7 @@ pub async fn project_open(
     })?;
     Ok(opened)
 }
+#[cfg(test)]
 pub fn project_open_impl(
     state: &ProjectState,
     path: String,

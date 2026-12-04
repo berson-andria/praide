@@ -85,7 +85,9 @@ fn progress(phase: Phase, done: u64, total: Option<u64>, message: impl Into<Stri
 
 #[derive(Debug)]
 pub struct Installed {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub version: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub command: PathBuf,
 }
 
