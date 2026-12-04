@@ -507,10 +507,6 @@ impl Default for RunManager {
 }
 
 impl RunManager {
-    pub fn with_resource_dir(resource_dir: Option<PathBuf>) -> Self {
-        Self::with_runtime_dirs(resource_dir, None)
-    }
-
     pub fn with_runtime_dirs(
         resource_dir: Option<PathBuf>,
         trust_data_dir: Option<PathBuf>,

@@ -229,15 +229,6 @@ impl TrustEntry {
 type TrustStore = BTreeMap<String, TrustEntry>;
 type WorkflowChoiceStore = BTreeMap<String, WorkflowChoice>;
 
-pub fn workflow_status(
-    root: &Path,
-    data_dir: Option<&Path>,
-    bundled_dir: Option<&Path>,
-) -> Result<WorkflowStatus, ServiceError> {
-    let global_dir = global_workflows_dir();
-    workflow_status_with_dirs(root, data_dir, global_dir.as_deref(), bundled_dir)
-}
-
 pub fn workflow_status_with_dirs(
     root: &Path,
     data_dir: Option<&Path>,
