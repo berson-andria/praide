@@ -1,6 +1,10 @@
 {
   "name": "praide",
   "version": "0.5.0",
+  "engines": {
+    "node": ">=26",
+    "npm": ">=11"
+  },
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
