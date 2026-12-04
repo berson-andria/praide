@@ -377,6 +377,7 @@ mod tests {
         assert_eq!(patch.sub_id, "sub-1");
         assert_eq!(patch.patch.description, Some(None));
         assert_eq!(patch.patch.status, Some(TaskStatus::Completed));
+        assert_eq!(patch.expected_rev, 3);
     }
     fn new_task(title: &str) -> NewTask {
         NewTask {

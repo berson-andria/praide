@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::{
-    fmt,
-    sync::{Arc, Mutex},
-};
+use std::fmt;
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 
 use super::storage::{StorageError, StorageErrorCode};
 
@@ -126,15 +125,19 @@ pub enum RunOutcome {
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: ChangeEvent);
 }
+#[cfg(test)]
 #[derive(Default)]
 pub struct NoopSink;
+#[cfg(test)]
 impl EventSink for NoopSink {
     fn emit(&self, _: ChangeEvent) {}
 }
+#[cfg(test)]
 #[derive(Default, Clone)]
 pub struct RecordingSink {
     events: Arc<Mutex<Vec<ChangeEvent>>>,
 }
+#[cfg(test)]
 impl RecordingSink {
     pub fn events(&self) -> Vec<ChangeEvent> {
         self.events
@@ -146,6 +149,7 @@ impl RecordingSink {
         std::mem::take(&mut *self.events.lock().expect("recording sink lock poisoned"))
     }
 }
+#[cfg(test)]
 impl EventSink for RecordingSink {
     fn emit(&self, event: ChangeEvent) {
         self.events

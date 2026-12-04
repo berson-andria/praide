@@ -27,6 +27,14 @@ impl SymbolKind {
         }
     }
 
+    /// Kinds that get a behavioral summary and take part in the call graph.
+    pub fn is_callable(self) -> bool {
+        matches!(self, SymbolKind::Function | SymbolKind::Method)
+    }
+}
+
+#[cfg(test)]
+impl SymbolKind {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "function" => SymbolKind::Function,
@@ -39,11 +47,6 @@ impl SymbolKind {
             "type" => SymbolKind::Type,
             _ => return None,
         })
-    }
-
-    /// Kinds that get a behavioral summary and take part in the call graph.
-    pub fn is_callable(self) -> bool {
-        matches!(self, SymbolKind::Function | SymbolKind::Method)
     }
 }
 
@@ -98,6 +101,7 @@ pub struct Symbol {
     pub summary_hash: Option<String>,
 }
 
+#[cfg(test)]
 impl Symbol {
     pub fn is_summary_stale(&self) -> bool {
         self.kind.is_callable() && self.summary_hash.as_deref() != Some(self.body_hash.as_str())

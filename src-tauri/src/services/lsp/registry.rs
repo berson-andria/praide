@@ -211,7 +211,10 @@ impl Registry {
     pub fn get(&self, id: &str) -> Option<&ServerDef> {
         self.servers.iter().find(|s| s.id == id)
     }
+}
 
+#[cfg(test)]
+impl Registry {
     /// Servers for one Monaco language id, best first.
     pub fn for_language<'a>(
         &'a self,

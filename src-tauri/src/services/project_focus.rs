@@ -81,6 +81,7 @@ pub struct ListenerHandle {
     thread: Option<thread::JoinHandle<()>>,
 }
 
+#[cfg(test)]
 impl ListenerHandle {
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Release);
