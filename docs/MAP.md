@@ -49,7 +49,8 @@ Last updated: 2026-12-02
 │       │   ├── __pycache__/
 │       │   │   ├── __init__.cpython-313.pyc
 │       │   │   └── __init__.cpython-314.pyc
-│       │   └── __init__.py
+│       │   ├── __init__.py
+│       │   └── py.typed
 │       ├── praide_mock/
 │       │   ├── __pycache__/
 │       │   │   ├── __init__.cpython-313.pyc
@@ -93,7 +94,8 @@ Last updated: 2026-12-02
 │       │   ├── parse.py
 │       │   └── prompts.py
 │       ├── LICENSE
-│       └── README.md
+│       ├── README.md
+│       └── pyproject.toml
 ├── src/
 │   ├── app/
 │   │   ├── core/

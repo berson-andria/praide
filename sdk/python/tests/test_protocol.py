@@ -21,11 +21,15 @@ class ProtocolTests(unittest.TestCase):
                 if stream is not None and not stream.closed:
                     stream.close()
 
-    def start(self, code, extra_env=None):
+    def start(self, code, extra_env=None, *, run_id="test-run"):
         env = os.environ.copy()
         env["PYTHONPATH"] = str(ROOT)
         env.pop("PYTHONUTF8", None)
         env.pop("PYTHONIOENCODING", None)
+        if run_id is None:
+            env.pop("PRAIDE_RUN_ID", None)
+        else:
+            env["PRAIDE_RUN_ID"] = run_id
         env.update(extra_env or {})
         proc = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
@@ -38,6 +42,28 @@ class ProtocolTests(unittest.TestCase):
         proc.stdin.write((json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": reply}, ensure_ascii=False) + "\n").encode("utf-8"))
         proc.stdin.flush()
         return request
+
+    def test_import_without_run_id_preserves_standard_streams_and_blocks_rpc(self):
+        code = """import sys
+stdout = sys.stdout
+stdin = sys.stdin
+import praide
+assert sys.stdout is stdout
+assert sys.stdin is stdin
+assert sys.stdin.read() == "stdin untouched"
+try:
+    praide.call("echo")
+except praide.PraideError as error:
+    assert error.code == "NotRunningUnderPraide"
+    assert "praide_mock" in error.message
+else:
+    raise AssertionError("RPC call unexpectedly succeeded")
+print("stdout untouched")
+"""
+        proc = self.start(code, run_id=None)
+        stdout, stderr = proc.communicate(b"stdin untouched", timeout=5)
+        self.assertEqual(proc.returncode, 0, stderr.decode("utf-8", "replace"))
+        self.assertEqual(stdout.decode("utf-8").splitlines(), ["stdout untouched"])
 
     def test_hello_and_utf8_round_trip_under_locale_settings(self):
         for env in ({}, {"PYTHONIOENCODING": "cp1252"}):

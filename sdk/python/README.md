@@ -2,6 +2,14 @@
 
 This API may change before a stable release.
 
+## Install
+
+Install the SDK with `pip install praide-sdk` on Python 3.10 or later, then
+import it with `import praide`. The package also provides `praide_mock` for
+testing workflows outside the app. `praide.__version__` reports the installed
+SDK version. Inside Praide, the bundled SDK copy is used; a pip installation is
+for editor support and tests.
+
 ## What a workflow is
 
 A workflow is a Python script with one `main.py` entry point per scope: project (`.praide/workflows/main.py`), global (the Praide workflows directory under the platform config directory), or bundled (`sdk/python/workflows/main.py`). Praide runs it as a separate process with `uv run --script`. A PEP 723 script header declares `requires-python` and any dependencies for `uv`; the checked-in scripts currently require Python `>=3.10` and declare no dependencies. Add dependencies in the header when your workflow needs them.
@@ -24,7 +32,7 @@ The app starts `main.py` for the selected workflow and task. A script can call `
 
 ## Transport and process rules
 
-The SDK speaks JSON-RPC 2.0 over the child's stdin and stdout, with one JSON message per line. The Python client saves private copies of those file descriptors, redirects ordinary stdout to stderr, and routes `sys.stdout` to stderr. Thus `print()` output becomes run-log output, and child processes inheriting standard streams cannot write into or consume the SDK's protocol streams. The SDK opens its protocol streams with explicit UTF-8 encoding.
+The SDK speaks JSON-RPC 2.0 over the child's stdin and stdout, with one JSON message per line. When `PRAIDE_RUN_ID` is set by the app, the Python client saves private copies of those file descriptors, redirects ordinary stdout to stderr, and routes `sys.stdout` to stderr. Thus `print()` output becomes run-log output, and child processes inheriting standard streams cannot write into or consume the SDK's protocol streams. The SDK opens its protocol streams with explicit UTF-8 encoding. Outside an app run, importing `praide` leaves process streams unchanged, and RPC calls raise `PraideError` with code `NotRunningUnderPraide`; use `praide_mock` to test workflows.
 
 The SDK rejects an outgoing encoded request larger than 1,000,000 bytes with `PraideError.code == "RequestTooLarge"`. The host independently rejects a request line longer than 1 MiB. When the host closes the pipe, the next SDK call ends the Python process with exit status 1. When the child closes its stdout, the host's reader stops. Each SDK call writes a request and waits synchronously for its response before returning. The public SDK does not provide an asynchronous or pipelined request API.
 
@@ -180,7 +188,6 @@ The CLI exits 0 for `needs_review`, and 1 otherwise. It explicitly approximates 
 
 ## Known limits and open items
 
-- The Python module exports no `__version__` or package version.
 - `files.list` is non-recursive and returns at most 500 entries.
 - The SDK API may change before a stable release.
 - No codemap RPC method, direct task/note write method, or patch apply/discard SDK method exists in the host allowlist.

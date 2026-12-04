@@ -5,17 +5,23 @@ import os
 import sys
 from dataclasses import dataclass
 
+__version__ = "0.5.0"
 API_VERSION = 1
 
-_rpc_stdout_fd = os.dup(1)
-_rpc_stdin_fd = os.dup(0)
-os.dup2(2, 1)
-_devnull_fd = os.open(os.devnull, os.O_RDONLY)
-os.dup2(_devnull_fd, 0)
-os.close(_devnull_fd)
-_rpc_stdout = os.fdopen(_rpc_stdout_fd, "w", encoding="utf-8", newline="\n")
-_rpc_stdin = os.fdopen(_rpc_stdin_fd, "r", encoding="utf-8", newline="\n")
-sys.stdout = sys.stderr
+_is_praide_run = "PRAIDE_RUN_ID" in os.environ
+if _is_praide_run:
+    _rpc_stdout_fd = os.dup(1)
+    _rpc_stdin_fd = os.dup(0)
+    os.dup2(2, 1)
+    _devnull_fd = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(_devnull_fd, 0)
+    os.close(_devnull_fd)
+    _rpc_stdout = os.fdopen(_rpc_stdout_fd, "w", encoding="utf-8", newline="\n")
+    _rpc_stdin = os.fdopen(_rpc_stdin_fd, "r", encoding="utf-8", newline="\n")
+    sys.stdout = sys.stderr
+else:
+    _rpc_stdout = None
+    _rpc_stdin = None
 
 _request_id = 0
 _hello_complete = False
@@ -82,6 +88,11 @@ def _send(method, params):
 
 def call(method, params=None):
     global _hello_complete
+    if not _is_praide_run:
+        raise PraideError(
+            "NotRunningUnderPraide",
+            "RPC calls require a Praide workflow; use praide_mock (python -m praide_mock) to test outside the app.",
+        )
     if method != "hello" and not _hello_complete:
         _send("hello", {"apiVersion": API_VERSION})
         _hello_complete = True

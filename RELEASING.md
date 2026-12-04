@@ -39,3 +39,26 @@ in `src-tauri/tauri.conf.json`.
 
 Publish `v0.5.0` as a normal release and install it. Then publish `v0.5.1` as a
 normal release and confirm that the installed app offers the update at launch.
+
+## Python SDK release
+
+The SDK version is defined by `__version__` in `sdk/python/praide/__init__.py`.
+Update it for each SDK release, then run the Python unit tests, build the
+distributions, and check them with Twine before publishing.
+
+Publish to TestPyPI first by manually running the **Python SDK release**
+workflow from GitHub Actions. Install that version from TestPyPI and verify
+`import praide` and `python -m praide_mock` before publishing to PyPI.
+
+Set up trusted publishing on both TestPyPI and PyPI (project settings →
+Publishing → Add a new publisher) with:
+
+- Owner: `berson-andria`
+- Repository: `praide`
+- Workflow: `.github/workflows/sdk-release.yml`
+- Environment: `testpypi` on TestPyPI and `pypi` on PyPI
+
+Create matching GitHub Actions environments with those names. No API token is
+needed. Once validation is complete, push a tag matching the SDK version, such
+as `sdk-v0.5.0`. The workflow checks the tag against `praide.__version__` and
+publishes matching tags to PyPI using OIDC.

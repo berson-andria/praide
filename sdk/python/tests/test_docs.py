@@ -54,6 +54,8 @@ class DocumentationTests(unittest.TestCase):
             "batch_item",
             "ModelResponse",
             "MockHost",
+            "__version__",
+            "praide-sdk",
             "`python -m praide_mock`",
         ):
             with self.subTest(name=name):

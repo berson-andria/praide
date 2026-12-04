@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "praide-sdk"
+dynamic = ["version"]
+description = "Python SDK and mock host for Praide workflows"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/berson-andria/praide"
+Repository = "https://github.com/berson-andria/praide"
+Issues = "https://github.com/berson-andria/praide/issues"
+
+[tool.setuptools]
+packages = ["praide", "praide_mock"]
+
+[tool.setuptools.dynamic]
+version = { attr = "praide.__version__" }
+
+[tool.setuptools.package-data]
+praide = ["py.typed"]
