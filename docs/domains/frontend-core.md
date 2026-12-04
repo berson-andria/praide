@@ -103,7 +103,8 @@ the UI decides how to present and dismiss each group. See
 **Project events:** register listeners first; then the workspace coordinator
 opens or closes the Rust project and refreshes the relevant stores. After an
 open, it refreshes workflow trust; the shell shows a banner when project
-workflows need review. No trust-review observable is implemented. The full startup sequence is in
+workflows need review, and the workflow settings screen exposes trust actions.
+The full startup sequence is in
 [workspace](./workspace.md#5-flows).
 
 **Workflow status:** `WorkflowService.status` and `templates` are refreshed
@@ -124,11 +125,13 @@ apply conflict is a `{ kind: 'conflict', message }` result; a successful apply
 refreshes summaries while filesystem watcher events update the explorer.
 Patch review never mutates node or tab stores.
 
-**Workflow settings screen:** not implemented. `WorkflowService` exposes
-status, templates, and creation operations, but there is no corresponding
-feature screen. The shared `TrustSetting` dialog is opened from the shell's
-untrusted-workflow banner. The shared no-entry dialog handles the workflow
-choice state, but its source-selection actions are still in progress.
+**Workflow settings and dialogs:** `WorkflowSettings` is mounted in the settings
+screen and exposes workflow source status, templates, create/copy, and trust
+actions. The shared `TrustSetting` dialog is opened from the shell's
+untrusted-workflow banner. The shared no-entry dialog offers available sources
+and local workflow creation when a project workflow directory has no entry
+point; confirming bundled choice persists it, while the global option has no
+confirm action in the dialog.
 
 **Run button:** reasons use no-project, task-not-ready, active-run,
 dependency, no-active-workflow, active-source-issue, and project-trust

@@ -65,6 +65,7 @@ tab, editor, or Monaco state (MAP row:
 | `FolderNode { base flattened, is_expanded, children }` | `FolderNode { ...BaseNode, children }` | Rust has `isExpanded`; TS stores folder expansion in `FolderUiState` ([workspace_node.rs](../../src-tauri/src/types/workspace_node.rs):21, [node.state.ts](../../src/app/core/store/node.state.ts):20). |
 | - | `Tab { id, type, title?, data? }` / `TabState { openedTabs, focusHistory, diffTabs, dirty }` | No Rust tab shape ([tab.store.ts](../../src/app/core/store/tab.store.ts):5). |
 | - | `DiffSide`, `DiffRequest`, `DiffTab` | Angular-only diff-model metadata ([diff-tab.ts](../../src/app/feature/editor/features/diff-tab.ts):3). |
+| - | Navigation cursor location: `line`, `column` on `NavEntry` | Cursor positions are stored in navigation entries in `NavigationStore`, alongside tab history rather than in `EditorService` or `TabStore` ([navigation.store.ts](../../src/app/core/store/navigation.store.ts):3-12). |
 
 `Node` is Rust untagged `FileNode | FolderNode`; Angular is the same union shape
 ([workspace_node.rs](../../src-tauri/src/types/workspace_node.rs):30,
@@ -99,57 +100,62 @@ changes are watcher events owned by the watcher domain.
   from `writeFile` ([node.store.ts](../../src/app/core/store/node.store.ts):316,
   [node.store.ts](../../src/app/core/store/node.store.ts):331).
 - `TabStore` signals: `activeTab`, `activeTabId`, `activeTabType`, `openTabs`,
-  `dirtyIds`, `dirtyCount`; methods open/focus/close/reorder tabs
-  ([tab.store.ts](../../src/app/core/store/tab.store.ts):46).
-- `EditorCommands`: `openFile`, `openPath`, `openPathAtLine`,
-  `saveFile(id): Promise<boolean>`, `saveAll`, `closeTabs`, `openProject`,
-  `closeFolder`, `refreshExplorer`; save failures return `false`, while node
+  `dirtyIds`, `dirtyCount`, `dirtyHighlightActive`, `persistableTabs`,
+  `persistableFocusHistory`; methods open/focus/close/reorder/pin/preview tabs
+  ([tab.store.ts](../../src/app/core/store/tab.store.ts):70).
+- `EditorCommands`: `openFile(id, options?: { preview?: boolean; focus?: boolean })`,
+  `openPath`, `openPathAtLine`, `saveFile(id): Promise<boolean>`, `saveAll`,
+  `closeTabs`, `openProject`, `closeFolder`, `refreshExplorer`.
+  `openFile` defaults to `{ preview: false, focus: true }`. When `preview` is true,
+  it delegates to `TabStore.openPreviewFile`. When `preview` is false, it explicitly
+  calls `TabStore.pin(id)` (promoting an existing preview tab in place),
+  `TabStore.openFile(id)`, and `focusActiveEditor()`. If `!focus && !alreadyActive`,
+  it arms `skipFocusFor = id`. `consumeSkipFocus(tabId)` is read by
+  `CodeEditor.show()`: when true, `handle.focus()` is skipped so preview clicks
+  do not steal focus from the caller. Save failures return `false`, while node
   read/write methods generally log and surface no structured error
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):143,
-  [editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):215).
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):161,
+  [editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):247).
 - `EditorService` owns `isReady`, `modelsVersion`, `contentVersion`,
   mounting, model acquisition/release, dirty tracking, and save-state methods.
 - `ModelSourceService` maps working files and Git sides to Monaco models and
   refreshes live HEAD/index snapshots ([model-source.service.ts](../../src/app/feature/editor/services/model-source.service.ts):31).
+- `CodeEditor` forwards Monaco cursor changes to `NavigationService.recordCursor`; navigation entries store 1-based line and column values. When back/forward selects a cursor entry, `NavigationService` waits up to two seconds for `EditorService.revealPosition` to succeed; it makes no explicit clamp for a line that no longer exists, and the reveal is attempted with the recorded position. [code-editor.component.ts](../../src/app/feature/editor/features/code-editor.component.ts):115-121 [navigation.service.ts](../../src/app/core/services/navigation/navigation.service.ts):156-170
 
 ## 5. Main flows
 
-- **Open file:** UI -> `EditorCommands.openFile` -> `NodeStore.fetchFileContent`
-  if needed -> `FileSystemService.getFileTextContent` -> Rust
-  Rust file read -> NodeStore patches `content` -> `TabStore.openFile` -> code
-  component effects -> `ModelSourceService.acquireFile` -> `EditorService.acquireModel`
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):143,
-  [file-system.service.ts](../../src/app/core/services/file-system/file-system.service.ts):153).
+- **Open file:** UI -> `EditorCommands.openFile(id, options)` -> `NodeStore.fetchFileContent`
+  if needed -> `FileSystemService.getFileTextContent` -> Rust file read -> NodeStore
+  patches `content`. If `preview: true`, `TabStore.openPreviewFile` replaces any
+  clean preview tab in place. If `preview: false`, `TabStore.pin` promotes any
+  existing preview and `TabStore.openFile` opens or focuses the tab. Code component
+  reacts to `activeTabId` -> `CodeEditor.show` checks `consumeSkipFocus`: if focus was
+  skipped (`focus: false`), Monaco mounts without `handle.focus()`; otherwise Monaco focuses
+  -> `ModelSourceService.acquireFile` -> `EditorService.acquireModel`
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):161,
+  [code-editor.component.ts](../../src/app/feature/editor/features/code-editor.component.ts):133).
 - **Save file:** Ctrl+S/component callback -> `EditorCommands.saveFile` ->
   optional `EditorService.formatModel` -> `NodeStore.writeFile` ->
   `FileSystemService.saveFile` -> `writeTextFile` -> `EditorService.markSaved`
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):215).
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):247).
 - **Close tab:** close UI -> `EditorCommands.closeTabs` -> dirty/owner checks ->
   save/discard dialog -> `TabStore.closeMany` -> active node/selection updates
-  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):256).
+  ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):284).
 - **Open project:** UI -> `EditorCommands.openProject` -> close dirty tabs ->
   `NodeStore.loadFolder` -> `FileSystemService.getRootFolder`/directory Rust
   commands -> NodeStore patch -> project restore reopens files
   ([editor.commands.ts](../../src/app/feature/editor/editor.commands.ts):294).
-- **Open diff:** Git/UI -> `TabStore.openDiff` -> diff component
+- **Open diff:** Git/UI -> `TabStore.openDiff` or `TabStore.openPreviewDiff` -> diff component
   -> `ModelSourceService.acquire` -> working-file or Git read -> Monaco models
   -> diff handle; no Rust editor event/store listener is involved
-  ([tab.store.ts](../../src/app/core/store/tab.store.ts):126,
-  [diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):216).
+  ([tab.store.ts](../../src/app/core/store/tab.store.ts):108,
+  [diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):157).
+- **Restore cursor during navigation:** Back/forward selects a `cursor` entry -> show or reopen its file -> `EditorService.revealPosition(tabId, line, column)` retries until success or the two-second timeout. If the document has fewer lines than the recorded line, the code does not explicitly clamp or remap the stored position. [navigation.service.ts](../../src/app/core/services/navigation/navigation.service.ts):142-170
 
 ## 6. Gaps
 
-- Rust tab/editor state does not exist; persistence is unverified.
-- File saves bypass the Rust file-read/filesystem commands via plugin
-  `writeTextFile`, so save errors are plugin/Tauri behavior, unverified here.
-- External-edit reload for editor models is unverified in this scope.
-- The `Open file` diff button is a disabled/commented placeholder
-  ([diff-editor.component.ts](../../src/app/feature/editor/features/diff-editor.component.ts):43).
-- `EditorService.loading` retries only failed dynamic imports; retry/unload
-  behavior beyond that is unverified.
-
 ## 7. Logic in the wrong layer
 
-| File:line | What it does | Where it belongs |
-|---|---|---|
-| `src/app/feature/editor/features/diff-editor.component.ts:216` | Manages diff-model acquisition, stale-load races, missing-model errors, and held-side release in the component. | `ModelSourceService` should own source resolution/race-safe acquisition and held-model lifecycle; component should only mount and render the resulting handle. |
+No confirmed editor-specific finding in the current implementation. The former
+`diff-editor.component.ts:216` entry pointed at a commented-out placeholder, not
+diff-model lifecycle logic.

@@ -19,6 +19,7 @@ import { EditorCommands } from '../editor.commands';
 import { EditorService, fileTabOwner } from '../services/editor.service';
 import { ModelSourceService } from '../services/model-source.service';
 import { TabStore } from '../../../core/store/tab.store';
+import { NavigationService } from '../../../core/services/navigation/navigation.service';
 
 type Handle = NonNullable<Awaited<ReturnType<EditorService['mountEditor']>>>;
 @Component({
@@ -50,6 +51,7 @@ type Handle = NonNullable<Awaited<ReturnType<EditorService['mountEditor']>>>;
 })
 export class CodeEditor {
   private readonly tabs = inject(TabStore);
+  private readonly navigation = inject(NavigationService);
   private readonly commands = inject(EditorCommands);
   private readonly sources = inject(ModelSourceService);
   private readonly editorService = inject(EditorService);
@@ -89,6 +91,16 @@ export class CodeEditor {
         }
       });
     });
+    let lastFocusRequest = this.commands.focusRequest();
+    effect(() => {
+      const handle = this.handle();
+      const request = this.commands.focusRequest();
+      if (!handle || request === lastFocusRequest) return;
+      lastFocusRequest = request;
+      untracked(() => {
+        if (this.shownTabId) handle.focus();
+      });
+    });
 
     // The editor itself is disposed by the service (it was given our DestroyRef).
     this.destroyRef.onDestroy(() => {
@@ -103,7 +115,11 @@ export class CodeEditor {
 
     const host = this.codeEditorHost().nativeElement;
     const handle = await this.editorService.mountEditor(host, this.destroyRef, {
-      onCursorChange: (p) => this.monitoringService.updatePostion(p.lineNumber, p.column),
+      onCursorChange: (p, source) => {
+        this.monitoringService.updatePostion(p.lineNumber, p.column);
+        const tabId = this.shownTabId;
+        if (tabId) this.navigation.recordCursor(tabId, p.lineNumber, p.column, source);
+      },
       onSave: () => {
         const id = this.shownTabId;
         if (id) void this.commands.saveFile(id);
@@ -121,13 +137,13 @@ export class CodeEditor {
   }
 
   private show(handle: Handle, tabId: string | null): void {
-    // A diff tab (or no tab) has no file model here, so the editor shows nothing.
+    const skipFocus = tabId ? this.commands.consumeSkipFocus(tabId) : false;
     const model = tabId ? this.sources.acquireFile(fileTabOwner(tabId), tabId) : null;
     if (tabId && model) this.modelsHeld.add(tabId);
 
     this.shownTabId = model ? tabId : null;
     handle.show(this.shownTabId);
-    if (this.shownTabId) handle.focus();
+    if (this.shownTabId && !skipFocus) handle.focus();
 
     // The status bar follows the editor.
     if (!tabId) this.monitoringService.resetEditorData();

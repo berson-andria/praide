@@ -34,6 +34,8 @@ import { Terminal } from '../../../feature/terminal/terminal';
 import { GitGraph } from '../../../feature/git/features/graph/graph';
 import { GitService } from '../../../feature/git/services/git.service';
 import { GitClient } from '../../../feature/git/services/git-client.service';
+import { OUTPUT_CHANNELS, OUTPUT_LEVELS, OutputLevel } from '../../../feature/output/output.model';
+import { OutputService } from '../../../feature/output/output.service';
 
 @Component({
   selector: 'bottom-panel',
@@ -66,6 +68,8 @@ export class BottomPanel {
   protected readonly nodeStore = inject(NodeStore);
   private readonly client = inject(GitClient);
   protected readonly git = inject(GitService);
+  protected readonly output = inject(OutputService);
+
   protected readonly height = signal<number | null>(null);
   protected readonly minHeight = 100;
 
@@ -75,6 +79,10 @@ export class BottomPanel {
   protected readonly terminals = inject(TerminalService);
   private readonly injector = inject(Injector);
   protected readonly counts = inject(DiagnosticsService).counts;
+
+  protected readonly channels = OUTPUT_CHANNELS;
+  protected readonly levels = OUTPUT_LEVELS;
+  protected readonly locked = signal(false);
 
   filterProblems = signal('');
   branchFilter = signal('');
@@ -109,5 +117,20 @@ export class BottomPanel {
 
   protected onFilterProblems(event: Event): void {
     this.filterProblems.set((event.target as HTMLInputElement).value);
+  }
+
+  protected onChannel(event: Event): void {
+    const id = (event.target as HTMLSelectElement).value;
+    const known = OUTPUT_CHANNELS.find((c) => c.id === id);
+    if (known) this.output.show(known.id);
+  }
+  protected onLevel(event: Event): void {
+    const level = (event.target as HTMLSelectElement).value as OutputLevel;
+    if (OUTPUT_LEVELS.includes(level)) this.output.minLevel.set(level);
+  }
+
+  /** Clears ONLY the channel that is showing. */
+  protected onClear(): void {
+    this.output.clear(this.output.active());
   }
 }

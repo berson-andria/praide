@@ -1,13 +1,25 @@
 import { Injectable, effect, inject, untracked } from '@angular/core';
 import type * as Monaco from 'monaco-editor';
 import { LspClient } from './lsp-client';
-import { LSP_SERVERS, LspServerConfig } from './lsp-servers';
+import { LspServerConfig } from './lsp-servers';
+import { LspRegistry, LspServerInfo } from './lsp.registry.service';
+import { LspInstall } from './lsp-install.service';
+import { LspMonitor } from './lsp-monitor.service';
+
+import {
+  AvailabilityMap,
+  LspPreferences,
+  pickServer,
+  selectionMap,
+  toConfig,
+} from './lsp-selection';
 
 import { NodeStore } from '../../store/node.store';
 import { EditorService } from '../../../feature/editor/services/editor.service';
 import { EditorCommands } from '../../../feature/editor/editor.commands';
-import { LspMonitor } from './lsp-monitor.service';
+
 import { SettingsService } from '../../../feature/setting/settings.service';
+import { LspPrompt } from './lsp-prompt.service';
 
 const IDLE_STOP_MS = 60_000;
 
@@ -22,6 +34,8 @@ export class LspManager {
   private readonly editorService = inject(EditorService);
   private readonly command = inject(EditorCommands);
   private readonly store = inject(NodeStore);
+  private readonly installer = inject(LspInstall);
+  private readonly prompt = inject(LspPrompt);
 
   private monaco?: typeof Monaco;
   private initialized = false;
@@ -32,21 +46,17 @@ export class LspManager {
   private readonly failed = new Set<string>(); // servers that failed to start (e.g. not installed)
   private readonly monitor = inject(LspMonitor);
   private readonly settings = inject(SettingsService);
-  private readonly configSignatures = new Map<string, string>();
+  private readonly registry = inject(LspRegistry);
+  /** language -> the server picked for it and what it runs, as of the last check. */
+  private selection = new Map<string, { id: string; key: string }>();
 
   constructor() {
+    // The server list (availability) or the user's choices changed: restart only the servers whose pick changed.
     effect(() => {
-      const configs = LSP_SERVERS.map((server) => {
-        const config = this.configForServer(server);
-        return { id: server.id, config, signature: JSON.stringify(config) };
-      });
-      const changed = configs.filter(
-        ({ id, signature }) => this.configSignatures.get(id) !== signature,
-      );
-      for (const { id, signature } of configs) this.configSignatures.set(id, signature);
-      untracked(() => {
-        if (this.initialized) changed.forEach(({ id }) => void this.restartServer(id));
-      });
+      const servers = this.registry.servers();
+      const availability = this.registry.availability();
+      const prefs = this.preferences();
+      untracked(() => this.applySelection(servers, availability, prefs));
     });
 
     // Workspace changed -> servers have the wrong root; restart them.
@@ -62,16 +72,26 @@ export class LspManager {
     if (this.initialized) return;
     this.initialized = true;
 
+    await this.registry
+      .load()
+      .catch((e) => console.error('Could not load the language server list:', e));
+    // // Record the picks without restarting anything: nothing has started yet.
+    // this.applySelection(this.registry.servers(), this.preferences(), false);
+
     const monaco = (this.monaco = await this.editorService.load());
     monaco.editor.onDidCreateModel((m) => void this.attach(m));
     monaco.editor.onWillDisposeModel((m) => this.detach(m));
     monaco.editor.getModels().forEach((m) => void this.attach(m));
 
     (window as any).__lspTrace = (on = true) => (LspClient.trace = on);
-    (window as any).__lspFullSync = (on = true) => (LspClient.forceFullSync = on);
+    (window as any).__lspInstall = (id: string) => this.installer.install(id);
+    (window as any).__lspUninstall = (id: string) => this.installer.uninstall(id);
 
-    // Standalone Monaco can only jump to files that already have a model.
-    // Route go-to-definition into other files through the store instead.
+    this.installer.hooks = {
+      stop: (id) => this.stopServer(id),
+      resume: (id) => this.restartServer(id),
+    };
+
     monaco.editor.registerEditorOpener({
       openCodeEditor: (source, resource, selection) => this.openTarget(source, resource, selection),
     });
@@ -81,8 +101,20 @@ export class LspManager {
 
   private async attach(model: Monaco.editor.ITextModel): Promise<void> {
     if (model.uri.scheme !== 'file') return;
-    const config = this.configForLanguage(model.getLanguageId());
+    const languageId = model.getLanguageId();
+
+    await this.registry
+      .checkLanguage(languageId)
+      .catch((e) => console.error('Could not check the language servers:', e));
+    if (model.isDisposed()) return;
+
+    const config = this.configForLanguage(languageId);
     if (!config || this.failed.has(config.id)) return;
+
+    if (this.registry.availability()[config.id]?.state !== 'available') {
+      this.prompt.offer(languageId);
+      return;
+    }
 
     const key = model.uri.toString();
     if (this.modelClient.has(key)) return;
@@ -174,26 +206,40 @@ export class LspManager {
   }
 
   private configForLanguage(languageId: string): LspServerConfig | undefined {
-    const server = LSP_SERVERS.find((candidate) => candidate.languages.includes(languageId));
-    if (!server) return undefined;
-    const config = this.configForServer(server);
-    return config.enabled ? config : undefined;
+    const availability = this.registry.availability();
+    const server = pickServer(
+      languageId,
+      this.registry.servers(),
+      availability,
+      this.preferences(),
+    );
+    return server ? toConfig(server, availability) : undefined;
   }
 
-  private configForServer(server: LspServerConfig): LspServerConfig {
-    const enabled = this.settings.get<boolean>(`lsp.${server.id}.enabled`)();
-    const configuredCommand = this.settings.get<string>(`lsp.${server.id}.commandPath`)();
-    const args = this.settings.get<string[]>(`lsp.${server.id}.args`)();
-    const command = configuredCommand || server.command;
+  private preferences(): LspPreferences {
     return {
-      ...server,
-      enabled,
-      command,
-      args: [...args],
-      npm: command === server.command ? server.npm : false,
+      disabled: this.settings.get<string[]>('lsp.disabledServers')(),
+      preferred: this.settings.get<string[]>('lsp.preferredServers')(),
     };
   }
 
+  private applySelection(
+    servers: readonly LspServerInfo[],
+    availability: AvailabilityMap,
+    prefs: LspPreferences,
+  ): void {
+    const next = selectionMap(servers, availability, prefs);
+    const affected = new Set<string>();
+    // A language seen for the first time has nothing running, so only changes to known picks restart.
+    for (const [language, before] of this.selection) {
+      const after = next.get(language);
+      if (before.key === after?.key) continue;
+      affected.add(before.id);
+      if (after) affected.add(after.id);
+    }
+    this.selection = next;
+    if (this.monaco) affected.forEach((id) => void this.restartServer(id));
+  }
   private async restartServer(id: string): Promise<void> {
     if (!this.monaco) return;
     const timer = this.idleTimers.get(id);
@@ -209,6 +255,18 @@ export class LspManager {
     for (const model of this.monaco.editor.getModels()) {
       if (this.configForLanguage(model.getLanguageId())?.id === id) void this.attach(model);
     }
+  }
+
+  private async stopServer(id: string): Promise<void> {
+    const timer = this.idleTimers.get(id);
+    if (timer) clearTimeout(timer);
+    this.idleTimers.delete(id);
+    const running = this.clients.get(id);
+    this.clients.delete(id);
+    for (const [uri, client] of this.modelClient) {
+      if (client.config.id === id) this.modelClient.delete(uri);
+    }
+    if (running) await (await running)?.stop().catch(() => {});
   }
 
   // ───────────────────────── go-to-definition across files ─────────────────────────

@@ -23,6 +23,9 @@
 } /* Chromium (Tauri on Windows) */
 
 .tab {
+  --tab-dirty-dot: var(--color-text-secondary);
+  --tab-dirty-accent: var(--color-attention);
+
   display: flex;
   flex-direction: row;
   gap: var(--space-6);
@@ -31,13 +34,47 @@
   border-right: 1px solid var(--color-border);
   flex: none;
   cursor: pointer;
-  &.is-dirty{
+  color: var(--color-text-muted);
 
-  }
   button {
     visibility: hidden;
+    position: relative;
+  }
+
+  // Dirty: the button is always visible and shows a dot in place of the X.
+  // Same element, so the slot never changes size.
+  &.is-dirty button {
+    visibility: visible;
+
+    ng-icon {
+      opacity: 0;
+    }
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: var(--space-8);
+      height: var(--space-8);
+      border-radius: 50%;
+      background: var(--tab-dirty-dot);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    &:hover,
+    &:focus-visible {
+      ng-icon {
+        opacity: 1;
+      }
+      &::after {
+        opacity: 0;
+      }
+    }
   }
 }
+
 .tab:hover,
 .tab.tab--active {
   button {
@@ -45,9 +82,37 @@
   }
 }
 .tab.tab--active {
-  background: var(--color-surface-base); /* same as the editor below */
-  box-shadow: inset 0 2px 0 var(--color-text-faint); /* top line, nothing at the bottom */
-  height: var(--space-32); /* covers the container's bottom border */
+  background: var(--color-surface-base);
+  box-shadow: inset 0 2px 0 var(--color-text-faint);
+  height: var(--space-32);
+  color: var(--color-text-secondary);
+}
+.tab.is-preview span {
+  font-style: italic;
+}
+.opened-tabs.highlight-dirty {
+  .tab:not(.is-dirty):not(.cdk-drag-placeholder) {
+    opacity: 0.45;
+    transition: opacity 120ms;
+
+    &:hover {
+      opacity: 1;
+    }
+    &.tab--active {
+      opacity: 0.75;
+    }
+  }
+
+  .tab.is-dirty {
+    box-shadow: inset 0 -2px 0 var(--tab-dirty-accent);
+
+    &.tab--active {
+      // keep the active top line and add the accent at the bottom
+      box-shadow:
+        inset 0 2px 0 var(--color-text-faint),
+        inset 0 -2px 0 var(--tab-dirty-accent);
+    }
+  }
 }
 .opened-tabs.is-overflowing {
   mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);

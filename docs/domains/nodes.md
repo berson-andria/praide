@@ -113,10 +113,12 @@ left retryable. [src/app/core/store/node.store.ts:316]
 2. **Expand folder:** folder click -> `toggleFolderExpansion` then
   `fetchFolderContents` -> `read_directory_content(path)` -> Rust scan -> patch
   children/UI state. [src/app/core/store/node.store.ts:284]
-3. **Open file:** file row -> `fetchFileContent` if needed -> Tauri
-  `read_text_file` -> patch file content -> `EditorCommands.openFile` creates
-  tab/editor model. [src/app/core/store/node.store.ts:316]
-  [src/app/feature/explorer/node/file-node/file-node.ts:47]
+3. **Open file:** file row single-click -> `fetchFileContent` if needed ->
+  Tauri `read_text_file` -> patch file content -> `EditorCommands.openFile(id, { preview: true, focus: false })`
+  opens preview tab without focusing editor; double-click calls `openFile(id, { preview: false, focus: true })`
+  pinning the tab and focusing Monaco. [src/app/core/store/node.store.ts:316]
+  [src/app/feature/explorer/node/file-node/file-node.ts:52]
+  [src/app/feature/explorer/node/file-node/file-node.ts:60]
 4. **Save file:** editor/command -> `NodeStore.writeFile` ->
   plugin-FS `writeTextFile` -> `setContent` -> tab dirty state update.
   [src/app/core/store/node.store.ts:332]
@@ -129,18 +131,6 @@ left retryable. [src/app/core/store/node.store.ts:316]
   [src/app/core/services/file-system/workspace-watcher.service.ts:112]
 
 ## 6. Gaps
-
-- Direct Rust node writes and node-specific events are absent; external changes
-  arrive only through `fs:changed`/`fs:watch-error`. [docs/CONTEXT.md:66]
-- Node IDs are random per Rust scan and external-store reconstruction; stable
-  identity across refresh is unverified. [src-tauri/src/services/fs.rs:30]
-- Rust `FolderNode.isExpanded` is not the Angular wire shape used by
-  `NodeStore`; Angular keeps expansion separately. [src-tauri/src/types/workspace_node.rs:19]
-  [src/app/core/store/node.state.ts:24]
-- Search streaming and cancellation have no documented Angular wrapper type;
-  only Rust channel use is confirmed. [src-tauri/src/commands/fs.rs:103]
-- Delete/rename/copy/move are plugin-FS/Rust filesystem operations, not a
-  unified Rust nodes service.
 
 ## 7. Logic in the wrong layer
 

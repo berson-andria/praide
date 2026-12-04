@@ -271,7 +271,13 @@ impl CodeMapService {
         let mut links = Vec::new();
 
         for call in self.store.calls_of(id) {
-            let named = self.store.callable_named(&call.name);
+            let caller_family = languages::family(&caller.file);
+            let named: Vec<Symbol> = self
+                .store
+                .callable_named(&call.name)
+                .into_iter()
+                .filter(|candidate| languages::family(&candidate.file) == caller_family)
+                .collect();
             let resolved = graph::resolve(&caller, &call, &named);
             let exact = resolved.len() == 1;
             for target in resolved {
@@ -293,13 +299,22 @@ impl CodeMapService {
         }
         // Resolve against every function with this name, not only the target:
         // that is what tells `exact` (one candidate) from "could be any of several".
-        let named = self.store.callable_named(&target.name);
         let mut links: Vec<Link> = Vec::new();
 
         for call in self.store.calls_named(&target.name) {
             let Some(caller) = self.store.symbol(&call.from)? else {
                 continue;
             };
+            let caller_family = languages::family(&caller.file);
+            if caller_family != languages::family(&target.file) {
+                continue;
+            }
+            let named: Vec<Symbol> = self
+                .store
+                .callable_named(&target.name)
+                .into_iter()
+                .filter(|candidate| languages::family(&candidate.file) == caller_family)
+                .collect();
             let found = graph::resolve(&caller, &call, &named);
             if !found.iter().any(|s| s.id == target.id) {
                 continue;
@@ -397,12 +412,237 @@ fn get_file_info(path: &Path) -> Result<(i64, i64), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::codemap::{CallKind, CallRef, Extracted, SymbolKind};
+
+    fn stored_symbol(file: &str, name: &str, id: &str) -> Symbol {
+        Symbol {
+            id: id.into(),
+            file: file.into(),
+            kind: SymbolKind::Function,
+            name: name.into(),
+            qualified_name: name.into(),
+            signature: String::new(),
+            start_byte: 0,
+            end_byte: 1,
+            start_line: 1,
+            end_line: 1,
+            parent: None,
+            body_hash: String::new(),
+            summary: None,
+            summary_hash: None,
+        }
+    }
+
+    fn add_record(svc: &mut CodeMapService, file: &str, symbols: Vec<Symbol>, calls: Vec<CallRef>) {
+        svc.store
+            .replace_file(
+                &FileRecord {
+                    path: file.into(),
+                    lang: String::new(),
+                    content_hash: String::new(),
+                    mtime_ms: 0,
+                    size: 0,
+                    parsed: true,
+                },
+                &Extracted { symbols, calls },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn call_resolution_stays_in_caller_language_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let caller = stored_symbol("src/main.rs", "caller", "caller");
+        let rust_fn = stored_symbol("src/lib.rs", "run", "rust-run");
+        let python_fn = stored_symbol("scripts/lib.py", "run", "python-run");
+        add_record(
+            &mut svc,
+            "src/main.rs",
+            vec![caller.clone()],
+            vec![CallRef {
+                from: caller.id.clone(),
+                name: "run".into(),
+                qualifier: None,
+                kind: CallKind::Bare,
+            }],
+        );
+        add_record(&mut svc, "src/lib.rs", vec![rust_fn.clone()], vec![]);
+        add_record(&mut svc, "scripts/lib.py", vec![python_fn], vec![]);
+        let links = svc.callees_of("caller").unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].symbol.id, rust_fn.id);
+        assert!(links[0].exact);
+    }
+
+    #[test]
+    fn call_resolution_keeps_candidates_in_shared_javascript_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let caller = stored_symbol("src/main.ts", "caller", "caller");
+        add_record(
+            &mut svc,
+            "src/main.ts",
+            vec![caller.clone()],
+            vec![CallRef {
+                from: caller.id.clone(),
+                name: "run".into(),
+                qualifier: None,
+                kind: CallKind::Bare,
+            }],
+        );
+        add_record(
+            &mut svc,
+            "src/lib.ts",
+            vec![stored_symbol("src/lib.ts", "run", "ts-run")],
+            vec![],
+        );
+        add_record(
+            &mut svc,
+            "src/legacy.js",
+            vec![stored_symbol("src/legacy.js", "run", "js-run")],
+            vec![],
+        );
+        let links = svc.callees_of("caller").unwrap();
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().all(|link| !link.exact));
+    }
+
+    #[test]
+    fn callers_of_stays_within_the_target_language_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let rust_caller = stored_symbol("src/main.rs", "caller", "rust-caller");
+        let rust_run = stored_symbol("src/lib.rs", "run", "rust-run");
+        let python_run = stored_symbol("scripts/lib.py", "run", "python-run");
+        add_record(
+            &mut svc,
+            "src/main.rs",
+            vec![rust_caller.clone()],
+            vec![CallRef {
+                from: rust_caller.id.clone(),
+                name: "run".into(),
+                qualifier: None,
+                kind: CallKind::Bare,
+            }],
+        );
+        add_record(&mut svc, "src/lib.rs", vec![rust_run.clone()], vec![]);
+        add_record(&mut svc, "scripts/lib.py", vec![python_run.clone()], vec![]);
+
+        let rust_callers = svc.callers_of(&rust_run.id).unwrap();
+        assert!(rust_callers
+            .iter()
+            .any(|link| link.symbol.id == rust_caller.id));
+        let python_callers = svc.callers_of(&python_run.id).unwrap();
+        assert!(!python_callers
+            .iter()
+            .any(|link| link.symbol.id == rust_caller.id));
+    }
+
+    #[test]
+    fn callers_of_includes_callers_from_the_shared_javascript_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let ts_caller = stored_symbol("src/main.ts", "ts_caller", "ts-caller");
+        let js_caller = stored_symbol("src/main.js", "js_caller", "js-caller");
+        let ts_run = stored_symbol("src/lib.ts", "run", "ts-run");
+        let call = |caller: &Symbol| CallRef {
+            from: caller.id.clone(),
+            name: "run".into(),
+            qualifier: None,
+            kind: CallKind::Bare,
+        };
+        add_record(
+            &mut svc,
+            "src/main.ts",
+            vec![ts_caller.clone()],
+            vec![call(&ts_caller)],
+        );
+        add_record(
+            &mut svc,
+            "src/main.js",
+            vec![js_caller.clone()],
+            vec![call(&js_caller)],
+        );
+        add_record(&mut svc, "src/lib.ts", vec![ts_run.clone()], vec![]);
+
+        let callers = svc.callers_of(&ts_run.id).unwrap();
+        assert!(callers.iter().any(|link| link.symbol.id == ts_caller.id));
+        assert!(callers.iter().any(|link| link.symbol.id == js_caller.id));
+    }
+
+    #[test]
+    fn callers_of_excludes_files_without_a_language_family() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let unknown_caller = stored_symbol("src/main.unknownext", "caller", "unknown-caller");
+        let rust_run = stored_symbol("src/lib.rs", "run", "rust-run");
+        add_record(
+            &mut svc,
+            "src/main.unknownext",
+            vec![unknown_caller.clone()],
+            vec![CallRef {
+                from: unknown_caller.id.clone(),
+                name: "run".into(),
+                qualifier: None,
+                kind: CallKind::Bare,
+            }],
+        );
+        add_record(&mut svc, "src/lib.rs", vec![rust_run.clone()], vec![]);
+
+        let callers = svc.callers_of(&rust_run.id).unwrap();
+        assert!(!callers
+            .iter()
+            .any(|link| link.symbol.id == unknown_caller.id));
+    }
 
     fn write(dir: &tempfile::TempDir, rel: &str, text: &str) -> PathBuf {
         let p = dir.path().join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, text).unwrap();
         p
+    }
+
+    #[test]
+    fn indexes_python_and_typescript_symbols_under_their_files() {
+        let dir = tempfile::tempdir().unwrap();
+        languages::test_support::ensure("python");
+        languages::test_support::ensure("typescript");
+        write(&dir, "src/app.py", "def py_func():\n    pass\n");
+        write(&dir, "src/app.ts", "function tsFunc() {}\n");
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        svc.index_workspace(&|_| {}).unwrap();
+        let TreeNode::Folder { children, .. } = svc.tree().unwrap() else {
+            panic!()
+        };
+        let TreeNode::Folder { children, .. } = children
+            .iter()
+            .find(|n| matches!(n, TreeNode::Folder { path, .. } if path == "src"))
+            .unwrap()
+        else {
+            panic!()
+        };
+        let file_symbols = |name: &str| -> Vec<(String, String)> {
+            let TreeNode::File { path, symbols, .. } = children
+                .iter()
+                .find(|n| matches!(n, TreeNode::File { name: n, .. } if n == name))
+                .unwrap()
+            else {
+                panic!()
+            };
+            symbols
+                .iter()
+                .map(|s| (path.clone(), s.name.clone()))
+                .collect()
+        };
+        assert_eq!(
+            file_symbols("app.py"),
+            vec![("src/app.py".into(), "py_func".into())]
+        );
+        assert_eq!(
+            file_symbols("app.ts"),
+            vec![("src/app.ts".into(), "tsFunc".into())]
+        );
     }
 
     fn open(dir: &tempfile::TempDir) -> CodeMapService {
@@ -418,6 +658,25 @@ mod tests {
             .find(|s| s.qualified_name == qualified)
             .unwrap()
             .id
+    }
+
+    #[test]
+    fn non_rust_call_edges_resolve_in_the_service() {
+        languages::test_support::ensure("typescript");
+        languages::test_support::ensure("python");
+        for (file, source, caller_qn, target_qn) in [
+            ("src/a.ts", "class C { method() { this.helper(); } helper() {} }", "C::method", "C::helper"),
+            ("src/a.py", "class C:\n    def method(self):\n        self.helper()\n    def helper(self):\n        pass\n", "C::method", "C::helper"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write(&dir, file, source);
+            let mut svc = open(&dir);
+            svc.index_workspace(&|_| {}).unwrap();
+            let target = find(&svc, target_qn);
+            let callees = svc.callees_of(&find(&svc, caller_qn)).unwrap();
+            assert_eq!(callees.first().map(|l| (l.exact, l.symbol.id.as_str())), Some((true, target.as_str())));
+            assert!(svc.callers_of(&target).unwrap().iter().any(|l| l.symbol.qualified_name == caller_qn));
+        }
     }
 
     #[test]
@@ -441,7 +700,7 @@ mod tests {
 
         let mut svc = open(&dir);
         let stats = svc.index_workspace(&|_| {}).unwrap();
-        assert_eq!((stats.scanned, stats.symbols), (4, 3));
+        assert_eq!((stats.scanned, stats.symbols), (4, 4));
         assert!(svc.search("nope", 10).unwrap().is_empty());
 
         let TreeNode::Folder { children, .. } = svc.tree().unwrap() else {
@@ -467,7 +726,7 @@ mod tests {
                 "dir:src",
                 "dir:styles",
                 "file:a.rs:rust:2",
-                "file:app.ts:other:0"
+                "file:app.ts:typescript:1"
             ]
         );
     }

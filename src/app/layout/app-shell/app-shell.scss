@@ -21,7 +21,7 @@
 
 .title-bar {
   display: grid;
-  grid-template-columns: 1fr minmax(0, 460px) 1fr;
+  grid-template-columns: 1fr minmax(0, 520px) 1fr;
   align-items: center;
   flex: none;
   height: var(--titlebar-height);
@@ -43,6 +43,11 @@
 }
 .title-bar__end {
   justify-content: flex-end;
+  .btn-group{
+    display: flex;
+    flex-direction: row;
+    gap: var(--space-6);
+  }
 }
 
 .title-bar__menu {
@@ -55,8 +60,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.title-bar__middle {
+  display: flex;
+  flex-direction: row;
+  gap: var(--space-4);
+  .main-btn {
+    width: 32px;
+    padding: auto;
+  }
+}
 
 .title-bar__search {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -76,7 +91,8 @@
 }
 
 .chat-actions {
-  margin-right: var(--space-10);
+  height: 26px;
+  margin-right: var(--space-6);
   button {
     background-color: var(--color-surface-raised);
   }
@@ -87,7 +103,8 @@
   align-items: center;
   justify-content: center;
   min-width: 28px;
-  padding-inline: var(--space-6);
+  padding: var(--space-4) var(--space-2) !important;
+  // padding-inline: var(--space-2);
 }
 
 // Knobs of the settings icon punch through the lines: they match the bar's surface.
@@ -110,6 +127,20 @@
   &:hover {
     background: var(--color-surface-hover);
     color: var(--color-text-primary);
+  }
+}
+.highlight-dirty {
+  color: var(--color-text-primary);
+  background-color: color-mix(in srgb, var(--color-status-running) 20%, transparent);
+  &:hover {
+    color: var(--color-text-primary) !important;
+    background-color: color-mix(in srgb, var(--color-status-running) 30%, transparent);
+  }
+  &.is-active {
+    background-color: color-mix(in srgb, var(--hue-orange) 50%, transparent);
+    &:hover {
+      background-color: color-mix(in srgb, var(--hue-orange) 50%, transparent);
+    }
   }
 }
 

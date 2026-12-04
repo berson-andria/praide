@@ -85,6 +85,38 @@
           />
         </div>
       }
+      @if (layoutService.isToolkitActive('Log')) {
+        <div class="bar">
+          <select class="select" aria-label="Output channel" (change)="onChannel($event)">
+            @for (c of channels; track c.id) {
+              <option [value]="c.id" [selected]="c.id === output.active()">{{ c.label }}</option>
+            }
+          </select>
+          <select
+            class="select level"
+            aria-label="Minimum level"
+            title="Show this level and above"
+            (change)="onLevel($event)"
+          >
+            @for (l of levels; track l) {
+              <option [value]="l" [selected]="l === output.minLevel()">{{ l }}</option>
+            }
+          </select>
+          <span class="spacer"></span>
+          <button
+            type="button"
+            class="btn"
+            title="Lock scrolling"
+            [attr.aria-pressed]="locked()"
+            (click)="locked.set(!locked())"
+          >
+            Lock
+          </button>
+          <button type="button" class="btn" title="Clear this channel" (click)="onClear()">
+            Clear
+          </button>
+        </div>
+      }
     }
     <button class="icon-btn" style="margin-left: 2em" (click)="layoutService.toggleBottomPanel()">
       <ng-icon name="lucideMinus" />
@@ -94,15 +126,6 @@
 @switch (layoutService.activeToolkit()) {
   @case ('Terminal') {
     <app-terminal />
-    <!-- @if (tooling.terminalError(); as error) {
-      @if (terminals.sessions().length === 0) {
-        <div class="error" role="alert">
-          <p>Could not start a shell.</p>
-          <code>{{ error }}</code>
-          <button type="button" (click)="tooling.newTerminal()">Retry</button>
-        </div>
-      }
-    } -->
   }
   @case ('Git') {
     <git-graph [query]="query()" [scope]="scope()"></git-graph>
@@ -111,6 +134,6 @@
     <app-problems [filter]="filterProblems()"></app-problems>
   }
   @case ('Log') {
-    <app-output></app-output>
+    <app-output [locked]="locked()"></app-output>
   }
 }

@@ -1,9 +1,16 @@
+pub mod askpass;
+pub mod census;
 pub mod codemap;
 pub mod fs;
+pub mod git;
+pub mod lsp;
 pub mod models;
 pub mod note_service;
 pub mod project;
+pub mod project_focus;
+pub mod project_lock;
 pub mod proposal_service;
+pub mod pty;
 pub mod runs;
 pub mod service_error;
 pub mod session_history;

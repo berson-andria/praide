@@ -1,0 +1,62 @@
+<div class="bar">
+  <span class="note">Servers are found on the PATH Praide started with.</span>
+  <button type="button" class="link" [disabled]="checking()" (click)="recheck()">
+    {{ checking() ? 'Checking…' : 'Refresh' }}
+    <!-- <ng-icon name="lucideRotateCcw" /> -->
+  </button>
+</div>
+
+@for (card of cards(); track card.id) {
+  <fieldset class="card">
+    <legend class="card__title">{{ card.label }}</legend>
+
+    @if (card.servers.length > 1) {
+      <label class="choice">
+        <input
+          type="radio"
+          [name]="'lsp-' + card.id"
+          [checked]="choice(card) === 'auto'"
+          (change)="choose(card, 'auto')"
+        />
+        <span class="server__text">
+          <span class="server__name">Automatic</span>
+          <span class="status">use the first installed server</span>
+        </span>
+      </label>
+    }
+
+    @for (s of card.servers; track s.id) {
+      <div class="server">
+        @if (card.servers.length > 1) {
+          <input
+            type="radio"
+            [name]="'lsp-' + card.id"
+            [checked]="choice(card) === s.id"
+            [attr.aria-label]="'Use ' + s.name + ' for ' + card.label"
+            (change)="choose(card, s.id)"
+          />
+        }
+        <div class="server__text">
+          <span class="server__name">{{ s.name }}</span>
+          @if (card.active === s.id) {
+            <span class="badge">In use</span>
+          }
+          <span class="status" [attr.data-state]="s.availability.state">{{ statusLabel(s) }}</span>
+          @if (s.availability.state !== 'available') {
+            <code class="hint">{{ s.installHint }}</code>
+          }
+        </div>
+        <label class="enabled">
+          <input
+            type="checkbox"
+            [checked]="!isDisabled(s.id)"
+            (change)="setEnabled(s.id, $any($event.target).checked)"
+          />
+          Enabled
+        </label>
+      </div>
+    }
+  </fieldset>
+} @empty {
+  <p class="note">No language servers are registered.</p>
+}

@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { DialogService } from '../dialog/dialog.service';
 import { MissingLanguageDialogData } from './missing-language-dialog';
 
-export type SymbolKind = 'function' | 'method' | 'struct' | 'enum' | 'trait';
+export type SymbolKind = 'function' | 'method' | 'struct' | 'enum' | 'trait' | 'class' | 'interface' | 'type';
 
 export interface CodeSymbol {
   id: string;

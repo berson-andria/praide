@@ -1,4 +1,5 @@
 pub mod askpass;
+pub mod census;
 pub mod codemap;
 pub mod diagnostics;
 pub mod fs;

@@ -1,10 +1,16 @@
 import { Injectable, computed, effect, inject, untracked } from '@angular/core';
 
-import { LspMonitor } from './lsp-monitor.service';
 import { NodeStore } from '../../store/node.store';
 import { DiagnosticsService, ProblemInput, Severity } from '../diagnostics.service';
 import { OutputService } from '../../../feature/output/output.service';
-import type { ServerStatus } from './lsp-monitor.service';
+import {
+  LifecycleEvent,
+  LogLevel as LspLogLevel,
+  LspMonitor,
+  ServerLogLine,
+  ServerStatus,
+} from './lsp-monitor.service';
+import type { OutputLevel } from '../../../feature/output/output.model';
 
 /**
  * LSP positions: raw LSP is 0-based, the editor (Monaco) is 1-based.
@@ -55,7 +61,8 @@ export class LspBridgeService {
       .join('\n'),
   );
 
-  private lastEvent: unknown;
+  private lastEvent?: LifecycleEvent;
+  private readonly lastLog = new Map<string, ServerLogLine>();
 
   constructor() {
     // Channels are static; no output.show() call needed here.
@@ -82,29 +89,30 @@ export class LspBridgeService {
       untracked(() => this.diagnostics.syncOwners(OWNER_PREFIX, entries));
     });
 
-    // 2. Lifecycle events -> Output channel 'lsp'.
-    // Appends every new event; level is 'error' for failed/crashed, otherwise 'info'.
+    // 2. Lifecycle events -> Output, stamped with the event's own time.
     effect(() => {
       const events = this.lsp.events();
-
-      let from = 0;
-      if (this.lastEvent !== undefined) {
-        const at = (events as readonly unknown[]).lastIndexOf(this.lastEvent);
-        // not found = the log was reset or rotated: only take the newest instead of replaying everything
-        from = at >= 0 ? at + 1 : Math.max(0, events.length - 1);
-      }
-      const fresh = events.slice(from);
+      const fresh = takeNew(events, this.lastEvent);
       if (fresh.length === 0) return;
       this.lastEvent = events.at(-1);
-
       untracked(() => {
         for (const e of fresh) {
-          const level = isErrorStatus(e.status) ? 'error' : 'info';
-          this.output.append(
-            'lsp',
-            level,
-            `${e.serverId}  →  ${e.status}${e.message ? `: ${e.message}` : ''}`,
-          );
+          const text = `${e.serverId} → ${e.status}${e.message ? `: ${e.message}` : ''}`;
+          this.output.append('lsp', lifecycleLevel(e.status), text, e.time);
+        }
+      });
+    });
+
+    // 3. Server stderr and window/logMessage -> Output (the monitor already collects them).
+    effect(() => {
+      const logs = this.lsp.logs();
+      untracked(() => {
+        for (const [id, lines] of Object.entries(logs)) {
+          const fresh = takeNew(lines, this.lastLog.get(id));
+          const last = lines.at(-1);
+          if (last) this.lastLog.set(id, last);
+          for (const l of fresh)
+            this.output.append('lsp', serverLogLevel(l.level), `${id}: ${l.text}`, l.time);
         }
       });
     });
@@ -117,8 +125,27 @@ export class LspBridgeService {
 }
 
 // ----------------------------------------------------------------------------- mapping helpers
-function isErrorStatus(status: ServerStatus): boolean {
-  return status === 'failed' || status === 'crashed';
+/** Entries newer than `cursor`. A cursor that is gone means the buffer rotated or the server restarted: all of it is new. */
+function takeNew<T>(list: readonly T[], cursor: T | undefined): T[] {
+  const at = cursor === undefined ? -1 : list.lastIndexOf(cursor);
+  return list.slice(at + 1);
+}
+
+function lifecycleLevel(status: ServerStatus): OutputLevel {
+  return status === 'failed' || status === 'crashed' ? 'error' : 'info';
+}
+
+function serverLogLevel(level: LspLogLevel): OutputLevel {
+  switch (level) {
+    case 'error':
+      return 'error';
+    case 'warning':
+      return 'warn';
+    case 'log':
+      return 'debug';
+    default:
+      return 'info'; // stderr and info: servers print routine output on stderr
+  }
 }
 
 function toSeverity(raw: unknown): Severity {

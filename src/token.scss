@@ -1,18 +1,3 @@
-/* ==========================================================================
-   Praide: design tokens (common variables), neutral cool-grey base (matches icon)
-   Source: "Praide token sheet" (Tokens / TokensLight) + values observed in screens.
-
-   Theming: dark is the default. Light is applied with
-     <html data-theme="light">
-   Components only reference these variables, never raw hex.
-
-   Legend:
-     [sheet]       on the token sheet
-     [screens]     not on the sheet, used by the screens
-     [derived]     light value derived by diffing Main/MainLight, Review/ReviewLight
-     [PROVISIONAL] no design exists, placeholder: needs a decision
-   ========================================================================== */
-
 :root {
   color-scheme: dark;
 

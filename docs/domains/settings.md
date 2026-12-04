@@ -27,7 +27,7 @@ by `model:<id>`; they are not JSON settings
 |---|---|
 | No settings Rust type or service struct exists. | `SettingDef`: `key`, `type`, `default`, `scope`, `section`, `label`, `description`, `options?`, `status`, `subsection?` [settings.registry.ts:12](../../src/app/feature/setting/settings.registry.ts#L12). |
 | No general Rust settings type; `models::Registry` reads user settings for runs. | `SettingValue = boolean \| number \| string \| string[] \| Record<string, unknown>` and `StoredValues = Record<string, SettingValue>` [settings.registry.ts:9](../../src/app/feature/setting/settings.registry.ts#L9), [settings.service.ts:16](../../src/app/feature/setting/settings.service.ts#L16). |
-| Rust `services/models::ModelEntry` and `Registry`. | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `baseUrl`, `modelName`, `apiKeyRef` [model-entry.model.ts:1](../../src/app/feature/setting/model-setting/model-entry.model.ts#L1). |
+| `services/models::ModelEntry`: `id`, `type` (`api` or `local`), optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` (`src-tauri/src/services/models/mod.rs:22-39,76-90`). | `ModelEntry`: `id`, `type: 'api'`, optional `contextLimit`, `provider`, `baseUrl`, `modelName`, `apiKeyRef` [model-entry.model.ts:1](../../src/app/feature/setting/model-setting/model-entry.model.ts#L1). | Rust accepts `local` registry entries, but Angular `parseModels` and the settings form currently keep/write only `api` entries (`models-settings.ts:217-246`). |
 
 `models.registry` is a string setting whose JSON payload is an array of
 `ModelEntry`; `models.defaultModel` is a string setting
@@ -36,18 +36,32 @@ by `model:<id>`; they are not JSON settings
 The Rust model command accepts scalar camelCase arguments and is not passed a
 `ModelEntry` [models.rs:9](../../src-tauri/src/commands/models.rs#L9).
 
+**Local model configuration decision:** configure a local model with the local
+server's API-compatible endpoint in `baseUrl`, so local and hosted providers
+use the same inference request path. The Rust broker requires `baseUrl` and
+sends chat-completion requests through its OpenAI-compatible client
+(`src-tauri/src/services/models/mod.rs:286-340`). The current Angular settings
+form does not yet load or save `type: 'local'` entries
+(`src/app/feature/setting/model-setting/models-settings.ts:217-246`).
+
 Relevant registry status:
 
 | Key | Status in `settings.registry.ts` |
 |---|---|
 | `models.registry`, `models.defaultModel` | Active, user scope |
 | `models.modelPerSkill` | Planned, user scope |
-| `agents.pythonPath`, `agents.lazyStart`, `agents.defaultWorkflowEnabled` | Planned |
+| `agents.defaultWorkflowEnabled` | Planned, `both` scopes |
+| `codemap.autoUpdateOnSave`, `codemap.ignorePatterns`, `codemap.summaryModel`, `codemap.contextDepth` | Planned, workspace scope |
+| `tasks.checkCommands` | Planned, workspace scope |
 | `diagnostics.logLevel` | Active, user scope |
 | `diagnostics.traceModelCalls` | Planned, user scope |
+| `lsp.disabledServers` | Active, `both` scopes, string list: ids of language servers to turn off |
+| `lsp.preferredServers` | Active, `both` scopes, string list: ids of language servers to try first, in order |
+| `lsp.dontAskLanguages` | Active, `user` scope, string list: languages for which Praide does not offer to install a language server |
 
 No trust setting is defined in the current registry. The planned settings above
-are not runtime controls yet.
+are not runtime controls yet. `agents.pythonPath` and `agents.lazyStart` are not
+registry keys.
 
 ## 3. Rust
 
@@ -119,15 +133,21 @@ No store implementation is used: `setting.store.ts` is empty and no
 
 ### Agents workflow settings
 
-The existing Agents section includes project and bundled workflow status,
-warnings, trust state, create/open actions, and remembered-choice controls.
-Global workflow management is disabled as “Coming soon”. The UI uses
+The Agents section shows local, global, and bundled workflow status; local and
+bundled warnings; local trust state; and source-use controls when available.
+Local workflow creation and entry opening are available, with remembered-choice
+controls when the project workflow has no entry. Global creation is disabled
+with a “Coming soon” label; the screen still exposes global status and a Use
+action when that source is eligible. The UI uses
 `WorkflowService` for status, creation, choices and trust; template source is
 loaded on expansion through `WorkApiService.workflowTemplateGet()` and cached
-by id in a signal. Template source is interpolated as plain text. The user can
-copy a template with the clipboard API; failure is displayed inline.
+by id in a signal. Template source is shown through `MarkdownView` with Python
+as the code language. The user can copy a template with the clipboard API;
+failure is displayed inline
+(`src/app/feature/setting/workflow-settings/workflow-settings.html:1-170`,
+`src/app/feature/setting/workflow-settings/workflow-settings.ts:27-110`).
 
-## Diagnostics
+### Diagnostics
 
 The diagnostics/log-level setting belongs to the diagnostics domain, even though
 its value is owned and persisted by Angular settings.
@@ -146,6 +166,16 @@ its value is owned and persisted by Angular settings.
 `invoke('set_log_level', { level })` -> Rust `set_log_level` maps the string to
 `LevelFilter`; errors are caught and logged in Angular
 [settings-runtime.service.ts:34](../../src/app/core/services/settings-runtime.service.ts#L34).
+
+### Languages & LSP settings
+
+Language servers are defined by Rust's `servers.json`, not by settings, so there are no per-server keys: only
+`lsp.disabledServers`, `lsp.preferredServers` and `lsp.dontAskLanguages`, which hold server ids and language
+ids. `settings.html` renders `<app-lsp-settings />` at the top of the languages group, above the three raw rows.
+It shows the languages found in the open folder (plus any the user already changed), with a "Show all
+languages" switch, and per language the candidate servers, their status, Install, Cancel and Uninstall, a
+choice of server, an Enabled checkbox and an "Offer to install" checkbox. It writes at user scope. See the
+[LSP domain](./lsp.md).
 
 ## 5. Flows
 
@@ -177,16 +207,7 @@ commands and `model_test_local`/`fetch()` -> update `models.registry` through
 
 ## 6. Gaps
 
-- Rust's settings access remains read-only and limited to the user model
-  registry; workspace settings are not merged into run model configuration.
 - `setting.store.ts` exists as an empty file and is unused.
-- There is no settings Tauri event; Angular does not need an event listener
-  because it writes and owns both signal state and files.
-- Model registry JSON is parsed in the component; registry schema validation
-  is not a Rust/type-safe service boundary [models-settings.ts:290](../../src/app/feature/setting/model-setting/models-settings.ts#L290).
-- `npm run docs:check` and all runtime tests are needed to verify documentation
-  and behavior; end-to-end secret/keychain behavior is `unverified`.
-
 ## 7. Logic in the wrong layer
 
 | Path:line | Finding |

@@ -30,6 +30,7 @@ import { CommitMode } from '../../client/commit.pipeline';
 import { GitStash } from '../../parser/log.parser';
 import { Stash } from '../stash/stash';
 import { AutoExpandDirective } from '../../../../shared/directives/auto-expand';
+import { TabStore } from '../../../../core/store/tab.store';
 
 @Component({
   selector: 'git-changes',
@@ -61,6 +62,7 @@ export class GitChanges {
   protected readonly nodeStore = inject(NodeStore);
   private readonly gitDiff = inject(GitDiffService);
   protected editorCommand = inject(EditorCommands);
+  protected tabStore = inject(TabStore);
 
   protected readonly focusSection = signal<'changes' | 'stash' | null>('changes');
 
@@ -165,7 +167,10 @@ export class GitChanges {
   }
 
   async commitAndPush() {
-    if (await this.commitAndClear('staged')) await this.gitClient;
+    if (await this.commitAndClear('staged')) {
+      await this.gitClient.commit('all');
+      await this.gitClient.push();
+    }
   }
 
   async commitAndSync() {
@@ -201,10 +206,10 @@ export class GitChanges {
   }
 
   /** A click on a row shows what changed. Untracked and conflicted files have nothing to compare, so they just open. */
-  async openDiff(file: GitUiFile) {
+  async openDiff(file: GitUiFile, preview: boolean = true, focus: boolean = false) {
     const mode = !file.source.unstaged ? 'staged' : 'unstaged';
     try {
-      await this.gitDiff.openChange(file.source, mode);
+      await this.gitDiff.openChange(file.source, mode, { preview, focus });
     } catch (error) {
       // this.notice.set({ kind: 'error', text: `Could not open ${file.path}.` });
     }

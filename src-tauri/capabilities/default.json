@@ -58,6 +58,8 @@
     },
     "opener:default",
     "opener:allow-default-urls",
-    "log:default"
+    "log:default",
+    "process:default",
+    "updater:default"
   ]
 }

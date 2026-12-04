@@ -2,12 +2,16 @@
   @if (filePath().length > 0) {
     <div class="path">
       @for (p of filePath(); track $index) {
-        <span style="display: flex; align-items: center">
-          @if ($last; as tab) {
-            <file-icon [name]="name()" [type]="'file'" />
+        @if ($last; as tab) {
+            <span style="display: flex; align-items: center">
+                <file-icon [name]="name()" [type]="'file'" /> {{ p }}
+            </span>
+          }@else{
+            <span style="display: flex; align-items: center">
+                {{ p }} > 
+            </span>
           }
-          {{ p }} >
-        </span>
+
       }
     </div>
   }

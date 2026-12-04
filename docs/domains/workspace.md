@@ -23,6 +23,8 @@ last-opened timestamp for at most ten entries, plus the one last-project marker.
 `launch_args` is process input only (`--folder`, `--new-window`) and is not
 stored in history. It deliberately provides no privacy boundary, path
 redaction, secret handling, cloud sync, or cross-device backup.
+Project locks and their advisory holder sidecars live under
+`<app-data>/locks/` and are scoped to the canonical project path.
 
 ## 2. Data shapes
 
@@ -46,6 +48,8 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 |---|---|---|
 | `ProjectState::open` | Validate and canonicalize directory, install task/note/proposal services, recover interrupted work. | `Validation`, `Io` (`src-tauri/src/services/project.rs:133-180`). |
 | `ProjectState::close` | Clear the held project state. | `Io` (`src-tauri/src/services/project.rs:228-234`). |
+| `project_lock::acquire/read_holder` | Hold one OS file lock per canonical project path under app-data `locks/`; JSON holder metadata is advisory. Opening an already-held path returns `AlreadyOpen`. | `AlreadyOpen`, `Io` (`src-tauri/src/services/project_lock.rs:82-115`). |
+| `project_lock::probe` / `project_focus::request_focus` | Probe shared project locks and signal an existing holder through an atomic `.focus` request acknowledged by its listener. | `FocusOutcome` (`src-tauri/src/services/project_lock.rs:34-52`, `src-tauri/src/services/project_focus.rs:30-78,102-126`). |
 | `ProjectState::root_path/services` | Read current root or require an open project. | `Io`, `NoProject` (`src-tauri/src/services/project.rs:213-227`). |
 | `session_history::record_open` | Record canonical path, timestamp, name, merge concurrent writes, and cap history. | `io::Result` (`src-tauri/src/services/session_history.rs:101-119`). |
 | `session_history::snapshot/remove_project/clear_projects/clear_last_project` | Build missing-aware snapshot or mutate history. | `io::Result` (`src-tauri/src/services/session_history.rs:76-99`, `src-tauri/src/services/session_history.rs:121-139`). |
@@ -62,15 +66,28 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 | `project_history` | — | `ProjectHistorySnapshot` |
 | `project_history_remove` | `path` | `void` |
 | `project_history_clear` | — | `void` |
+| `project_focus_existing` | `path` | `"focused" | "notHeld" | "unresponsive"` |
+| `project_open_elsewhere` | `path` | `boolean` |
 
-Registered in `src-tauri/src/lib.rs:79-85`; implementations and args are in
-`src-tauri/src/commands/project.rs:23-142`.
+Registered in `src-tauri/src/lib.rs:120-128`; implementations and args are in
+`src-tauri/src/commands/project.rs:17-207`.
 
-The app deliberately does not use `tauri-plugin-single-instance`. A new window
-must start the current executable as a separate OS process. Windows spawning
-uses detached-process behavior; Unix spawning detaches the standard streams.
-Rust project state, watchers, codemap state, and run state are therefore still
-owned once per process.
+At app setup, `ProjectState` uses `<app-data>/locks/`; it holds one OS lock for
+the canonical project path while that project is open. A competing open returns
+`AlreadyOpen` before installing services or recovering interrupted work
+(`src-tauri/src/lib.rs:34-40`,
+`src-tauri/src/services/project.rs:254-305`,
+`src-tauri/src/services/project_lock.rs:82-108`). Focus coordination uses a
+nonce-bearing `.focus` request file, not a socket; there is no listening port
+or new crate. The holder removes the request after focusing its window
+(`src-tauri/src/services/project_focus.rs:30-78,102-126`).
+
+The app does not use `tauri-plugin-single-instance`. `window_new` starts the
+current executable as a separate OS process with `--new-window` and the
+optional `--folder` (`src-tauri/src/commands/project.rs:97-117`). Windows
+spawning uses detached-process behavior; Unix spawning detaches the standard
+streams. `ProjectState`, watchers, codemap state, and run state remain
+process-local (`src-tauri/src/lib.rs:24-32,68-79`).
 
 ### Events
 
@@ -81,19 +98,33 @@ the Angular event subscription and refresh (`src/app/core/services/tauri/work-sy
 
 ## 4. Angular
 
-`WorkApiService.projectOpen/projectClose/launchArgs/windowNew/projectHistory*`
-wrap the seven project commands and normalize object vs string rejections
+`WorkApiService.projectOpen/projectOpenElsewhere/projectFocusExisting/projectClose/launchArgs/windowNew/projectHistory*`
+wrap project commands and normalize object vs string rejections
 (`src/app/core/services/tauri/work-api.service.ts:41-53`,
 `src/app/core/services/tauri/work-api.service.ts:72-91`).
 
+`EditorCommands.openProject` checks/focuses a holder before preparing a
+workspace switch, closing tabs, or loading the requested folder;
+`ProjectHistoryService.openInNewWindow` similarly checks the current folder and
+holder before spawning (`src/app/feature/editor/editor.commands.ts:325-344`,
+`src/app/core/services/project-claim.service.ts:15-19`,
+`src/app/shared/models/project-claim.model.ts:20-35,50-59`,
+`src/app/core/services/project-history.service.ts:50-59`).
+
 Stores/signals:
 
-- `ProjectHistoryService.history()` exposes the snapshot.
+- `ProjectHistoryService.history()` exposes the frontend snapshot. On refresh,
+  it filters entries marked `missing` from `projects` and preserves
+  `lastProject` (`src/app/core/services/project-history.service.ts:14-21`).
 - `NodeStore` owns `rootPath`, folder nodes, loading state
   (`src/app/core/store/node.store.ts:161-184`).
-- `TabStore` owns open tabs and restore/focus state
-  (`src/app/core/services/workspace-state.service.ts:25-31`,
-  `src/app/core/services/workspace-state.service.ts:91-125`).
+- `TabStore` owns open tabs, preview state, and restore/focus state;
+  `WorkspaceStateService` serializes only `persistableTabs()` and
+  `persistableFocusHistory()`, explicitly excluding the active preview tab
+  (`previewTabId`) and its `diffTabs` request entry from `.praide/cache/workspace.json`
+  (`src/app/core/services/workspace-state.service.ts:53-66`,
+  `src/app/core/services/workspace-state.service.ts:288-295`,
+  `src/app/core/store/tab.store.ts:85-86`).
 - `TaskStore` and `NoteStore` are caches cleared/refilled during workspace open
   (`src/app/core/services/tauri/work-sync.service.ts:85-115`).
 
@@ -107,14 +138,17 @@ Stores/signals:
 ## 5. Flows
 
 **Startup:** app calls `ProjectStartupService.initialize`; it fetches
-`launch_args` and `project_history` together, chooses explicit folder, otherwise
-last project unless `newWindow`, checks existence, loads the node folder, then
+`launch_args` and `project_history` together. For `--folder`, it probes
+ownership and requests focus from an existing holder; successful focus exits
+this process, while an unresponsive holder leaves startup empty with a notice.
+Without `--folder`, an ordinary process quietly skips a saved folder held
+elsewhere; `--new-window` starts empty. It checks existence, loads the node folder, then
 waits/restores workspace state (`src/app/core/services/project-startup.service.ts:23-48`,
-`src/app/shared/models/project-startup.model.ts:3-12`). The exact path is:
+`src/app/shared/models/project-startup.model.ts:3-27`). The exact path is:
 UI/init -> API -> Rust commands -> `ProjectState` -> refresh.
-The startup rule is launch folder, then saved last project for an ordinary
-process, then no folder. A missing launch folder or missing saved folder starts
-empty without an error.
+The startup rule is launch folder (focus holder and exit if held), then saved
+last project unless held elsewhere, then empty for `--new-window` or a missing
+folder. Missing folders start empty without an error.
 
 **Subscribe/open/refresh:** `WorkSyncService` subscribes to work events in its
 constructor, observes `NodeStore.rootPath`, then clears caches and awaits event
@@ -123,10 +157,48 @@ folder, refreshes history, awaits task/note refresh, and starts proposal/run/
 workflow refreshes concurrently (`src/app/core/services/tauri/work-sync.service.ts:50-68`,
 `src/app/core/services/tauri/work-sync.service.ts:85-115`).
 
-**Open via UI:** component/service calls `EditorCommands.openProject`;
-save current state, close tabs, load folder, restore workspace state
+**Open via UI:** component/service calls `EditorCommands.openProject`; first it
+probes ownership and asks a holder to focus. A focused or unresponsive holder
+leaves current tabs and project untouched. For an unheld folder it saves current
+state, closes tabs, loads folder, restores workspace state
 (`src/app/feature/editor/editor.commands.ts:294-310`). Node root change triggers
-`WorkSyncService` to subscribe/close/open/refresh.
+`WorkSyncService` to subscribe/close/open/refresh. If Rust open loses a race and
+returns `AlreadyOpen`, Angular closes tabs without saving the rejected
+workspace state, closes the requested folder, clears project caches, shows a
+notice, and does not retry. Workspace state writes and restores are guarded by
+the currently open root. The prior workspace state was saved before its tabs
+closed, so reopening that project can restore it; its visible tabs are closed
+in this race path.
+
+**New window:** `ProjectHistoryService.openInNewWindow` does not spawn when the
+folder is already this window's project or an existing holder is focused or
+unresponsive. A permitted spawn receives the folder; startup repeats the
+ownership check to cover the race (`src/app/core/services/project-history.service.ts:50-59`,
+`src-tauri/src/commands/project.rs:97-117`,
+`src/app/core/services/project-startup.service.ts:25-60`).
+
+Rust locks the canonical project path for the lifetime of `ProjectState`.
+Opening the same path in another process returns `AlreadyOpen` before service
+installation or interrupted-work recovery. A refused project switch preserves
+the currently open project and its lock. Holder JSON is best-effort advisory
+metadata; the OS lock file itself is never deleted. Run cancellation and
+history recording occur only after the requested project opens successfully
+(`src-tauri/src/services/project.rs:254-343`,
+`src-tauri/src/commands/project.rs:120-148`).
+
+### Focus request
+
+An existing window can be asked to focus through `<app-data>/locks/<key>.focus`.
+The requester first probes the OS lock; a free project produces no request.
+When held, it briefly grants foreground permission on Windows when holder PID
+metadata is available, then atomically writes a nonce-bearing request. The
+holder polls only its current project's request, focuses its recorded window,
+and deletes the request as acknowledgment. Requests older than ten seconds or
+with invalid content are discarded
+(`src-tauri/src/commands/project.rs:17-34,57-65`,
+`src-tauri/src/services/project_focus.rs:30-78,102-126`,
+`src-tauri/src/lib.rs:41-68`). If a project switch kills a script, X's lock
+is released at the swap while that killed script may still be exiting.
 
 **Close:** UI saves/restores state first, closes tabs, then `NodeStore.closeFolder`;
 root change calls `project_close`, which cancels active runs and clears the last
@@ -134,7 +206,9 @@ project marker (`src/app/feature/editor/editor.commands.ts:312-320`,
 `src-tauri/src/commands/project.rs:95-121`).
 
 **History:** open success calls `session_history::record_open`, history refresh
-reads app-data snapshot; remove/clear mutate and refresh
+reads the app-data snapshot; `ProjectHistoryService.refresh` filters missing
+entries from the frontend `projects` list while retaining `lastProject`;
+remove/clear mutate and refresh
 (`src-tauri/src/commands/project.rs:63-72`,
 `src-tauri/src/commands/project.rs:124-142`,
 `src/app/core/services/project-history.service.ts:14-35`).
@@ -145,37 +219,14 @@ Window close and process quit mutate no history.
 
 ## 6. Gaps
 
-- The Rust `ProjectState` does not emit `project:reloaded` on open/close;
-  Angular coordinates refresh (`src-tauri/src/services/project.rs:133-180`,
-  `src/app/core/services/tauri/work-sync.service.ts:93-115`).
 - `project_open`/close history behavior and run cancellation are in command
   implementations rather than a separate project service
   (`src-tauri/src/commands/project.rs:63-121`).
-- Listed missing folders remain in history with `missing: true`; they are not
-  deleted automatically and can be opened only after existence is restored
-  (`src-tauri/src/services/session_history.rs:90-99`,
-  `src/app/shared/models/project-startup.model.ts:3-12`).
-- History is capped at 10 newest entries and is stored in
-  `<app-data>/last-session.json` with a `<app-data>/last-session.lock`
-  (`src-tauri/src/services/session_history.rs:9-12`,
-  `src-tauri/src/services/session_history.rs:42-54`,
-  `src-tauri/src/services/session_history.rs:119-139`).
-- Corrupt or schema-v2 history is treated as empty; behavior of concurrent
-  stale writes is lock/merge-based and tested
-  (`src-tauri/src/services/session_history.rs:61-74`,
-  `src-tauri/src/services/session_history.rs:147-156`,
-  `src-tauri/src/services/session_history.rs:215-260`).
-- `launch_args` reads process args `--folder` and `--new-window`; it returns
-  `{ folder, newWindow }`, and `ProjectStartupService` is its caller
-  (`src-tauri/src/commands/project.rs:23-36`,
-  `src/app/core/services/project-startup.service.ts:23-27`).
-- No cross-process same-project lock is implemented. Two processes may therefore
-  open the same folder and run workflows concurrently; `ProjectState`, watchers,
-  codemap state, and run state remain process-local by decision.
-- Cross-process end-to-end smoke coverage for launch arguments, quit/relaunch,
-  missing folders, and nearly simultaneous history writes is not recorded in
-  the workspace tests. Rust and startup pure-function tests cover the merge
-  and selection rules, but do not prove actual OS-process behavior.
+- Foreground restrictions around focus remain unverified.
+- Two-process lock, focus, and refusal behavior remain unverified.
+- A brief visible-window flash while a focused `--folder` launch exits remains
+  unverified.
+- `project_lock::probe` leaves an empty `<key>.lock` file when a path is unheld; this is accepted.
 - Project history and launch arguments have no encryption, privacy/redaction
   guarantee, opt-out/retention UI beyond clearing, or sync/backup behavior.
 
@@ -190,7 +241,8 @@ Window close and process quit mutate no history.
 
 Do not move session history into workspace files or git-tracked project data.
 Do not merge stale in-memory copies; every history write must re-read app data
-and merge under the history lock. Do not silently delete missing entries or
-change history during window close/quit. Preserve launch-folder precedence,
+and merge under the history lock. Do not silently delete missing records from
+Rust history or change history during window close/quit. The frontend may filter
+missing entries from its history list while preserving `lastProject`. Preserve launch-folder precedence,
 new-window empty startup, canonical-path deduplication, the ten-entry cap,
 atomic writes, and the conditional close-folder rule.

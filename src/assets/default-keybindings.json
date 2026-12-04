@@ -7,6 +7,8 @@
   { "key": "mod+w", "command": "tab.close" },
   { "key": "mod+tab", "command": "tab.next" },
   { "key": "mod+shift+tab", "command": "tab.previous" },
+  { "key": "alt+left", "command": "navigation.back" },
+  { "key": "alt+right", "command": "navigation.forward" },
 
   { "key": "mod+j", "command": "view.toggleBottomPanel" },
 

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::codemap::{CallRef, Extracted, Symbol};
 
 /// Bump when the saved shape changes: old files are then ignored and rebuilt.
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -372,6 +372,47 @@ mod tests {
     }
 
     #[test]
+    fn stores_new_symbol_kinds() {
+        let mut store = Store::in_memory();
+        let kinds = [
+            crate::types::codemap::SymbolKind::Class,
+            crate::types::codemap::SymbolKind::Interface,
+            crate::types::codemap::SymbolKind::Type,
+        ];
+        let symbols = kinds
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| Symbol {
+                id: format!("a.rs::S{i}::{}", kind.as_str()),
+                file: "a.rs".into(),
+                kind,
+                name: format!("S{i}"),
+                qualified_name: format!("S{i}"),
+                signature: String::new(),
+                start_byte: i,
+                end_byte: i + 1,
+                start_line: i + 1,
+                end_line: i + 1,
+                parent: None,
+                body_hash: format!("h{i}"),
+                summary: None,
+                summary_hash: None,
+            })
+            .collect();
+        store
+            .replace_file(
+                &rec("a.rs", "h"),
+                &Extracted {
+                    symbols,
+                    calls: vec![],
+                },
+            )
+            .unwrap();
+        let round_trip = store.symbols_for_file("a.rs").unwrap();
+        assert_eq!(round_trip.iter().map(|s| s.kind).collect::<Vec<_>>(), kinds);
+    }
+
+    #[test]
     fn summary_is_kept_when_unchanged_stale_when_edited() {
         let mut store = Store::in_memory();
         store
@@ -456,6 +497,16 @@ mod tests {
         assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
         fs::write(&path, r#"{"version":999,"files":[],"symbols":[]}"#).unwrap();
         assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
+        fs::write(&path, r#"{"version":3,"files":[],"symbols":[]}"#).unwrap();
+        assert_eq!(Store::open(&path).unwrap().symbol_count().unwrap(), 0);
+        fs::write(&path, r#"{"version":4,"files":[],"symbols":[]}"#).unwrap();
+        let old = Store::open(&path).unwrap();
+        assert_eq!(old.symbol_count().unwrap(), 0);
+        assert!(old.file_states().unwrap().is_empty());
+        fs::write(&path, r#"{"version":5,"files":[],"symbols":[{"id":"a::f::function","file":"a","kind":"function","name":"f","qualifiedName":"f","signature":"f()","startByte":0,"endByte":1,"startLine":1,"endLine":1,"parent":null,"bodyHash":"h","summary":null,"summaryHash":null}],"calls":{}}"#).unwrap();
+        let v5 = Store::open(&path).unwrap();
+        assert_eq!(v5.symbol_count().unwrap(), 0);
+        assert!(v5.file_states().unwrap().is_empty());
     }
 
     #[test]

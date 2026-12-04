@@ -209,6 +209,14 @@ pub trait ChildLauncher: Send + Sync {
 
 struct SystemLauncher;
 
+fn apply_spawn_environment(command: &mut Command, config: &LaunchConfig) {
+    command
+        .env("PYTHONPATH", &config.sdk_dir)
+        .env("PRAIDE_RUN_ID", &config.run_id)
+        .env("PRAIDE_API_VERSION", "1")
+        .env("PYTHONUTF8", "1");
+}
+
 impl ChildLauncher for SystemLauncher {
     fn spawn(&self, config: &LaunchConfig) -> io::Result<Box<dyn ChildProcess>> {
         let mut command = Command::new("uv");
@@ -217,12 +225,10 @@ impl ChildLauncher for SystemLauncher {
             .arg("--script")
             .arg(&config.script)
             .current_dir(&config.root)
-            .env("PYTHONPATH", &config.sdk_dir)
-            .env("PRAIDE_RUN_ID", &config.run_id)
-            .env("PRAIDE_API_VERSION", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        apply_spawn_environment(&mut command, config);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -1757,6 +1763,24 @@ fn finalize(inner: &ManagerInner, control: &Arc<RunControl>, exit_code: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spawn_environment_has_utf8_and_rpc_values() {
+        let config = LaunchConfig {
+            script: PathBuf::from("main.py"),
+            root: PathBuf::from("."),
+            sdk_dir: PathBuf::from("sdk/python"),
+            run_id: "run-test".into(),
+        };
+        let mut command = Command::new("uv");
+        apply_spawn_environment(&mut command, &config);
+        let env = command.get_envs().collect::<Vec<_>>();
+        let value = |name: &str| env.iter().find(|(key, _)| *key == name).unwrap().1.unwrap();
+        assert_eq!(value("PYTHONUTF8"), "1");
+        assert_eq!(value("PYTHONPATH"), config.sdk_dir.as_os_str());
+        assert_eq!(value("PRAIDE_RUN_ID"), "run-test");
+        assert_eq!(value("PRAIDE_API_VERSION"), "1");
+    }
     use crate::services::{
         project::ProjectState,
         service_error::{NoopSink, RecordingSink, ServiceErrorCode},
@@ -3343,6 +3367,66 @@ mod tests {
         assert!(observed.ended_at.is_none());
         h.manager.run_cancel().unwrap();
         wait_inactive(&h.manager);
+    }
+
+    #[test]
+    #[ignore = "requires uv and a working Python runtime"]
+    fn utf8_task_title_survives_sdk_finish_through_uv() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let workflow_dir = root.path().join(".praide/workflows");
+        fs::create_dir_all(&workflow_dir).unwrap();
+        fs::write(
+            workflow_dir.join(workflows::ENTRY_FILE),
+            "# /// script\n# requires-python = \">=3.10\"\n# dependencies = []\n# ///\nimport praide\nctx = praide.run.context()\ntask = praide.tasks.get(ctx['taskId'])\npraide.run.finish('needs_review', summary=task['title'])\n",
+        )
+        .unwrap();
+        let sink = RecordingSink::default();
+        let project = ProjectState::default();
+        project.open(root.path(), sink.clone()).unwrap();
+        let title = "é日本";
+        let task = project
+            .services()
+            .unwrap()
+            .tasks
+            .create(crate::types::task::TaskItem::new(title))
+            .unwrap();
+        let workflow =
+            workflows::resolve_active_with_dirs(root.path(), Some(data.path()), None, None)
+                .unwrap();
+        workflows::trust(root.path(), &workflow.script_hash, Some(data.path())).unwrap();
+        let manager = RunManager::with_options(
+            Arc::new(SystemLauncher),
+            Duration::from_secs(90),
+            Some(data.path().to_path_buf()),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            None,
+        );
+        manager
+            .run_start(&project, task.id, task.rev, Arc::new(sink))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let record = loop {
+            if let Some(record) = manager.run_get().unwrap() {
+                if record.outcome.is_some() {
+                    break record;
+                }
+            }
+            assert!(Instant::now() < deadline, "UTF-8 workflow did not finish");
+            thread::sleep(Duration::from_millis(100));
+        };
+        let log = fs::read_to_string(
+            root.path()
+                .join(".praide/runs")
+                .join(&record.run_id)
+                .join("run.log"),
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            record.summary.as_deref(),
+            Some(title),
+            "run record: {record:?}; log: {log}"
+        );
     }
 
     #[test]

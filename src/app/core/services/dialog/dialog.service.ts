@@ -3,6 +3,9 @@ import { Dialog } from '@angular/cdk/dialog';
 import { ComponentType } from '@angular/cdk/overlay';
 import { DialogWrapper } from './dialog';
 import { DialogConfig } from '@angular/cdk/dialog';
+import { GitBranchComponent } from '../../../feature/git/features/branch/branch';
+import { Search } from '../../../feature/search/search';
+import { Settings } from '../../../feature/setting/settings';
 
 @Injectable({
   providedIn: 'root',
@@ -22,6 +25,17 @@ export class DialogService {
         childData: config.data,
       },
     });
+  }
+
+  openGitBranch() {
+    this.open(GitBranchComponent);
+  }
+
+  openSearchDialog() {
+    this.open(Search);
+  }
+  openSettingDialog() {
+    this.open(Settings, { width: 'min(92vw, 980px)' });
   }
 }
 

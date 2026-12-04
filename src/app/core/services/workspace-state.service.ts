@@ -18,6 +18,7 @@ import {
   parseDiffRequest,
   parseWorkspaceStateFile,
   sortFolderPathsByDepth,
+  workspaceStateRootIsOpen,
 } from '../../shared/models/workspace-state.model';
 import { NoticeManager } from './notification/notification.service';
 import { WorkSyncService } from './tauri/work-sync.service';
@@ -43,6 +44,8 @@ export class WorkspaceStateService {
   private writeQueue: Promise<void> = Promise.resolve();
   private allowCloseOnce = false;
   private closeInProgress = false;
+  private closeGuard?: () => Promise<boolean>;
+  private pendingCloseAction?: () => Promise<boolean>;
 
   constructor() {
     effect(() => {
@@ -50,8 +53,8 @@ export class WorkspaceStateService {
       const loading = this.nodes.isWorkspaceLoading();
       const explorerUiState = this.nodes.explorerUiState();
       const nodes = this.nodes.nodes();
-      const openedTabs = this.tabs.openedTabs();
-      const focusHistory = this.tabs.focusHistory();
+      const openedTabs = this.tabs.persistableTabs();
+      const focusHistory = this.tabs.persistableFocusHistory();
       const diffTabs = this.tabs.diffTabs();
       if (!rootPath || loading || !this.saveEnabled()) return;
       this.git.setup(rootPath);
@@ -80,10 +83,21 @@ export class WorkspaceStateService {
         if (this.closeInProgress) return;
         this.closeInProgress = true;
         try {
+          if (this.closeGuard && !(await this.closeGuard())) {
+            this.pendingCloseAction = undefined;
+            return;
+          }
           await this.flushCurrentProject();
+          const closeAction = this.pendingCloseAction;
+          this.pendingCloseAction = undefined;
+          if (closeAction) {
+            await closeAction();
+            return;
+          }
           this.allowCloseOnce = true;
           await getCurrentWindow().close();
         } catch (error) {
+          this.pendingCloseAction = undefined;
           this.allowCloseOnce = false;
           this.notices.error(`Could not save workspace state before closing: ${String(error)}`);
         } finally {
@@ -91,6 +105,21 @@ export class WorkspaceStateService {
         }
       })
       .catch((error) => console.error('Could not register workspace-state close handler', error));
+  }
+
+  setCloseGuard(guard: () => Promise<boolean>): void {
+    this.closeGuard = guard;
+  }
+
+  async closeWithAction(action: () => Promise<boolean>): Promise<void> {
+    if (this.pendingCloseAction) throw new Error('An app close action is already pending.');
+    this.pendingCloseAction = action;
+    try {
+      await getCurrentWindow().close();
+    } catch (error) {
+      if (this.pendingCloseAction === action) this.pendingCloseAction = undefined;
+      throw error;
+    }
   }
 
   /** Flushes the outgoing project's last complete state before tabs or nodes are cleared. */
@@ -124,12 +153,16 @@ export class WorkspaceStateService {
     this.clearSaveTimer();
     if (this.nodes.rootPath() !== rootPath || this.nodes.isWorkspaceLoading()) return false;
     if (!(await this.workSync.waitForProjectLoaded(rootPath))) return false;
+    if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return false;
 
     const loaded = await this.readWorkspaceState(rootPath);
+    if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return false;
     const validFolderPaths = new Set<string>();
     for (const relativePath of sortFolderPathsByDepth(loaded.state?.expandedFolders ?? [])) {
+      if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return false;
       try {
         const node = await this.resolveNodePath(rootPath, relativePath);
+        if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return false;
         if (!node || !('children' in node)) continue;
         if (node.children === null) await this.nodes.fetchFolderContents(node.id);
         const current = this.nodes.nodes()[node.id];
@@ -147,9 +180,11 @@ export class WorkspaceStateService {
     const restoredTabs = new Map<number, Tab>();
     const restoredDiffs: Record<string, DiffTab> = {};
     for (const [savedIndex, tab] of (loaded.state?.tabs ?? []).entries()) {
+      if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return false;
       if (!tab) continue;
       try {
         const restored = await this.restoreTab(rootPath, tab, openCodeFile, restoredDiffs);
+        if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return false;
         if (!restored) continue;
         validTabIndexes.add(savedIndex);
         restoredTabs.set(savedIndex, restored);
@@ -168,6 +203,7 @@ export class WorkspaceStateService {
       const tab = restoredTabs.get(savedIndex);
       return tab ? [tab] : [];
     });
+    if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return false;
     this.tabs.setRestoredTabs(openedTabs, focusHistory, restoredDiffs);
     if (!openedTabs.length) this.nodes.setActiveNode(null);
 
@@ -189,13 +225,21 @@ export class WorkspaceStateService {
     switch (saved.type) {
       case 'CodeEditor': {
         const node = await this.resolveNodePath(rootPath, saved.ref);
-        if (!node || !('content' in node)) return null;
+        if (
+          !workspaceStateRootIsOpen(rootPath, this.nodes.rootPath()) ||
+          !node ||
+          !('content' in node)
+        ) return null;
         await openCodeFile(node.id);
+        if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) {
+          this.tabs.closeTab(node.id);
+          return null;
+        }
         return this.tabs.getTab(node.id) ?? null;
       }
       case 'DiffEditor': {
         const request = await this.restoreDiffRequest(rootPath, saved.ref);
-        if (!request) return null;
+        if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath()) || !request) return null;
         const id = this.tabs.openDiff(request);
         const diff = this.tabs.diffTabs()[id];
         if (!diff) return null;
@@ -289,8 +333,8 @@ export class WorkspaceStateService {
       rootPath,
       this.nodes.explorerUiState(),
       this.nodes.nodes(),
-      this.tabs.openedTabs(),
-      this.tabs.focusHistory(),
+      this.tabs.persistableTabs(),
+      this.tabs.persistableFocusHistory(),
       this.tabs.diffTabs(),
     );
   }
@@ -322,12 +366,16 @@ export class WorkspaceStateService {
   private enqueueWrite(rootPath: string, file: WorkspaceStateFile): Promise<void> {
     const content = JSON.stringify(file, null, 2);
     const write = this.writeQueue.then(async () => {
+      if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return;
       if (this.lastSerializedByPath.get(rootPath) === content) return;
       const directory = await join(rootPath, ...WORKSPACE_STATE_DIRECTORY);
+      if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return;
       await mkdir(directory, { recursive: true });
       const path = await join(directory, WORKSPACE_STATE_FILE);
+      if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return;
       const temporary = `${path}.tmp`;
       await writeTextFile(temporary, content);
+      if (!workspaceStateRootIsOpen(rootPath, this.nodes.rootPath())) return;
       await rename(temporary, path);
       this.lastSerializedByPath.set(rootPath, content);
     });

@@ -2,7 +2,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import type * as Monaco from 'monaco-editor';
 import type * as lsp from 'vscode-languageserver-types';
 import * as conv from './lsp-convert';
-import { LspServerConfig, resolveCommand } from './lsp-servers';
+import { LspServerConfig } from './lsp-servers';
 import type { PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import { LspServerHandle, LspMonitor } from './lsp-monitor.service';
 
@@ -73,6 +73,8 @@ export class LspClient {
   private workspaceFolders: { uri: string; name: string }[] | null = null;
   private initialized = false;
   private stopped = false;
+  private stopping = false;
+
   // Created in registerProviders (not a field initializer: it needs this.monaco).
   private semanticRefresh?: Monaco.Emitter<void>;
   private readonly mon: LspServerHandle;
@@ -107,14 +109,14 @@ export class LspClient {
         case 'message':
           return this.handleMessage(e.data);
         case 'stderr':
-          return console.debug(`[lsp:${this.config.id}]`, e.data);
+          return this.mon.log('stderr', e.data);
         case 'exit':
           return this.handleExit(e.data);
       }
     };
 
     this.serverId = await invoke<string>('lsp_start', {
-      command: resolveCommand(this.config),
+      command: this.config.command,
       args: this.config.args,
       cwd: this.rootPath,
       onEvent: channel,
@@ -180,11 +182,13 @@ export class LspClient {
 
   async stop(): Promise<void> {
     if (this.stopped) return;
+    this.stopping = true; // a server that exits in answer to `exit` is not a crash
     this.mon.stopping();
     if (this.initialized) {
       try {
         await this.request('shutdown', null, undefined, 3000);
         this.notify('exit', null);
+        await this.sendChain; // let `exit` reach the server before the process is killed
       } catch {
         /* server unresponsive: fall through to kill */
       }
@@ -194,11 +198,11 @@ export class LspClient {
     if (this.serverId) {
       await invoke('lsp_stop', { id: this.serverId }).catch(() => {});
     }
-    this.mon.stopping();
+    this.mon.stopped();
   }
 
   private handleExit(code: number | null): void {
-    if (this.stopped) return;
+    if (this.stopped || this.stopping) return;
     console.warn(`[lsp:${this.config.id}] server exited (code ${code})`);
     this.stopped = true;
     this.mon.exited(code);

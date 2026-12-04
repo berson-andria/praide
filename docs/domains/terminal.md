@@ -4,7 +4,7 @@
 
 The integrated terminal owns live shell sessions and xterm display state. Rust
 owns the PTY processes and session registry; Angular owns the visible Terminal
-instances and session cache. [`PtyState`](../../src-tauri/src/commands/pty.rs:38)
+instances and session cache. [`PtyService`](../../src-tauri/src/services/pty.rs:52)
 is managed by Tauri and [`TerminalService`](../../src/app/feature/terminal/terminal.service.ts:136)
 is provided at the Angular root.
 
@@ -14,22 +14,22 @@ is provided at the Angular root.
 |---|---|---|
 | `PtyEvent::Data(String)` / `PtyEvent::Exit(Option<u32>)` | `PtyEvent = { event: 'data'; data: string } \| { event: 'exit'; data: number \| null }` | Rust uses the enum tag `event` and shared `data` field; TypeScript mirrors the serialized shape. Rust exit code is `u32`, while serialized Angular code is `number \| null`. |
 | `PtySession { master, writer, killer }`; private and not serialized | `TerminalSession { id, title, exited, term, fit, element, ptyId?, opened, queue }` | Rust has live PTY handles; Angular adds local display/DOM state. There is no Rust public session record corresponding one-to-one to `TerminalSession`. |
-| `PtyState(Arc<Mutex<HashMap<String, PtySession>>>)` | `sessions = signal<TerminalSession[]>([])`, `activeId`, `activeSession` | Rust maps PTY id to live handles; Angular caches display sessions and does not persist them. |
+| `PtyService(Arc<Mutex<HashMap<String, PtySession>>>)` | `sessions = signal<TerminalSession[]>([])`, `activeId`, `activeSession` | Rust maps PTY id to live handles; Angular caches display sessions and does not persist them. |
 
 The Rust enum and TypeScript union are at
-[`pty.rs:24-27`](../../src-tauri/src/commands/pty.rs:24) and
+[`pty.rs:24-29`](../../src-tauri/src/services/pty.rs:24) and
 [`terminal.service.ts:7-8`](../../src/app/feature/terminal/terminal.service.ts:7).
 The private Rust session and public Angular session are at
-[`pty.rs:31-38`](../../src-tauri/src/commands/pty.rs:31) and
+[`pty.rs:44-52`](../../src-tauri/src/services/pty.rs:44) and
 [`terminal.service.ts:11-23`](../../src/app/feature/terminal/terminal.service.ts:11).
 
 ## 3. Rust
 
-### Service functions
+### Services
 
-There is no dedicated terminal Rust service in the inspected terminal row.
-The PTY operations are implemented directly in command functions in
-[`pty.rs`](../../src-tauri/src/commands/pty.rs).
+`services/pty.rs` defines managed `PtyService`, private `PtySession`, `SpawnOptions { cwd: Option<String>, shell: Option<String>, args: Option<Vec<String>>, cols: u16, rows: u16 }`, and serialized `PtyEvent`; `PtyEmit` is the callback type ([`pty.rs:24-52`](../../src-tauri/src/services/pty.rs:24)). `PtyService::spawn(options: SpawnOptions, emit: impl Fn(PtyEvent) -> bool + Send + Sync + 'static) -> Result<String, String>` opens a PTY, selects the requested shell or platform default, applies `TERM=xterm-256color` and `COLORTERM=truecolor`, registers a UUID-keyed session, and starts output and exit-wait threads ([`pty.rs:54-163`](../../src-tauri/src/services/pty.rs:54)). When the shell exits, the service removes its session and emits `Exit`; a disconnected event receiver stops the output pump.
+
+`write(id: &str, data: &str) -> Result<(), String>` writes and flushes input; `resize(id: &str, cols: u16, rows: u16) -> Result<(), String>` resizes the live PTY; `kill(id: &str) -> Result<(), String>` removes and kills the session, ignoring unknown ids ([`pty.rs:165-195`](../../src-tauri/src/services/pty.rs:165)). Errors are plain strings: open/start/reader/writer failures, poisoned session state, unknown ids for write/resize, I/O write/flush failures, and resize failures. `kill` reports poisoned state but ignores a child-killer error.
 
 ### Commands
 
@@ -40,26 +40,16 @@ The PTY operations are implemented directly in command functions in
 | `pty_resize` | `id`, `cols`, `rows` | `Result<(), String>` |
 | `pty_kill` | `id` | `Result<(), String>` |
 
-The signatures are in [`pty.rs:53-60`](../../src-tauri/src/commands/pty.rs:53),
-[`pty.rs:151-151`](../../src-tauri/src/commands/pty.rs:151),
-[`pty.rs:162-168`](../../src-tauri/src/commands/pty.rs:162), and
-[`pty.rs:182-182`](../../src-tauri/src/commands/pty.rs:182). All four are registered
-in [`lib.rs:72-75`](../../src-tauri/src/lib.rs:72); `PtyState` is registered at
-[`lib.rs:28`](../../src-tauri/src/lib.rs:28).
-
-Errors are plain `String`: PTY open/start failure, poisoned state, unknown
-terminal, write/flush failure, and resize failure
-([`pty.rs:62-92`](../../src-tauri/src/commands/pty.rs:62),
-[`pty.rs:151-178`](../../src-tauri/src/commands/pty.rs:151)).
+The command adapters are [`pty.rs:9-52`](../../src-tauri/src/commands/pty.rs:9). They accept the Tauri arguments and delegate to `PtyService`; `pty_spawn` wraps the frontend `Channel<PtyEvent>` as the service callback, returning whether `Channel::send` succeeded. They do not own PTY creation, session state, or lifecycle policy. All four commands are registered in [`lib.rs:72-75`](../../src-tauri/src/lib.rs:72); `PtyService` is managed at [`lib.rs:28`](../../src-tauri/src/lib.rs:28).
 
 ### Events
 
 PTY output and exit use one Tauri `Channel<PtyEvent>` passed as `onEvent`, not
-broadcast Tauri events ([`pty.rs:60`](../../src-tauri/src/commands/pty.rs:60)).
+broadcast Tauri events ([`commands/pty.rs:16-23`](../../src-tauri/src/commands/pty.rs:16)).
 The payload is `{ event: "data", data: string }` or
 `{ event: "exit", data: number | null }`
-([`pty.rs:24-27`](../../src-tauri/src/commands/pty.rs:24),
-[`pty.rs:106-144`](../../src-tauri/src/commands/pty.rs:106)).
+([`services/pty.rs:24-29`](../../src-tauri/src/services/pty.rs:24),
+[`services/pty.rs:122-163`](../../src-tauri/src/services/pty.rs:122)).
 
 ## 4. Angular
 
@@ -100,56 +90,48 @@ The `Terminal` component renders sessions, activates and closes them
 
 UI New Session button -> `BottomPanel.createNewSession()` ->
 `TerminalService.create(rootPath)` -> `invoke('pty_spawn', { cwd, shell,
-args, cols, rows, onEvent })` -> Rust opens PTY and stores `PtySession` ->
+args, cols, rows, onEvent })` -> `commands::pty::pty_spawn` delegates to
+`PtyService::spawn`, which opens PTY and stores `PtySession` ->
 Tauri Channel sends `PtyEvent::Data/Exit` -> `TerminalService` writes xterm or
 sets `exited` -> `sessions`/`activeId` signals update.
 Verified call sites:
 [`bottom-panel.html:51`](../../src/app/layout/panels/bottom-panel/bottom-panel.html:51),
 [`bottom-panel.ts:99-101`](../../src/app/layout/panels/bottom-panel/bottom-panel.ts:99),
 [`terminal.service.ts:173-193`](../../src/app/feature/terminal/terminal.service.ts:173),
-[`pty.rs:53-146`](../../src-tauri/src/commands/pty.rs:53).
+[`commands/pty.rs:9-27`](../../src-tauri/src/commands/pty.rs:9),
+[`services/pty.rs:77-163`](../../src-tauri/src/services/pty.rs:77).
 
 ### Type, resize, and exit
 
 UI keystroke/resize -> xterm callback -> `TerminalService.enqueue` ->
-`invoke('pty_write')` / `invoke('pty_resize')` -> Rust mutates the live
-PTY -> shell output returns through the Channel -> `TerminalService` writes
+`invoke('pty_write')` / `invoke('pty_resize')` -> command adapters delegate
+to `PtyService`, which mutates the live PTY -> shell output returns through
+the Channel -> `TerminalService` writes
 it to xterm.
 Resize and data callbacks are
 [`terminal.service.ts:279-287`](../../src/app/feature/terminal/terminal.service.ts:279);
 Rust writes/resizes are
-[`pty.rs:151-178`](../../src-tauri/src/commands/pty.rs:151).
+[`commands/pty.rs:29-46`](../../src-tauri/src/commands/pty.rs:29),
+[`services/pty.rs:165-182`](../../src-tauri/src/services/pty.rs:165).
 
 ### Close
 
 UI close button -> `Terminal.close` -> `TerminalService.close` -> remove
-Angular session first -> `invoke('pty_kill')` -> Rust removes and kills
-the PTY session.
+Angular session first -> `invoke('pty_kill')` -> command delegates to
+`PtyService::kill`, which removes and kills the PTY session.
 The UI call is [`terminal.ts:256-260`](../../src/app/feature/terminal/terminal.ts:256),
-and the Rust call is [`pty.rs:182-192`](../../src-tauri/src/commands/pty.rs:182).
+the command is [`commands/pty.rs:48-50`](../../src-tauri/src/commands/pty.rs:48),
+and the service is [`services/pty.rs:185-195`](../../src-tauri/src/services/pty.rs:185).
 
 ## 6. Gaps
 
-- No dedicated Rust terminal service; PTY lifecycle currently lives in a command
-  module ([`pty.rs`](../../src-tauri/src/commands/pty.rs)).
-- There is no terminal store, persisted session list, or broadcast event;
-  state is service-owned and PTY event delivery is a per-session Channel
-  ([`terminal.service.ts:142-146`](../../src/app/feature/terminal/terminal.service.ts:142)).
 - Create and write/resize errors are not normalized to structured service
   errors; they remain plain Tauri strings or are swallowed
-  ([`pty.rs:151-192`](../../src-tauri/src/commands/pty.rs:151),
+  ([`pty.rs:77-116,165-182`](../../src-tauri/src/services/pty.rs:77),
   [`terminal.service.ts:311-313`](../../src/app/feature/terminal/terminal.service.ts:311)).
 - Shell availability and default-shell behavior vary by platform; Unix
   `SHELL` fallback and Windows `powershell.exe` are implemented, but end-to-end
   coverage outside the current Windows environment is unverified
-  ([`pty.rs:40-48`](../../src-tauri/src/commands/pty.rs:40)).
-- A real shell session and all resize/write/exit behavior are unverified
-  by this pass; source inspection is complete, runtime behavior is not.
-
+  ([`pty.rs:54-67`](../../src-tauri/src/services/pty.rs:54)).
 ## 7. Logic in the wrong layer
 
-| Path:line | Finding | Reason |
-|---|---|---|
-| [`pty.rs:53-146`](../../src-tauri/src/commands/pty.rs:53) | `pty_spawn` mixes argument plumbing with PTY creation, shell setup, session registration, output pumping, and exit waiting. | This lifecycle belongs in a Rust terminal/PTY service; commands should dispatch and return. |
-| [`pty.rs:151-178`](../../src-tauri/src/commands/pty.rs:151) | `pty_write` and `pty_resize` directly find and mutate live PTY state. | State lookup and PTY I/O belong in a Rust terminal/PTY service. |
-| [`pty.rs:182-192`](../../src-tauri/src/commands/pty.rs:182) | `pty_kill` directly removes a session and invokes the child killer. | Kill/session cleanup belongs in a Rust terminal/PTY service. |

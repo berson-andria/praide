@@ -9,9 +9,9 @@ use tree_sitter_language_pack as pack;
 
 /// Languages we have an extractor for (see `extract.rs`). A language is added here and given a branch there.
 const EXTRACTABLE: &[&str] = if cfg!(test) {
-    &["rust", "zig"]
+    &["rust", "zig", "typescript", "tsx", "javascript", "python"]
 } else {
-    &["rust"]
+    &["rust", "typescript", "tsx", "javascript", "python"]
 };
 
 pub fn can_extract(lang: &str) -> bool {
@@ -21,6 +21,15 @@ pub fn can_extract(lang: &str) -> bool {
 /// The language of a file, if the map can read it. Says nothing about whether its parser is installed.
 pub fn detect(path: &Path) -> Option<&'static str> {
     pack::detect_language(path.to_str()?).filter(|l| can_extract(l))
+}
+
+/// Parser-pack language family used to keep call resolution within compatible languages.
+pub fn family(path: &str) -> Option<&'static str> {
+    let language = pack::detect_language(path)?;
+    Some(match language {
+        "typescript" | "tsx" | "javascript" | "jsx" => "js",
+        other => other,
+    })
 }
 
 /// Offline check: is this language's parser already on disk?
@@ -75,5 +84,37 @@ pub mod test_support {
             super::install(&[lang.to_string()])
                 .expect("the first run downloads the parser and needs network access");
         }
+    }
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::family;
+
+    #[test]
+    fn families_follow_pack_language_names() {
+        assert_eq!(family("a.ts"), Some("js"));
+        assert_eq!(family("a.tsx"), Some("js"));
+        assert_eq!(family("a.js"), Some("js"));
+        assert_eq!(family("a.jsx"), Some("js"));
+        assert_eq!(family("a.py"), Some("python"));
+        assert_eq!(family("a.rs"), Some("rust"));
+        assert_eq!(family("a.unknown-extension"), None);
+    }
+}
+
+#[cfg(test)]
+mod extract_language_tests {
+    use super::{can_extract, detect};
+    use std::path::Path;
+
+    #[test]
+    fn supported_languages_and_extensions_are_detected() {
+        for lang in ["typescript", "tsx", "javascript", "python", "rust"] {
+            assert!(can_extract(lang), "{lang}");
+        }
+        assert!(!can_extract("cobol"));
+        assert_eq!(detect(Path::new("a.tsx")), Some("tsx"));
+        assert_eq!(detect(Path::new("a.py")), Some("python"));
     }
 }

@@ -70,7 +70,7 @@ type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitF
         <div class="xp">
           @if (state?.status === 'ready') {
             @for (file of state.files; track file.path) {
-              <div class="file" (click)="openDiff(file)">
+              <div class="file" (click)="openDiff(file)" (dblclick)="openDiff(file, false)">
                 <file-icon
                   [name]="getFileNameFromPath(file.path)"
                   [type]="'file'"
@@ -146,6 +146,7 @@ type StashFilesState = { status: 'loading' } | { status: 'ready'; files: CommitF
     .files {
       .file {
         padding-left: var(--space-16);
+        font-size: var(--font-size-ui)
       }
     }
     .file {
@@ -258,14 +259,14 @@ export class Stash {
     this.filesByHash.update((m) => ({ ...m, [this.stash().hash]: { status: 'ready', files } }));
   }
 
-  async openDiff(file: CommitFile) {
+  async openDiff(file: CommitFile, preview: boolean = true) {
     const request = this.gitDiff.requestForCommits(
       `${this.stash().hash}^`,
       this.stash().hash,
       file,
     );
     if (request) {
-      const error = await this.gitDiff.open(request);
+      const error = await this.gitDiff.open(request, { preview });
       if (error) this.notices.report({ ok: false, error: error });
     }
   }

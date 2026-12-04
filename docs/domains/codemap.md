@@ -19,7 +19,7 @@ task/note/proposal/run contracts are documented separately in
 
 | Rust | Angular / wire shape | Difference |
 |---|---|---|
-| `Symbol` (`src-tauri/src/types/codemap.rs:44`) | `CodeSymbol` (`src/app/core/services/codemap/codemap.service.ts:9`) | Same camelCase fields. Rust `Option` fields serialize as `null`; TypeScript uses nullable fields. `SymbolKind` matches the same five string values (`src-tauri/src/types/codemap.rs:5`, `src/app/core/services/codemap/codemap.service.ts:7`). |
+| `Symbol` (`src-tauri/src/types/codemap.rs:44`) | `CodeSymbol` (`src/app/core/services/codemap/codemap.service.ts:9`) | Same camelCase fields. Rust `Option` fields serialize as `null`; TypeScript uses nullable fields. `SymbolKind` matches the same eight string values (`src-tauri/src/types/codemap.rs:5`, `src/app/core/services/codemap/codemap.service.ts:7`). |
 | `Link` (`src-tauri/src/types/codemap.rs:130`) | `CodeLink` (`src/app/core/services/codemap/codemap.service.ts:27`) | Same `{ symbol, exact }` shape. |
 | `TreeNode` (`src-tauri/src/types/codemap.rs:142`) | `CodeMapNode` (`src/app/core/services/codemap/codemap.service.ts:32`) | Same `type: 'folder' | 'file'` tagged union and fields. |
 | `IndexProgress` (`src-tauri/src/types/codemap.rs:77`) | `IndexProgress` (`src/app/core/services/codemap/codemap.service.ts:36`) | Same `done`, `total`. |
@@ -57,10 +57,26 @@ than failing the whole index
 | `symbol` (`src-tauri/src/services/codemap/service.rs:327`) | Looks up a symbol by id. | Unknown id is `Ok(None)`. |
 | `symbol_source` (`src-tauri/src/services/codemap/service.rs:332`) | Reads the symbol's current file and slices its stored byte range. | File read and out-of-bounds errors return as `String`. |
 
-Tree-sitter extraction emits Rust functions, methods, structs, enums, traits,
-signatures, spans, body hashes, and call references
-(`src-tauri/src/services/codemap/extract.rs:34-57,80-123,229-258`).
-The call graph resolves by name and syntax kind; `exact` is false when more
+Tree-sitter extraction emits symbols for Rust, TypeScript, TSX, JavaScript,
+and Python. Rust uses its dedicated walker; the other languages adapt the
+language pack's structure and symbol results, then run the spec-driven call
+extractor (`src-tauri/src/services/codemap/extract.rs`,
+`src-tauri/src/services/codemap/structure.rs`,
+`src-tauri/src/services/codemap/call_specs.rs`). Zig remains enabled only in
+test builds. Calls inside nested functions and closures are attributed to the
+outer symbol as well as being collected for any nested callable symbol that
+the structure extractor emits.
+
+Call extraction recognizes plain identifiers and direct member expressions
+or Python attributes. `new Foo()` and Python class instantiation are not call
+edges. Calls through an imported namespace (`import * as u; u.f()`) are
+classified as Method calls and will not match plain functions. Dynamic calls
+and decorator calls are ignored. Non-Rust files are parsed twice: once by the
+structure adapter and once by the call extractor.
+The call graph resolves by name and syntax kind within the caller's language
+family; TypeScript, TSX, JavaScript, and JSX share the `js` family. Other
+detected languages resolve only within their own family. Files with no
+detected language resolve only against other undetected files. `exact` is false when more
 than one candidate remains (`src-tauri/src/services/codemap/graph.rs:12-70`,
 `src-tauri/src/types/codemap.rs:130-136`).
 
@@ -140,29 +156,39 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
   `src/app/core/services/codemap/codemap.service.ts:111`,
   `src-tauri/src/commands/codemap.rs:94-107`).
 
-## 6. Gaps and unverified behavior
+## 6. Confirmed limitations
 
-- Production extraction is Rust-only; Zig is enabled only in tests
-  (`src-tauri/src/services/codemap/languages.rs:11-15`). Other files can
+- Production extraction supports Rust, TypeScript, TSX, JavaScript, and Python;
+  Zig is enabled only in tests (`src-tauri/src/services/codemap/languages.rs`). Other files can
   appear in the tree without parsed symbols; files above 1 MB are not parsed
   (`src-tauri/src/services/codemap/service.rs:20,169-180`).
-- Initial indexing uses `WalkBuilder` git-ignore handling, while incremental
-  updates use a helper that reads only root `.gitignore`, root
-  `.git/info/exclude`, and fixed patterns; nested-ignore parity is not
-  established (`src-tauri/src/services/codemap/service.rs:126-140,354-383`).
+- In non-Rust languages, class-property arrow functions without a name are
+  skipped and interface members are not listed. Call extraction has the
+  limitations described above.
+- Initial indexing uses `WalkBuilder` git-ignore handling. Incremental watcher
+  updates read only root `.gitignore`, root `.git/info/exclude`, and fixed
+  patterns; they do not read nested `.gitignore` files
+  (`src-tauri/src/services/codemap/service.rs:126-140,351-383`).
 - `Symbol.summary` is searchable, and `Store::set_summary` can write it, but
   no `CodeMapService`, Tauri command, or Angular method exposes that write
   (`src-tauri/src/types/codemap.rs:44-74`,
   `src-tauri/src/services/codemap/store.rs:289-296`,
   `src-tauri/src/commands/codemap.rs:47-178`,
   `src/app/core/services/codemap/codemap.service.ts:57-112`).
-- Caller/callee matching is syntactic and name-based, not compiler resolution;
-  ambiguous results are returned with `exact: false`
+- Caller/callee matching is syntactic and name-based within a language family,
+  not compiler resolution; ambiguous results are returned with `exact: false`
   (`src-tauri/src/services/codemap/graph.rs:12-70`,
   `src-tauri/src/types/codemap.rs:130-136`).
 - `CodeMapService` also opens the missing-language dialog and reads/writes its
   dismissal preference, coupling the API wrapper to UI/local-storage behavior
   (`src/app/core/services/codemap/codemap.service.ts:115-159`).
+- No dedicated Code Map panel or feature component is present; Angular exposes
+  the invoke methods and missing-language dialog through the core service
+  (`src/app/core/services/codemap/codemap.service.ts:57-112`; no Code Map
+  component is listed in the `src/app/feature/` module map).
+- `tests/` has no Angular Code Map tests; the Rust indexing, extraction, store,
+  and graph modules contain unit tests (for example
+  `src-tauri/src/services/codemap/service.rs:397-690`).
 
 ## 7. Logic in the wrong layer
 

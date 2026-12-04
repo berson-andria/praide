@@ -5,11 +5,15 @@ and filesystem-event contracts are in
 [watcher and filesystem events](./watcher-fs.md). Run, workflow, and Python SDK contracts are in
 [runs](./runs.md#runs). Proposal contracts are in [proposals](./proposals.md).
 
+## 1. Purpose and ownership
+
 ## tasks-notes
 
 All commands return structured service errors as `{ "code": "...", "message": "..." }`. Tauri exposes Rust snake_case argument names as camelCase. Workspace open/close commands and startup/history behavior are documented in [workspace](./workspace.md). Every task and note command requires an open project. List commands return `{ records, errors }`; each error carries `{ code, message }`.
 
 Tasks and notes are ignored by default in `.praide/.gitignore`, which Rust creates as `cache/`, `runs/`, `tasks/`, and `notes/` only when that file is missing. It never overwrites a user file. Removing the `tasks/` and `notes/` lines allows those files to be added to Git and shared through Git.
+
+## 3. Rust
 
 ### Commands
 
@@ -72,17 +76,17 @@ folders.
 
 For `task:reloaded` and `note:reloaded`, replace the cached record unconditionally and ignore `rev`; outside edits and git checkout can preserve or reduce revisions. Hand edits should bump `rev` to keep subsequent optimistic updates meaningful.
 
-### Error codes
+### Services
+
+#### Error codes
 
 `NotFound`, `StaleRev`, `InvalidTransition`, `Forbidden`, `Validation`, `Io`, `Corrupt`, `NoProject`, `RunActive`. `NoProject` means no workspace has been opened. `Forbidden` means the requested transition exists but the UI actor cannot make it; callers cannot supply an actor. `task_delete` returns `RunActive` when the task has an active run; otherwise it deletes the task file, cascades to `.praide/runs/<id>/` folders whose `run.json` `taskId` matches (emitting `run:deleted` per removed folder, continuing on per-folder delete errors), and `load`/`reconcile` sweeps orphan run folders.
 
-### Null and absent values
+#### Null and absent values
 
 For `task_update.patch.description` and `note_update.patch.type`, an absent key means unchanged, JSON `null` clears the optional value, and a supplied value sets it. For optional task anchors (`null` or `[]` clears), acceptance criteria and branch setters, JSON `null` clears the value. Other service arguments are required; collection arguments such as note anchors replace the full collection. For `task_set_dependency`, `dependsOn: null` clears the dependency.
 
 Task `schemaVersion` is `2`. Tasks store `anchors?: FileAnchor[]` (empty lists are omitted on disk; max 20; exact `kind`+`path`+`lineNumber` duplicates are rejected with `Validation`). Legacy `schemaVersion: 1` files with a single `anchor` are converted in memory to a one-item `anchors` list on load (when both keys exist, `anchors` wins) and rewritten as `anchors` on the next save.
-### Types
-
 All input structs reject unknown fields. Fields are camelCase. Optional means the JSON property may be omitted; null behavior is stated explicitly. Persisted record output types (`SubTask`, `FileAnchor`, `NoteAnchor`, `StorageError`) retain their service model schemas.
 
 | Type | JSON field | Type | Required | Null / absent behavior |
@@ -135,6 +139,8 @@ changed to `completed` as part of the same task write, revision bump, and
 task (`completed → ready`) leaves all subtask statuses as they are; the UI may
 still send an individual subtask back to `ready`.
 
+## 5. Flows
+
 #### JSON examples
 
 `task_create`:
@@ -161,7 +167,11 @@ still send an individual subtask back to `ready`.
 {"note":{"content":"Check API behavior","anchors":[]}}
 ```
 
-### Angular services
+## 4. Angular
+
+### Store signals
+
+### Store/facade methods
 
 #### `TaskStore` and `NoteStore`
 
@@ -202,4 +212,12 @@ Handled API errors go through `handleApiError`.
 | `refresh()`, `get(id)` | Read and refresh notes |
 | `add`, `edit`, `delete` | Create, update, and delete notes |
 | `setAnchors`, `setAnchor`, `addAnchor`, `removeAnchor`, `setStatus`, `toggleStatus` | Note mutations |
+
+## 6. Gaps
+
+None.
+
+## 7. Logic in the wrong layer
+
+None.
 

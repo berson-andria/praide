@@ -7,11 +7,18 @@
 //!   * reports stderr lines and process exit,
 //!   * kills the process on request (or when the app drops it).
 
-use std::{collections::HashMap, process::Stdio, sync::Arc};
-
+use crate::services::lsp::{detect, install, registry};
 use serde::Serialize;
-use tauri::{ipc::Channel, State};
-use tauri_plugin_log::log::log;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStderr, ChildStdin, ChildStdout, Command},
@@ -39,6 +46,175 @@ struct LspHandle {
 
 #[derive(Default)]
 pub struct LspState(Arc<Mutex<HashMap<String, LspHandle>>>);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Paste this block into src-tauri/src/commands/lsp.rs, below the existing commands.
+// It replaces `LspServerInfo` and `lsp_servers` from the previous slice (delete those two).
+// The imports to change at the top of lsp.rs are listed in the chat message.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Praide's own language-server folder: installs live here, inside the app-data folder.
+fn lsp_root(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("lsp"))
+}
+
+/// A registered language server, as the frontend sees it. Camel-case on the wire.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspServerInfo {
+    id: String,
+    name: String,
+    languages: Vec<String>,
+    priority: u32,
+    command: String,
+    args: Vec<String>,
+    install_hint: String,
+    homepage: Option<String>,
+    /// None: Praide cannot install it here; `install_hint` is for the user.
+    install: Option<registry::InstallSummary>,
+}
+
+impl From<&registry::ServerDef> for LspServerInfo {
+    fn from(def: &registry::ServerDef) -> Self {
+        Self {
+            id: def.id.clone(),
+            name: def.name.clone(),
+            languages: def.languages.clone(),
+            priority: def.priority,
+            command: def.command.clone(),
+            args: def.args.clone(),
+            install_hint: def.install_hint.clone(),
+            homepage: def.homepage.clone(),
+            install: def.install.as_ref().and_then(|install| install.summary()),
+        }
+    }
+}
+
+/// The curated language servers, best first. Static: nothing is looked up on this machine, so it is instant.
+#[tauri::command]
+pub async fn lsp_registry() -> Result<Vec<LspServerInfo>, String> {
+    Ok(registry::registry()?
+        .servers()
+        .iter()
+        .map(LspServerInfo::from)
+        .collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspAvailability {
+    id: String,
+    availability: detect::Availability,
+}
+
+/// Whether each of `ids` can run here: on the user's PATH (only when `use_path`) or installed by Praide.
+/// Detection touches the disk and may run a program briefly, so it runs on blocking threads, in parallel.
+#[tauri::command]
+pub async fn lsp_availability(
+    ids: Vec<String>,
+    use_path: bool,
+    app: AppHandle,
+) -> Result<Vec<LspAvailability>, String> {
+    let registry = registry::registry()?;
+    let root = lsp_root(&app)?;
+    let mut jobs = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let def = registry
+            .get(id)
+            .ok_or_else(|| format!("unknown language server: {id}"))?
+            .clone();
+        let root = root.clone();
+        jobs.push(tauri::async_runtime::spawn_blocking(move || {
+            LspAvailability {
+                availability: detect::check(&def, &root, use_path),
+                id: def.id,
+            }
+        }));
+    }
+    let mut out = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        out.push(job.await.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+/// Installs running right now, by server id, each with its cancel flag.
+#[derive(Default)]
+pub struct LspInstallState(Mutex<HashMap<String, Arc<AtomicBool>>>);
+
+/// Installs one language server into Praide's folder. Progress streams on the channel; the call returns
+/// when the install is done. The frontend does not block on it: it awaits the promise and shows the
+/// progress. A cancelled install returns the error `"cancelled"`. One install per server at a time.
+#[tauri::command]
+pub async fn lsp_install(
+    server_id: String,
+    on_progress: Channel<install::Progress>,
+    app: AppHandle,
+    state: State<'_, LspInstallState>,
+) -> Result<(), String> {
+    let def = registry::registry()?
+        .get(&server_id)
+        .ok_or_else(|| format!("unknown language server: {server_id}"))?
+        .clone();
+    let root = lsp_root(&app)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = state.0.lock().await;
+        if running.contains_key(&server_id) {
+            return Err(format!("{} is already being installed", def.name));
+        }
+        running.insert(server_id.clone(), cancel.clone());
+    }
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        install::install(&def, &root, &cancel, &|progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await;
+
+    state.0.lock().await.remove(&server_id);
+    match result.map_err(|e| e.to_string())? {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.into_message()),
+    }
+}
+
+/// Asks a running install to stop. It stops at the next step and cleans up after itself.
+#[tauri::command]
+pub async fn lsp_install_cancel(
+    server_id: String,
+    state: State<'_, LspInstallState>,
+) -> Result<(), String> {
+    if let Some(flag) = state.0.lock().await.get(&server_id) {
+        flag.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+/// Removes what Praide installed for one server. Stop its language server first: on Windows a running
+/// program cannot be deleted, and the error says so.
+#[tauri::command]
+pub async fn lsp_uninstall(
+    server_id: String,
+    app: AppHandle,
+    state: State<'_, LspInstallState>,
+) -> Result<(), String> {
+    registry::registry()?
+        .get(&server_id)
+        .ok_or_else(|| format!("unknown language server: {server_id}"))?;
+    if state.0.lock().await.contains_key(&server_id) {
+        return Err("it is being installed; cancel the install first".to_string());
+    }
+    let root = lsp_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || install::uninstall(&root, &server_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
 #[tauri::command]
 pub async fn lsp_start(

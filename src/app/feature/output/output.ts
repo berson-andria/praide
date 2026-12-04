@@ -1,14 +1,25 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
-  Injector,
   afterNextRender,
   effect,
   inject,
+  input,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
+import { LogView, createLogView } from './output-view';
+import {
+  OUTPUT_CHANNELS,
+  OUTPUT_LEVELS,
+  OutputChannelId,
+  OutputEntry,
+  OutputLevel,
+  levelRank,
+} from './output.model';
 import { OutputService } from './output.service';
 
 @Component({
@@ -16,11 +27,12 @@ import { OutputService } from './output.service';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (output.activeText()) {
-      <pre #log class="log" (scroll)="onScroll()">{{ output.activeText() }}</pre>
-    } @else {
-      <p class="empty">No output yet.</p>
-    }
+    <div class="body">
+      <div #host class="host"></div>
+      @if (placeholder(); as text) {
+        <p class="empty">{{ text }}</p>
+      }
+    </div>
   `,
   styles: [
     `
@@ -32,105 +44,97 @@ import { OutputService } from './output.service';
         min-height: 0;
         overflow: hidden;
       }
-      .bar {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex: none;
-        height: 30px;
-        padding: 0 8px;
-        border-bottom: 1px solid #3e4452;
-      }
-      .spacer {
-        flex: 1;
-      }
-      .channel {
-        min-width: 9em;
-        max-width: 50%;
-        padding: 2px 6px;
-        border: 1px solid #3e4452;
-        border-radius: 4px;
-        background: transparent;
-        color: inherit;
-        font: inherit;
-        outline: none;
-      }
-      .channel:focus-visible {
-        border-color: #4aa5f0;
-      }
-      .channel option {
-        background: Canvas;
-        color: CanvasText;
-      }
-      .btn {
-        padding: 2px 8px;
-        border: 0;
-        border-radius: 4px;
-        background: transparent;
-        color: #7f848e;
-        font: inherit;
-        cursor: pointer;
-      }
-      .btn:hover:not(:disabled),
-      .btn[aria-pressed='true'] {
-        color: #abb2bf;
-      }
-      .btn[aria-pressed='true'] {
-        background: #2c313c;
-      }
-      .btn:disabled {
-        opacity: 0.4;
-        cursor: default;
-      }
-      .log {
+      .body {
+        position: relative;
         flex: 1;
         min-height: 0;
-        margin: 0;
-        padding: 6px 10px;
-        overflow: auto;
-        font-family: 'Cascadia Code', Consolas, 'Courier New', monospace;
-        font-size: 12px;
-        line-height: 1.5;
-        white-space: pre;
+      }
+      .host {
+        position: absolute;
+        inset: 0;
       }
       .empty {
-        margin: 24px 0;
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        padding-top: 24px;
         text-align: center;
-        color: #7f848e;
+        color: var(--color-text-muted);
+        pointer-events: none;
       }
     `,
   ],
 })
 export class OutputPanel {
   protected readonly output = inject(OutputService);
-  protected readonly locked = signal(false);
 
-  private readonly log = viewChild<ElementRef<HTMLElement>>('log');
-  private readonly injector = inject(Injector);
-  private stickToBottom = true;
+  protected readonly placeholder = signal<string | null>('No output yet.');
+
+  private readonly host = viewChild.required<ElementRef<HTMLElement>>('host');
+  private readonly view = signal<LogView | null>(null);
+
+  readonly locked = input(false);
+  private destroyed = false;
+
+  private rendered?: { channel: OutputChannelId; min: OutputLevel; epoch: number };
+  private seen = 0;
+  private anyEntries = false;
 
   constructor() {
-    // Follow new output while the user is at the bottom (and not locked).
+    afterNextRender(() => void this.init());
+
     effect(() => {
-      this.output.activeText();
-      if (this.locked()) return;
-      afterNextRender(
-        () => {
-          const el = this.log()?.nativeElement;
-          if (el && this.stickToBottom) el.scrollTop = el.scrollHeight;
-        },
-        { injector: this.injector },
-      );
+      const view = this.view();
+      if (!view) return;
+      const channel = this.output.active();
+      const min = this.output.minLevel();
+      const epoch = this.output.epoch(channel)();
+      this.output.version(channel)(); // dependency: new entries arrived
+      untracked(() => this.sync(view, channel, min, epoch));
+    });
+
+    effect(() => this.view()?.setLocked(this.locked()));
+
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      this.view()?.dispose();
     });
   }
 
-  protected onChannel(event: Event): void {
-    this.stickToBottom = true;
-    this.output.active.set((event.target as HTMLSelectElement).value as import('./output.model').OutputChannelId);
+  private async init(): Promise<void> {
+    const view = await createLogView(this.host().nativeElement);
+    if (this.destroyed) {
+      view.dispose(); // the panel was closed while Monaco was loading
+      return;
+    }
+    this.view.set(view);
   }
 
-  protected onScroll(): void {
-    const el = this.log()?.nativeElement;
-    if (el) this.stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  private sync(view: LogView, channel: OutputChannelId, min: OutputLevel, epoch: number): void {
+    const keep = (e: OutputEntry) => levelRank(e.level) >= levelRank(min);
+    const r = this.rendered;
+
+    if (r && r.channel === channel && r.min === min && r.epoch === epoch) {
+      const fresh = this.output.read(channel, this.seen);
+      if (fresh.length > 0) {
+        this.seen = fresh.at(-1)?.seq ?? this.seen;
+        this.anyEntries = true;
+        view.append(fresh.filter(keep));
+      }
+    } else {
+      const all = this.output.read(channel);
+      this.seen = all.at(-1)?.seq ?? 0;
+      this.anyEntries = all.length > 0;
+      view.reset(all.filter(keep));
+      this.rendered = { channel, min, epoch };
+    }
+
+    this.placeholder.set(
+      !view.isEmpty()
+        ? null
+        : this.anyEntries
+          ? 'Nothing at this level or above.'
+          : 'No output yet.',
+    );
   }
 }

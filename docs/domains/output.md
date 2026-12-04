@@ -1,101 +1,87 @@
 # Output
 
-Covers `src/app/feature/output/`.
+## 1. Purpose and ownership
 
-## Overview
+The Output panel shows named log channels (Git, Language Servers) in a read-only Monaco view.
+Output is Angular-owned, in-memory UI state. It is not project data (CONTEXT rule 1 does not
+apply) and it is **never persisted**: nothing is written to settings, workspace state, app data
+or the project folder, and every channel starts empty on each launch.
 
-The Output panel provides an in-IDE log view for tooling channels (Git operations,
-Language Server lifecycle events, and future producers). Logs are **ephemeral
-Angular-owned UI state** — they are never persisted to disk, localStorage,
-sessionStorage, PersistenceService, workspace-state, or any Tauri store.
+## 2. Data shapes
 
-## Channels
+### Model
 
-Channels are defined once in `output.model.ts`:
+Files in `src/app/feature/output/`:
 
-```ts
-export const OUTPUT_CHANNELS: readonly { id: OutputChannelId; label: string }[] = [
-  { id: 'git', label: 'Git' },
-  { id: 'lsp', label: 'Language Servers' },
-];
-```
+- `output.model.ts`: `OutputLevel` (`trace`, `debug`, `info`, `warn`, `error`), the
+  `OUTPUT_CHANNELS` registry (`git` = "Git", `lsp` = "Language Servers"), `OutputEntry`
+  (`seq`, `time`, `level`, `message`) and `levelRank`.
+- `output.format.ts`: pure formatting. A line is `HH:mm:ss.SSS [level] message`. Continuation
+  lines of a multi-line message are indented four spaces so they stay with their entry.
+- `output.service.ts`: `OutputService`.
+- `output-view.ts`: the Monaco view. `output.ts`: the panel (toolbar and placeholder).
 
-**To add a channel:** add one entry to `OUTPUT_CHANNELS` and add the new id to
-the `OutputChannelId` union. That is the only required change.
+## 3. Rust
 
-> [!IMPORTANT]
-> Do NOT persist channel data. Output logs are transient process state.
+None.
 
-## Level model
+## 4. Angular
 
-```
-trace < debug < info < warn < error
-```
+### Store signals
 
-Defined in `OUTPUT_LEVELS` (ordered array). `levelRank(l)` returns the numeric
-index for comparison. `LogLevel` from `lsp-monitor.service.ts` is a separate
-type for LSP-protocol log levels and must not be confused with `OutputLevel`.
+- `active` (selected channel, default `git`) and `minLevel` (default `info`) are plain signals.
+  Neither is persisted.
+- `version(channel)` is a signal bumped at most once per animation frame when entries change.
+  `epoch(channel)` is bumped immediately by `clear`; a view rebuilds when it changes.
 
-## Line format
+### Store/facade methods
 
-```
-HH:mm:ss.SSS [level] first line of message
-    second line
-    third line
-```
+#### OutputService
 
-- Local time, 24-hour, millisecond precision.
-- Continuation lines (multi-line messages) are prefixed with 4 spaces.
-- `\r\n` is normalised to `\n` before formatting.
+- `append(channel, level, message, time?)` is the only write path. Empty messages are ignored.
+  Each channel is a ring buffer of 5000 entries. `seq` restarts at 1 after `clear`.
+- `read(channel, afterSeq?)` returns entries newer than `afterSeq`, oldest first, always current.
+- `clear(channel)` empties that channel only. There is no clear-all.
 
-Implemented in `output.format.ts` as pure functions with no Angular imports.
+## 5. Flows
 
-## API
+#### View
 
-### `OutputService` (`output.service.ts`)
+- A standalone read-only Monaco editor on its own in-memory model (`inmemory://praide/output`).
+  It is not a file: no tab, no dirty state, not managed by `ModelSourceService`.
+- The `praide-log` language is registered in `monaco-languages.ts`; its colors are the `log.*`
+  rules in `monaco-theme.ts`. Keep the tokenizer in step with `formatEntry`.
+- New entries are appended with model edits, so a text selection survives streaming output.
+  Changing channel, level or clearing rebuilds the text.
+- Following the end of the log pauses when the user scrolls up and resumes at the bottom. The
+  Lock button disables following. The view keeps at most 10,000 lines.
+- The level filter applies to the displayed channel: entries below `minLevel` stay in the buffer
+  but are not shown.
 
-| Member | Description |
-|---|---|
-| `append(channel, level, message, time?)` | The ONLY write path. Empty messages ignored. `time` defaults to `Date.now()`. |
-| `read(channel, afterSeq = 0)` | Returns entries with `seq > afterSeq`, oldest first. Synchronous. |
-| `version(channel)` | Signal bumped at most once per animation frame when entries are added. |
-| `epoch(channel)` | Signal bumped immediately on `clear()`. Views rebuild when this changes. |
-| `clear(channel)` | Clears ONLY the named channel. No clear-all exists anywhere. |
-| `active` | `WritableSignal<OutputChannelId>` — currently selected channel (default `'git'`). |
-| `minLevel` | `WritableSignal<OutputLevel>` — minimum level shown (default `'info'`). |
-| `show(channel)` | Sets `active`. |
-| `activeText` | Computed compat string for the current panel (removed in slice 2). |
+#### Producers
 
-### Ring buffer
+- **Git** (`GitService`, with helpers in `src/app/feature/git/services/git-output.ts`): every
+  command run through `exec` is logged as `git <args> → ok|exit N (ms)`. Polling in `load` is
+  `trace`, other reads are `debug`, and changes (`mutate`, clone) are `info`. Failed changes are
+  `error`. Changes also show stdout and stderr (clipped to 2000 characters); failed reads show a
+  short stderr. URL credentials are redacted, long arguments are clipped, and stdin is never
+  logged because it can carry a password. Commands that call `runGitCommand` directly (for
+  example `checkIgnored`) are not logged.
+- **Language servers** (`LspBridgeService`): lifecycle events (`failed` and `crashed` are
+  `error`, the rest `info`) and each server's log lines (`warning` is `warn`, `log` is `debug`,
+  `stderr` and `info` are `info`, `error` is `error`, prefixed with the server id). Entries keep  the time the monitor recorded.`LspInstall` also writes install steps (each phase, every quarter of a download, and the result), and `LspPrompt` writes one `warn` line per language per session when no server is installed for it.
 
-Each channel holds at most **5 000** entries. Older entries are evicted when the
-cap is exceeded. `seq` is monotonically increasing per channel and resets to 0
-on `clear()`.
+#### Adding a channel
 
-### No persistence
+Add one entry to `OUTPUT_CHANNELS` and call `append` from the producer. The panel lists
+registry entries; nothing else needs to change.
 
-> [!CAUTION]
-> Never add `localStorage`, `sessionStorage`, `PersistenceService`, workspace-state,
-> or any Tauri store writes to this module. Output logs are transient.
+The bottom panel also hosts Terminal, Git Graph, Problems, and Output toolkits; its channel, level, clear, and follow-lock controls are wired in `src/app/layout/panels/bottom-panel/bottom-panel.html:1-130` and `bottom-panel.ts:79-110`.
 
-## Producers
+## 6. Gaps
 
-| Producer | Channel | Status |
-|---|---|---|
-| `LspBridgeService` | `lsp` | Active |
-| Git service | `git` | Slice 2–4, in progress |
+None.
 
-## Consumers / views
+## 7. Logic in the wrong layer
 
-| Consumer | Status |
-|---|---|
-| `OutputPanel` (`output.ts`) | Active (uses `activeText` compat signal — slice 2 replaces it) |
-| Channel selector, level filter | Slice 2, in progress |
-| Virtual-scroll log view | Slice 3–4, in progress |
-
-## How to add a channel
-
-1. Add `{ id: 'myChannel', label: 'My Channel' }` to `OUTPUT_CHANNELS` in `output.model.ts`.
-2. Add `'myChannel'` to the `OutputChannelId` union.
-3. Inject `OutputService` in the producer and call `append('myChannel', level, message)`.
-4. Update this document.
+None.

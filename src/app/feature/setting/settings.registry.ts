@@ -1,5 +1,3 @@
-import { LSP_SERVERS } from '../../core/services/lsp/lsp-servers';
-
 export type SettingType =
   | 'boolean'
   | 'number'
@@ -46,7 +44,7 @@ export const SECTIONS: Section[] = [
   { id: 'codemap', label: 'Code Map', order: 6 },
   { id: 'tasks', label: 'Tasks', order: 7 },
   { id: 'agents', label: 'Agents', order: 8 },
-  { id: 'trust', label: 'Trust', order: 9 },
+  { id: 'updates', label: 'Updates', order: 9 },
   { id: 'diagnostics', label: 'Diagnostics', order: 10 },
 ];
 
@@ -61,6 +59,7 @@ function setting(
   status: SettingStatus,
   description: string,
   options?: SettingOption[],
+  label?: string,
 ): SettingDef {
   return {
     key: `${section}.${name}`,
@@ -68,11 +67,13 @@ function setting(
     default: defaultValue,
     scope,
     section,
-    label: name
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .split(/[._-]/)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(' '),
+    label:
+      label ??
+      name
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .split(/[._-]/)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' '),
     description,
     ...(options ? { options } : {}),
     status,
@@ -229,35 +230,33 @@ export const SETTINGS: SettingDef[] = [
     option('underline'),
   ]),
 
-  ...LSP_SERVERS.flatMap((server) => [
-    setting(
-      'lsp',
-      `${server.id}.enabled`,
-      'boolean',
-      server.enabled,
-      'both',
-      active,
-      `Enable the ${server.id} language server.`,
-    ),
-    setting(
-      'lsp',
-      `${server.id}.commandPath`,
-      'path',
-      server.command,
-      'both',
-      active,
-      `Executable path for the ${server.id} language server.`,
-    ),
-    setting(
-      'lsp',
-      `${server.id}.args`,
-      'string-list',
-      [...server.args],
-      'both',
-      active,
-      `Arguments for the ${server.id} language server.`,
-    ),
-  ]),
+  setting(
+    'lsp',
+    'disabledServers',
+    'string-list',
+    [],
+    'both',
+    active,
+    'Ids of language servers to turn off (for example pylsp or pyright).',
+  ),
+  setting(
+    'lsp',
+    'preferredServers',
+    'string-list',
+    [],
+    'both',
+    active,
+    'Ids of language servers to try first, in order. Use this to pick one when several serve the same language.',
+  ),
+  setting(
+    'lsp',
+    'dontAskLanguages',
+    'string-list',
+    [],
+    'user',
+    active,
+    'Languages for which Praide does not offer to install a language server when none is installed.',
+  ),
 
   setting(
     'models',
@@ -333,6 +332,17 @@ export const SETTINGS: SettingDef[] = [
     'both',
     planned,
     'Enable the default agent workflow.',
+  ),
+  setting(
+    'updates',
+    'autoInstall',
+    'boolean',
+    false,
+    'user',
+    active,
+    'Praide always checks for updates at startup. Automatically download an update when one is available.',
+    undefined,
+    'Always check for updates; auto-download',
   ),
 
   setting(

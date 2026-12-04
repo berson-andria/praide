@@ -1,7 +1,7 @@
 // Imports: effect, inject, Injectable, InjectionToken, untracked; TabStore; EditorService, fileTabOwner;
 // WrokspaceNodeStore; getMonacoLanguage; InlineCreationMode.
 
-import { Injectable, inject, effect, untracked } from '@angular/core';
+import { Injectable, inject, effect, untracked, signal } from '@angular/core';
 import { InlineCreationMode } from '../../core/store/node.state';
 import { NodeStore } from '../../core/store/node.store';
 import { getMonacoLanguage } from '../../shared/utils/node.utils';
@@ -14,6 +14,8 @@ import { SettingsService } from '../../feature/setting/settings.service';
 import { WorkspaceStateService } from '../../core/services/workspace-state.service';
 import { samePath } from '../../core/services/file-system/external-watcher.utils';
 import { ProjectHistoryService } from '../../core/services/project-history.service';
+import { ProjectClaimService } from '../../core/services/project-claim.service';
+import { runIfProjectFree } from '../../shared/models/project-claim.model';
 
 export type SaveChoice = 'save' | 'discard' | 'cancel';
 
@@ -32,8 +34,13 @@ export class EditorCommands {
   private readonly settings = inject(SettingsService);
   private readonly workspaceState = inject(WorkspaceStateService);
   private readonly projectHistory = inject(ProjectHistoryService);
+  private readonly projectClaim = inject(ProjectClaimService);
   private readonly autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private windowSaveTimer?: ReturnType<typeof setTimeout>;
+
+  private skipFocusFor: string | null = null;
+  readonly #focusRequest = signal(0);
+  readonly focusRequest = this.#focusRequest.asReadonly();
   // private readonly terminalService = inject(TerminalService);
 
   constructor() {
@@ -154,20 +161,45 @@ export class EditorCommands {
 
   // ───────────── open ─────────────
 
-  async openFile(id: string): Promise<void> {
+  async openFile(id: string, options: { preview?: boolean; focus?: boolean } = {}): Promise<void> {
+    const { preview = false, focus = true } = options;
     if (!this.editor.hasModel(id)) {
-      await this.nodes.fetchFileContent(id); // the model is built from node.content, so load it first
+      await this.nodes.fetchFileContent(id);
     }
-    this.tabs.openFile(id);
+    const alreadyActive = this.tabs.activeTabId() === id;
+    // Only arm the skip if the tab will actually change; otherwise the flag would leak.
+    if (!focus && !alreadyActive) this.skipFocusFor = id;
+    if (preview) this.tabs.openPreviewFile(id);
+    else {
+      this.tabs.pin(id);
+      this.tabs.openFile(id);
+      this.focusActiveEditor();
+    }
     this.nodes.setActiveNode(id);
+    if (focus && alreadyActive) this.focusActiveEditor(); // the show() effect won't re-run
+  }
+
+  /** Read once by CodeEditor.show(): true means "don't steal focus for this tab switch". */
+  consumeSkipFocus(tabId: string): boolean {
+    const skip = this.skipFocusFor === tabId;
+    this.skipFocusFor = null;
+    return skip;
+  }
+
+  focusActiveEditor(): void {
+    if (this.tabs.activeTabType() === 'CodeEditor' || this.tabs.activeTabType() === 'DiffEditor')
+      this.#focusRequest.update((v) => v + 1);
   }
 
   /** Opens the file at `path` (loading the folders on the way). Returns its id, or null if it isn't in the workspace. */
-  async openPath(path: string): Promise<string | null> {
+  async openPath(
+    path: string,
+    options: { preview?: boolean; focus?: boolean } = {},
+  ): Promise<string | null> {
     const id = await this.nodes.resolveFileId(path);
     if (!id) return null;
     this.nodes.revealInExplorer(id);
-    await this.openFile(id);
+    await this.openFile(id, options);
     return id;
   }
 
@@ -247,12 +279,12 @@ export class EditorCommands {
     return this.closeTabs([id]);
   }
 
-  // closeOthers(id: string) {
-  //   return this.closeTabs(this.tabs.openTabs().filter((t) => t !== id));
-  // }
-
   closeAll() {
     return this.closeTabs(this.tabs.openTabs());
+  }
+
+  prepareForAppClose(): Promise<boolean> {
+    return this.resolveUnsaved([...new Set(this.tabs.dirtyIds())]);
   }
 
   /** Asks about unsaved changes once for the whole group. Returns false if the user cancelled or a save failed. */
@@ -265,23 +297,27 @@ export class EditorCommands {
         this.tabs.isDirty(fileId) && this.editor.ownersOf(fileId).every((o) => closing.has(o)),
     );
 
-    if (atRisk.length) {
-      const choice =
-        atRisk.length === 1
-          ? await this.messageService.askSaveDirtyFile(atRisk.map((id) => this.nodes.nameOf(id))[0])
-          : await this.messageService.askSaveDirtyFiles(atRisk.length);
-      if (choice === 'Cancel') return false;
-      if (choice === 'Don`t save') {
-        atRisk.forEach((id) => this.editor.discardChanges(id));
-      } else {
-        for (const id of atRisk) if (!(await this.saveFile(id))) return false;
-      }
-    }
+    if (!(await this.resolveUnsaved(atRisk))) return false;
 
     const activeTab = this.tabs.closeMany(tabIds);
     if (!activeTab) return true;
     this.nodes.setActiveNode(activeTab);
     this.nodes.selectNode(activeTab, 'single');
+    return true;
+  }
+
+  private async resolveUnsaved(fileIds: string[]): Promise<boolean> {
+    if (!fileIds.length) return true;
+    const choice =
+      fileIds.length === 1
+        ? await this.messageService.askSaveDirtyFile(this.nodes.nameOf(fileIds[0]))
+        : await this.messageService.askSaveDirtyFiles(fileIds.length);
+    if (choice === 'Cancel') return false;
+    if (choice === 'Don`t save') {
+      fileIds.forEach((id) => this.editor.discardChanges(id));
+      return true;
+    }
+    for (const id of fileIds) if (!(await this.saveFile(id))) return false;
     return true;
   }
 
@@ -297,20 +333,22 @@ export class EditorCommands {
   async openProject(path: string): Promise<void> {
     const previousRoot = this.nodes.rootPath();
     if (previousRoot && samePath(previousRoot, path)) return;
-    if (!(await this.workspaceState.prepareProjectSwitch())) return;
-    if (!(await this.closeAll())) {
-      this.workspaceState.cancelProjectSwitch();
-      return;
-    }
-    await this.nodes.loadFolder(path);
-    const openedRoot = this.nodes.rootPath();
-    if (!openedRoot || !samePath(openedRoot, path)) {
-      if (previousRoot)
-        await this.workspaceState.restoreProject(previousRoot, (id) => this.openFile(id));
-      else this.workspaceState.cancelProjectSwitch();
-      return;
-    }
-    await this.workspaceState.restoreProject(openedRoot, (id) => this.openFile(id));
+    await runIfProjectFree(path, (folder) => this.projectClaim.tryFocusHolder(folder), async () => {
+      if (!(await this.workspaceState.prepareProjectSwitch())) return;
+      if (!(await this.closeAll())) {
+        this.workspaceState.cancelProjectSwitch();
+        return;
+      }
+      await this.nodes.loadFolder(path);
+      const openedRoot = this.nodes.rootPath();
+      if (!openedRoot || !samePath(openedRoot, path)) {
+        if (previousRoot)
+          await this.workspaceState.restoreProject(previousRoot, (id) => this.openFile(id));
+        else this.workspaceState.cancelProjectSwitch();
+        return;
+      }
+      await this.workspaceState.restoreProject(openedRoot, (id) => this.openFile(id));
+    });
   }
 
   async closeFolder(): Promise<void> {

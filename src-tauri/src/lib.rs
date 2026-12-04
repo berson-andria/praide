@@ -20,12 +20,12 @@ pub fn run_askpass_helper() -> ExitCode {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(commands::fs::SearchCancellation(Arc::new(AtomicBool::new(
             false,
         ))))
         .manage(commands::lsp::LspState::default())
-        .manage(commands::pty::PtyState::default())
+        .manage(commands::lsp::LspInstallState::default())
         .manage(commands::codemap::CodeMapState::default())
         .manage(services::watcher::WorkspaceWatcher::default())
         .manage(services::project::ProjectState::default())
@@ -33,6 +33,37 @@ pub fn run() {
             let handle = app.handle().clone();
             let resource_dir = app.path().resource_dir().ok();
             let app_data_dir = app.path().app_data_dir()?;
+            app.try_state::<services::project::ProjectState>()
+                .ok_or_else(|| std::io::Error::other("ProjectState was not managed before setup"))?
+                .set_locks_dir(app_data_dir.join("locks"))?;
+            let key_handle = app.handle().clone();
+            let focus_handle = app.handle().clone();
+            let locks_dir = app_data_dir.join("locks");
+            let listener = services::project_focus::spawn_focus_listener(
+                locks_dir,
+                move || {
+                    key_handle
+                        .state::<services::project::ProjectState>()
+                        .held_key()
+                },
+                move || {
+                    let handle = focus_handle.clone();
+                    let callback_handle = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        let state = callback_handle.state::<services::project::ProjectState>();
+                        let label = state.held_window_label().unwrap_or_else(|| "main".into());
+                        let window = callback_handle
+                            .get_webview_window(&label)
+                            .or_else(|| callback_handle.get_webview_window("main"));
+                        if let Some(window) = window {
+                            let _ = window.unminimize();
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    });
+                },
+            );
+            app.manage(FocusListener { _handle: listener });
             app.manage(services::runs::RunManager::with_runtime_dirs(
                 resource_dir,
                 Some(app_data_dir),
@@ -44,7 +75,7 @@ pub fn run() {
                         .reload_changed(&root, &paths);
                 });
             // Local server that git / ssh questions (password, passphrase, host key) are sent to.
-            app.manage(commands::askpass::Askpass::start(app.handle().clone())?);
+            app.manage(commands::askpass::start(app.handle().clone())?);
             Ok(())
         })
         .plugin(
@@ -55,8 +86,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![
+        .plugin(tauri_plugin_shell::init());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    let app = builder.invoke_handler(tauri::generate_handler![
             commands::fs::read_directory_content,
             commands::fs::get_files,
             commands::fs::read_text_file,
@@ -67,6 +102,11 @@ pub fn run() {
             commands::git::git_run,
             commands::askpass::askpass_answer,
             commands::lsp::lsp_start,
+            commands::lsp::lsp_registry,
+            commands::lsp::lsp_availability,
+            commands::lsp::lsp_install,
+            commands::lsp::lsp_install_cancel,
+            commands::lsp::lsp_uninstall,
             commands::lsp::lsp_send,
             commands::lsp::lsp_stop,
             commands::secrets::secret_set,
@@ -81,6 +121,8 @@ pub fn run() {
             commands::watcher::watch_start,
             commands::watcher::watch_stop,
             commands::project::project_open,
+            commands::project::project_focus_existing,
+            commands::project::project_open_elsewhere,
             commands::project::project_close,
             commands::project::launch_args,
             commands::project::window_new,
@@ -150,7 +192,8 @@ pub fn run() {
             commands::codemap::codemap_symbol_source,
             commands::codemap::codemap_install_languages,
             commands::codemap::codemap_missing_languages,
-            commands::diagnostics::set_log_level
+            commands::diagnostics::set_log_level,
+            commands::census::workspace_census
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -163,4 +206,8 @@ pub fn run() {
             }
         }
     });
+}
+
+struct FocusListener {
+    _handle: services::project_focus::ListenerHandle,
 }

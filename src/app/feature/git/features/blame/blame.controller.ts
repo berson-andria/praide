@@ -24,6 +24,11 @@ export class BlameController implements EditorExtension {
   private renderTimer?: ReturnType<typeof setTimeout>;
   private blameTimer?: ReturnType<typeof setTimeout>;
   private request = 0;
+
+  private static counter = 0;
+  private readonly cls = `git-blame-eol-${BlameController.counter++}`;
+  private styleEl: HTMLStyleElement | null = null;
+
   /** How long to wait after typing before blaming again. Grows if git is slow on this file. */
   private delay = 800;
 
@@ -69,6 +74,8 @@ export class BlameController implements EditorExtension {
         { injector },
       ),
     );
+    this.styleEl = document.createElement('style');
+    document.head.appendChild(this.styleEl);
   }
 
   /** A different model is now shown (or none). */
@@ -112,6 +119,8 @@ export class BlameController implements EditorExtension {
     this.decorations.clear();
     this.service.forget(this.model);
     this.model = null;
+    this.styleEl?.remove();
+    this.styleEl = null;
   }
 
   // ───────────── drawing ─────────────
@@ -147,17 +156,19 @@ export class BlameController implements EditorExtension {
       this.decorations.clear();
       return;
     }
-    note = note.substring(0, 71) + '...';
+    if (note.length > 71) note = note.substring(0, 71) + '…';
     const column = model.getLineMaxColumn(line);
+
+    // Dynamic text goes in a CSS rule, because ::after content can't come from the decoration itself.
+    if (this.styleEl) {
+      this.styleEl.textContent = `.${this.cls}::after{content:${JSON.stringify('\u00a0\u00a0\u00a0\u00a0' + note)};}`;
+    }
 
     this.decorations.set([
       {
         range: new this.monaco.Range(line, column, line, column),
         options: {
-          after: {
-            content: `\u00a0\u00a0\u00a0\u00a0${note}`,
-            inlineClassName: 'git-blame-inline',
-          },
+          afterContentClassName: `git-blame-inline ${this.cls}`,
           showIfCollapsed: true,
         },
       },

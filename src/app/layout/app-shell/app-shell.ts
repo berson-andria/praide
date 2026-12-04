@@ -1,10 +1,12 @@
 import { WorkflowService } from './../../core/services/runs/workflow.service';
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   computed,
   effect,
   inject,
+  isDevMode,
   NgZone,
   signal,
   untracked,
@@ -13,7 +15,7 @@ import { MainPanel } from '../panels/main/main';
 import { LeftPanel } from '../panels/left-panel/left-panel';
 import { NodeStore } from '../../core/store/node.store';
 import { WorkspaceWatcherService } from '../../core/services/file-system/workspace-watcher.service';
-import { getCurrentWindow, Window, currentMonitor } from '@tauri-apps/api/window';
+import { getCurrentWindow, Window } from '@tauri-apps/api/window';
 
 import { EditorCommands } from '../../feature/editor/editor.commands';
 import { EditorService } from '../../feature/editor/services/editor.service';
@@ -21,6 +23,7 @@ import { LayoutService, Toolkit } from '../../core/services/layout.service';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   lucideAlertTriangle,
+  lucideBell,
   lucideBraces,
   lucideChevronDown,
   lucideChevronRight,
@@ -32,6 +35,7 @@ import {
   lucideGitGraph,
   lucideHighlighter,
   lucideLock,
+  lucideMessagesSquare,
   lucideOctagonX,
   lucidePanelLeft,
   lucidePlus,
@@ -58,6 +62,10 @@ import { TrustSetting } from '../../shared/components/trust-setting/trust';
 import { NoEntry, NoEntryResult } from '../../shared/components/no-entry/no-entry';
 import { findNodeByPath } from '../../core/services/file-system/external-watcher.utils';
 import { LspBridgeService } from '../../core/services/lsp/lsp-bridge.service';
+import { NavigationService } from '../../core/services/navigation/navigation.service';
+import { UpdateService } from '../../core/services/update.service';
+import { WorkspaceStateService } from '../../core/services/workspace-state.service';
+import { CommandService } from '../../core/services/command/command.service';
 
 @Component({
   selector: 'app-shell',
@@ -97,6 +105,8 @@ import { LspBridgeService } from '../../core/services/lsp/lsp-bridge.service';
       lucideLock,
       lucideX,
       lucideWorkflow,
+      lucideMessagesSquare,
+      lucideBell,
     }),
   ],
 })
@@ -110,11 +120,15 @@ export class AppShell {
   readonly gitClient = inject(GitClient);
   readonly ngZone = inject(NgZone);
   protected tabStore = inject(TabStore);
+  protected readonly navigation = inject(NavigationService);
   readonly monitoring = inject(MonitoringService);
   readonly chatService = inject(ChatService);
   readonly projectHistory = inject(ProjectHistoryService);
   readonly workflowService = inject(WorkflowService);
   readonly dialogService = inject(DialogService);
+  readonly appCommands = inject(CommandService);
+  protected readonly updateService = inject(UpdateService);
+  private readonly workspaceState = inject(WorkspaceStateService);
 
   private readonly lsp = inject(LspBridgeService);
 
@@ -155,6 +169,10 @@ export class AppShell {
 
   constructor() {
     this.currentWindow = getCurrentWindow();
+    this.workspaceState.setCloseGuard(() => this.commands.prepareForAppClose());
+    afterNextRender(() => {
+      if (!isDevMode()) void this.updateService.checkForUpdates('startup');
+    });
     effect(() => {
       const root = this.nodeStore.rootPath();
 

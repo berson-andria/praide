@@ -3,6 +3,7 @@
     <div class="tabs">
       <div
         class="opened-tabs"
+        [class.highlight-dirty]="tabStore.dirtyHighlightActive()"
         cdkDropList
         cdkDropListOrientation="horizontal"
         (cdkDropListDropped)="onTabDrop($event)"
@@ -19,6 +20,8 @@
             [class.is-dirty]="tab.dirty"
             [class.is-diff]="tab.kind === 'diff'"
             [attr.data-tab-id]="tab.id"
+            [class.is-preview]="tab.preview"
+            (dblclick)="pinTab(tab.id)"
             cdkDrag
             cdkDragLockAxis="x"
             [title]="tab.tooltip"
@@ -34,7 +37,11 @@
                 fileBadge(tab)?.letter
               }}</span>
             </span>
-            <button class="icon-btn" (click)="$event.stopPropagation(); closeTab(tab.id)">
+            <button
+              class="icon-btn"
+              [attr.aria-label]="tab.dirty ? 'Close, unsaved changes' : 'Close'"
+              (click)="$event.stopPropagation(); closeTab(tab.id)"
+            >
               <ng-icon name="lucideX"></ng-icon>
             </button>
           </div>
@@ -43,30 +50,28 @@
     </div>
   }
   <div class="workspace-content">
-    @if (nodeStore.rootPath()) {
-      @if (!activeTab()) {
-        <empty-workspace />
-      } @else {
-        @switch (activeTab()?.kind) {
-          @case ('task') {
-            <app-task-view [taskId]="activeTab()?.id" />
-          }
-          @case ('review') {
-            <p>task review view</p>
-          }
-          @case ('note') {
-            <note-view [noteId]="activeTab()?.id" />
-          }
-          @case ('chat') {
-            <app-chat [chatId]="activeTab()!.id" />
-          }
-          @default {
-            <text-editor />
-          }
+    @if (!nodeStore.rootPath() && !activeTab()) {
+      <no-folder />
+    } @else if (!activeTab()) {
+      <empty-workspace />
+    } @else {
+      @switch (activeTab()?.kind) {
+        @case ('task') {
+          <app-task-view [taskId]="activeTab()?.id" />
+        }
+        @case ('review') {
+          <p>task review view</p>
+        }
+        @case ('note') {
+          <note-view [noteId]="activeTab()?.id" />
+        }
+        @case ('chat') {
+          <app-chat [chatId]="activeTab()!.id" />
+        }
+        @default {
+          <text-editor />
         }
       }
-    } @else {
-      <no-folder />
     }
   </div>
 </div>

@@ -42,16 +42,8 @@
             <div class="menu">
               <div class="menu-item-group">
                 @for (project of projectHistory.history().projects; track project.path) {
-                  <button
-                    class="menu-item"
-                    role="menuitem"
-                    [disabled]="project.missing"
-                    (click)="openRecent(project.path)"
-                  >
+                  <button class="menu-item" role="menuitem" (click)="openRecent(project.path)">
                     {{ project.path }}
-                    @if (project.missing) {
-                      <span class="chip">Missing</span>
-                    }
                   </button>
                 }
               </div>
@@ -79,7 +71,14 @@
             Close Folder
           </button>
           <button class="menu-item" role="menuitem">
-            Setting <span class="chip" (click)="layoutService.openSettingDialog()">Ctrl + ,</span>
+            Setting <span class="chip" (click)="dialogService.openSettingDialog()">Ctrl + ,</span>
+          </button>
+          <button
+            class="menu-item"
+            role="menuitem"
+            (click)="updateService.checkForUpdates('manual')"
+          >
+            Check for updates...
           </button>
           <button class="menu-item" role="menuitem" (click)="close()">Exit</button>
         </div>
@@ -88,7 +87,13 @@
     <button class="icon-btn" (click)="layoutService.toggleLeftPanel()">
       <ng-icon name="lucidePanelLeft" />
     </button>
-    <button class="icon-btn" type="button" aria-label="Back">
+    <button
+      class="icon-btn"
+      type="button"
+      aria-label="Back"
+      (click)="navigation.back()"
+      [disabled]="!navigation.canBack()"
+    >
       <svg
         width="16"
         height="16"
@@ -103,7 +108,13 @@
         <path d="M10 3L5 8l5 5" />
       </svg>
     </button>
-    <button class="icon-btn" type="button" aria-label="Forward" disabled>
+    <button
+      class="icon-btn"
+      type="button"
+      aria-label="Forward"
+      (click)="navigation.forward()"
+      [disabled]="!navigation.canForward()"
+    >
       <svg
         width="16"
         height="16"
@@ -122,22 +133,20 @@
       {{ nodeStore.rootName() | uppercase }}
     </h3>
   </div>
+  <div class="title-bar__middle">
+    <button
+      class="title-bar__search"
+      type="button"
+      aria-label="Search"
+      (click)="dialogService.openSearchDialog()"
+    >
+      <span>Search files, text, tasks, symbols</span>
+      <span class="chip">Ctrl + P</span>
+    </button>
 
-  <button
-    class="title-bar__search"
-    type="button"
-    aria-label="Search"
-    (click)="layoutService.openSearchDialog()"
-  >
-    <span>Search files, text, tasks, symbols</span>
-    <span class="chip">Ctrl + P</span>
-  </button>
-
-  <div class="title-bar__end" data-tauri-drag-region>
-    <div class="linked-btn chat-actions">
+    <!-- <div class="linked-btn chat-actions">
       <button class="icon-btn main-btn" type="button" (click)="newChat()">
-        <ng-icon name="lucidePlus" />
-        <span>Chat +</span>
+        <ng-icon name="lucideMessagesSquare" />
       </button>
       <button
         class="icon-btn chat-actions__menu-button"
@@ -149,7 +158,7 @@
       >
         <ng-icon name="lucideChevronDown" />
       </button>
-    </div>
+    </div> -->
     <ng-template #chatMenu>
       <div class="menu actions-menu" role="menu">
         <div class="menu-item-group">
@@ -159,19 +168,33 @@
       </div>
     </ng-template>
     @if (tabStore.dirtyCount()) {
-      <button class="icon-btn notif" title="Highlight  Unsaved Files">
+      <button
+        class="icon-btn notif highlight-dirty"
+        [class.is-active]="tabStore.highlightDirty()"
+        title="Highlight  Unsaved Files"
+        (click)="tabStore.toggleHighlightDirty()"
+      >
         <span style="margin-right: 6px">{{ tabStore.dirtyCount() }}</span>
         <ng-icon name="lucideHighlighter" />
       </button>
     }
-    <button
-      class="icon-btn"
-      type="button"
-      aria-label="Settings"
-      (click)="layoutService.openSettingDialog()"
-    >
-      <ng-icon name="lucideSettings2" />
-    </button>
+  </div>
+
+  <div class="title-bar__end" data-tauri-drag-region>
+    <div class="btn-group">
+      <!-- <button class="icon-btn" type="button" aria-label="Notification">
+        <ng-icon name="lucideBell" />
+      </button> -->
+
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Settings"
+        (click)="dialogService.openSettingDialog()"
+      >
+        <ng-icon name="lucideSettings2" />
+      </button>
+    </div>
 
     <div class="title-bar__window-controls">
       <button
@@ -272,7 +295,7 @@
             type="button"
             aria-label="Switch Branch"
             title="Switch Branch"
-            (click)="layoutService.openGitBranch()"
+            (click)="dialogService.openGitBranch()"
           >
             <ng-icon name="lucideGitBranch " />
             <span>{{ currentBranch() }}</span>

@@ -178,6 +178,7 @@ export type RunState = Pick<RunRecord, 'runId' | 'taskId'> &
   Partial<Omit<RunRecord, 'runId' | 'taskId'>>;
 
 export type ApiErrorCode =
+  | 'AlreadyOpen'
   | 'NotFound'
   | 'StaleRev'
   | 'InvalidTransition'

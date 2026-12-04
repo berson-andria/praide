@@ -12,6 +12,7 @@ import { SECTIONS, Section, SettingDef } from './settings.registry';
 import { SettingsService } from './settings.service';
 import { ModelsSettings } from './model-setting/models-settings';
 import { WorkflowSettings } from './workflow-settings/workflow-settings';
+import { LspSettings } from './lsp-settings/lsp-settings';
 
 interface Group {
   id: string;
@@ -24,7 +25,7 @@ interface Group {
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './settings.html',
   styleUrl: './settings.scss',
-  imports: [ModelsSettings, WorkflowSettings],
+  imports: [ModelsSettings, WorkflowSettings, LspSettings],
 })
 export class Settings {
   readonly settings = inject(SettingsService);

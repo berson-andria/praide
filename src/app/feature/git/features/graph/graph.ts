@@ -238,10 +238,10 @@ export class GitGraph {
       this.viewport()?.scrollToIndex(Math.max(0, next - 3));
     }
   }
-  async openDiff(hash: string, file: CommitFile) {
+  async openDiff(hash: string, file: CommitFile, preview: boolean = false) {
     const request = this.gitDiff.requestForCommits(`${hash}^`, hash, file);
     if (request) {
-      const error = await this.gitDiff.open(request);
+      const error = await this.gitDiff.open(request, { preview });
       if (error) this.notices.report({ ok: false, error: error });
     }
   }

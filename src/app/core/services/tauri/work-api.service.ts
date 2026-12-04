@@ -28,6 +28,7 @@ import type {
   WorkflowTemplate,
   WorkflowTrustStatus,
 } from '../../../shared/models/agent.model';
+import { normalizeApiFailure } from '../../../shared/models/api-error.model';
 
 export interface ApiError {
   code: ApiErrorCode;
@@ -62,19 +63,21 @@ export class WorkApiService {
     try {
       return await invoke<T>(command, args);
     } catch (reason) {
-      if (reason && typeof reason === 'object' && 'code' in reason && 'message' in reason)
-        throw {
-          code: String((reason as ApiError).code) as ApiErrorCode,
-          message: String((reason as ApiError).message),
-        } satisfies ApiError;
+      const error = normalizeApiFailure(reason);
       throw {
-        code: 'BadArgs',
-        message: typeof reason === 'string' ? reason : String(reason),
+        code: error.code,
+        message: error.message,
       } satisfies ApiError;
     }
   }
   projectOpen(path: string) {
     return this.call<string>('project_open', { path });
+  }
+  projectOpenElsewhere(path: string) {
+    return this.call<boolean>('project_open_elsewhere', { path });
+  }
+  projectFocusExisting(path: string) {
+    return this.call<'focused' | 'notHeld' | 'unresponsive'>('project_focus_existing', { path });
   }
   projectClose() {
     return this.call<void>('project_close');

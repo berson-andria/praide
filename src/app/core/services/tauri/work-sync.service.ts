@@ -14,8 +14,13 @@ import type { RunFinishedEvent } from '../../../shared/models/agent.model';
 import { RunService } from '../runs/run.service';
 import { WorkflowService } from '../runs/workflow.service';
 import { ProjectHistoryService } from '../project-history.service';
+import { TabStore } from '../../store/tab.store';
 import { PatchStore } from '../../store/patch.store';
 import { PatchService } from '../patches/patch.service';
+import { closeRejectedProject } from '../../../shared/models/project-claim.model';
+import { folderName } from '../project-claim.service';
+import { hasApiErrorCode } from '../../../shared/models/api-error.model';
+import { samePath } from '../file-system/external-watcher.utils';
 
 export function refreshFinishedRun(
   event: RunFinishedEvent,
@@ -29,6 +34,7 @@ export function refreshFinishedRun(
 @Injectable({ providedIn: 'root' })
 export class WorkSyncService {
   private readonly nodes = inject(NodeStore);
+  private readonly tabs = inject(TabStore);
   private readonly tasks = inject(TaskStore);
   private readonly notes = inject(NoteStore);
   private readonly taskService = inject(TaskService);
@@ -120,6 +126,20 @@ export class WorkSyncService {
       });
       return this.tasks.loaded() && this.notes.loaded();
     } catch (e) {
+      if (hasApiErrorCode(e, 'AlreadyOpen') && path) {
+        closeRejectedProject(
+          () => {
+            const rootPath = this.nodes.rootPath();
+            if (rootPath && samePath(rootPath, path)) this.tabs.closeAll();
+          },
+          () => {
+            const rootPath = this.nodes.rootPath();
+            if (rootPath && samePath(rootPath, path)) this.nodes.closeFolder();
+          },
+          () => this.notices.info(`${folderName(path)} was opened in another window`),
+        );
+        return false;
+      }
       this.notices.error((e as { message?: string })?.message ?? String(e));
       return false;
     }

@@ -8,26 +8,52 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 
 ## Ownership and boundaries
 
-- Rust owns project data and enforces validation, status transitions, and
-  mutation rules. Angular and the Python SDK are clients so that UI and
-  automation cannot drift into separate data models or policy.
+- Rust owns Praide's records (tasks, notes, proposals, runs, patches) and host
+  services where speed matters or work must never run in the frontend: Git,
+  LSP processes, PTY, search, watcher, codemap, and model broker. Angular owns
+  UI state (tabs, editor state, nodes, notices, output), settings read and
+  written through the Tauri fs plugin in the project or app data, and
+  lightweight workspace file operations through that plugin. Project data
+  does not include user source files.
+- Rust retains missing folders in project history and the frontend hides them.
+  This preserves recent-project history while keeping unavailable folders out
+  of the frontend list.
+- Same-project exclusion uses one OS lock per project in app data. Focus uses
+  a request file and acknowledgment; there is no socket, listening port, or
+  new crate. `ProjectState`, watchers, codemap state, and run state are
+  process-local by decision.
+- Git, askpass, and PTY logic live in their own Rust services; commands
+  validate and delegate, keeping process logic with each host service.
+- Navigation back/forward belongs to tab history, while editor navigation
+  records cursor positions.
 - Tauri commands and JSON-RPC methods call the same Rust services. This keeps
   authorization and validation at the service boundary rather than duplicating
   them in transports.
 - Events are the synchronization mechanism for Angular caches. Components do
   not mutate cache state, keeping local UI state from becoming a second
   authoritative copy.
-- Angular owns settings because they are UI preferences with existing user and
-  workspace scopes. Rust reads settings only where a host operation requires
-  them.
+- Angular owns settings, read and written through the Tauri fs plugin at
+  project level or in app data.
 - The Python SDK communicates with Rust over JSON-RPC and never reads or writes
   project files. Keeping the on-disk representation private allows storage
   changes without breaking workflows.
-
+- The SDK keeps private copies of the protocol file descriptors so workflow
+  output and child processes cannot consume or write protocol streams.
+- Rust owns the language-server registry and detection of what can run, because binary resolution
+  and, later, installs are host operations and the list ships with a release. Angular owns the
+  user's choices (disabled and preferred servers) because they are settings.
+- Installs run in Rust, into app data, with pinned versions and checksums. A download is verified before
+  anything is extracted, package managers run with scripts disabled, and an install counts only once its
+  marker file is written, last, so a crash or a cancel never leaves something that looks installed.
+- Progress of one long call travels on that call's channel, as for the code map index, not as broadcast events:
+  the owner of the call owns its progress, and no event names or listeners are added.
+- The languages a folder uses come from a small walk of the folder, not the code map: it answers in
+  milliseconds, needs no open workspace, and is not limited to languages the code map can extract.
+- Notices are Angular-owned UI state. Long work is a task notice the user cannot close, so it stays visible.
 ## Project data
 
-- Tasks, notes, proposals, and run records are project data managed by Rust.
-  Settings remain separate because Angular owns their writes.
+- Rust owns Praide records: tasks, notes, proposals, runs, and patches.
+  Settings are Angular-owned and read and written through the Tauri fs plugin.
 - One file per task or note limits the scope of writes and reduces conflicts
   when project data is shared intentionally. Atomic replacement prevents
   partially written records.
@@ -61,6 +87,12 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 
 ## Superseded decisions
 
+- Rust owns all project data -> Rust owns Praide records and heavy host work;
+  Angular owns UI state, settings and lightweight workspace file operations
+  via the Tauri fs plugin.
+- Missing folders marked missing in the UI -> Rust keeps them, the frontend
+  hides them.
+- Git/PTY/askpass logic in commands -> own Rust services.
 - Task records in Git -> ignored by default: branch switches removed them.
 - Note anchor for task links -> link stored on the task only: one authoritative
   link avoids duplicated state that could drift.
@@ -79,9 +111,18 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   changes remain an explicit user action.
 - Per-task workflow field -> rejected: routing belongs in `main.py`, not task
   metadata.
-- Branch per task -> patches apply to the working tree in v1: task branch
+- Branch per task -> patches apply to the working tree: task branch
   metadata does not change the patch target.
 - Full-record create inputs -> dedicated input types: clients must not choose
   identity, status, timestamps, schema version, or revision.
 - Single task anchor -> `anchors` list: tasks can reference multiple files
   (capped at 20), with legacy single `anchor` files migrated on load.
+- Hardcoded LSP list in Angular -> embedded `servers.json` in Rust: adding a server or an
+  alternative for a language is data, and detection and installs are host operations.
+- Per-server `lsp.<id>.*` settings -> `lsp.disabledServers` and `lsp.preferredServers`: setting keys
+  are declared statically, and servers are now data.
+- Start the first candidate and let it fail when nothing is installed -> ask once with an install dialog: a failed start of a program that is not there is noise, not information.
+- Install dialog that shows progress -> a dialog that only decides, plus a task notice: a modal that waits for an install blocks the view.
+- Detect every registered server at startup -> detect on demand, per language shown or opened: forty entries must cost nothing until used.
+- `lsp_servers` -> `lsp_registry` (static list) and `lsp_availability` (detection for the ids asked about).
+- Install progress as events with an install id -> a channel on the `lsp_install` call.

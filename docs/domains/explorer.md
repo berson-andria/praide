@@ -97,8 +97,15 @@ results; there is no shared structured error type.
 - **Expand folder:** folder click -> `toggleFolder()` -> `toggleFolderExpansion`
   -> `_loadFolder` -> `readDirectoryContents` -> Rust directory read ->
   Rust scan -> patch `nodes`/folder `children`.
-- **Open file:** file click -> `fetchFileContent(id)` -> Rust file read ->
-  patch file `content` -> `EditorCommands.openFile`.
+- **Open file (tree click vs double-click):**
+  - Single-click (`FileNode.onClick`, [file-node.ts](../../src/app/feature/explorer/node/file-node/file-node.ts:52)):
+    when not renaming and without selection modifiers (Ctrl/Cmd, Shift), selects the node
+    (`selectNode(id, 'single')`) and calls `EditorCommands.openFile(id, { preview: true, focus: false })`.
+    This opens the file in the single preview slot (replacing a clean preview in place) and skips
+    focusing the editor so keyboard focus remains in the explorer tree.
+  - Double-click (`FileNode.onDoubleClick`, [file-node.ts](../../src/app/feature/explorer/node/file-node/file-node.ts:60)):
+    calls `EditorCommands.openFile(id, { preview: false, focus: true })`. This pins any existing
+    preview tab via `TabStore.pin(id)`, opens it as a permanent tab, and focuses the Monaco editor.
 - **Create/rename/delete/move/copy:** component/store action -> `NodeStore`
   mutation method -> plugin-fs or the Rust node-creation command -> immediate `patchState`
   (`create`) / `applyRenamed/Removed/Created` -> watcher may repeat but state is
@@ -108,20 +115,6 @@ results; there is no shared structured error type.
   file content is read through the Rust file-read command and conflict/reload logic runs.
 
 ## 6. Gaps
-
-- Explorer mutation ownership is incomplete: save/rename/delete/copy/mkdir use
-  Angular plugin-fs directly, not Rust services or Tauri commands.
-- Workspace search walks and searches files inside the Tauri command boundary;
-  it does not call an explicit Rust service function ([fs.rs](../../src-tauri/src/commands/fs.rs:120)).
-- Rust `FolderNode.isExpanded` has no TS field; Angular's separate UI state is the
-  only expansion source. This is intentionally a UI-state split, not established as
-  complete in Rust.
-- `FileNode.isDirty` exists on both sides, but Angular `isDirty` is declared and
-  Rust `isDirty` is produced; whether it is synchronized with TabStore is unverified.
-- External-edit conflict handling, own-save suppression, and watcher batching are
-  implemented in Angular because Rust emits generic filesystem events.
-- End-to-end native search streaming, Unix watcher behavior, and release behavior
-  are unverified.
 
 ## 7. Logic in the wrong layer
 

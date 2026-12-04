@@ -7,6 +7,8 @@ import { message } from '@tauri-apps/plugin-dialog';
 import { EditorCommands } from '../../../feature/editor/editor.commands';
 import { GitBlameService } from '../../../feature/git/services/git-blame.service';
 import { TabStore } from '../../store/tab.store';
+import { DialogService } from '../dialog/dialog.service';
+import { NavigationService } from '../navigation/navigation.service';
 
 /**
  * Connects command ids to what the app actually does.
@@ -18,6 +20,8 @@ export function registerAppCommands(): void {
   const tabStore = inject(TabStore);
   const store = inject(NodeStore);
   const layout = inject(LayoutService);
+  const dialog = inject(DialogService);
+  const navigation = inject(NavigationService);
 
   // ── files ──
   commands.register('file.save', async () => {
@@ -26,6 +30,7 @@ export function registerAppCommands(): void {
     const tab = tabStore.activeTab();
 
     if (tab.type !== 'DiffEditor' && tab.type !== 'CodeEditor') return;
+    tabStore.pin(id);
     if (tabStore.isDiffTab(id)) {
       const modified = tabStore.diffTabs()[id].request.modified;
       if (modified.kind === 'worktree' && tabStore.isDirty(modified.fileId)) {
@@ -33,8 +38,9 @@ export function registerAppCommands(): void {
       }
       return;
     } else {
-      if (!tabStore.isDirty(id)) return;
-      return await editorCommand.saveFile(id);
+      const saved = tabStore.isDirty(id) ? await editorCommand.saveFile(id) : undefined;
+      editorCommand.focusActiveEditor();
+      return saved;
     }
   });
   commands.register('file.saveAll', () => editorCommand.saveAll());
@@ -52,8 +58,10 @@ export function registerAppCommands(): void {
     if (!id) return;
     await editorCommand.closeTab(id);
   });
-  commands.register('tab.next', () => cycleTab(tabStore, +1));
-  commands.register('tab.previous', () => cycleTab(tabStore, -1));
+  commands.register('tab.next', () => tabStore.cycleTab(+1));
+  commands.register('tab.previous', () => tabStore.cycleTab(-1));
+  commands.register('navigation.back', () => navigation.back());
+  commands.register('navigation.forward', () => navigation.forward());
 
   commands.register('view.toggleBottomPanel', () => layout.toggleBottomPanel());
   // commands.register('view.toggleRightSideBar', () => layout.toggleSecondarySideBar());
@@ -61,7 +69,7 @@ export function registerAppCommands(): void {
   //   commands.register('search.global',      () => layout.showSearchPanel('content'));
   //   commands.register('search.file',        () => layout.showSearchPanel('files'));
   // commands.register('search.global', () => layout.openGlobalSearch());
-  commands.register('search.file', () => layout.openSearchDialog());
+  commands.register('search.file', () => dialog.openSearchDialog());
 
   commands.register('explorer.selectAll', () => store.selectAllSiblings());
   commands.register('explorer.copy', () => store.copySelection());
@@ -74,11 +82,4 @@ export function registerAppCommands(): void {
   });
   const blame = inject(GitBlameService);
   commands.register('git.toggleBlame', () => blame.toggle());
-}
-
-function cycleTab(store: InstanceType<typeof TabStore>, direction: 1 | -1): void {
-  const tabs = store.openTabs();
-  if (tabs.length < 2) return;
-  const current = tabs.indexOf(store.activeTabId() ?? '');
-  store.activate(tabs[(current + direction + tabs.length) % tabs.length]);
 }

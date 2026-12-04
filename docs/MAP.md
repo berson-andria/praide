@@ -1,6 +1,6 @@
 # Praide module map
 
-Last updated: 2026-11-24
+Last updated: 2026-12-02
 
 <!-- TREE:START -->
 ```text
@@ -15,6 +15,7 @@ Last updated: 2026-11-24
 │   │   ├── lsp.md
 │   │   ├── model.md
 │   │   ├── nodes.md
+│   │   ├── notifications.md
 │   │   ├── output.md
 │   │   ├── patches.md
 │   │   ├── proposals.md
@@ -24,6 +25,7 @@ Last updated: 2026-11-24
 │   │   ├── tabs.md
 │   │   ├── tasks-notes.md
 │   │   ├── terminal.md
+│   │   ├── updater.md
 │   │   ├── watcher-fs.md
 │   │   └── workspace.md
 │   ├── CONTEXT.md
@@ -31,6 +33,7 @@ Last updated: 2026-11-24
 │   ├── UNWIRED.local.md
 │   └── architecture.md
 ├── scripts/
+│   ├── check-version.mjs
 │   ├── docs-check.mjs
 │   └── docs-tree.mjs
 ├── sdk/
@@ -43,18 +46,56 @@ Last updated: 2026-11-24
 │       │   ├── propose_split.py
 │       │   └── steps.py
 │       ├── praide/
-│       │   └── __init__.py
+│       │   ├── __pycache__/
+│       │   │   ├── __init__.cpython-313.pyc
+│       │   │   └── __init__.cpython-314.pyc
+│       │   ├── __init__.py
+│       │   └── py.typed
+│       ├── praide_mock/
+│       │   ├── __pycache__/
+│       │   │   ├── __init__.cpython-313.pyc
+│       │   │   ├── __main__.cpython-313.pyc
+│       │   │   └── host.cpython-313.pyc
+│       │   ├── FIDELITY.md
+│       │   ├── __init__.py
+│       │   ├── __main__.py
+│       │   └── host.py
 │       ├── templates/
 │       │   ├── blank.py
 │       │   ├── edit-file.py
 │       │   └── steps.py
 │       ├── tests/
-│       │   └── test_default_workflow.py
-│       └── workflows/
-│           ├── context.py
-│           ├── main.py
-│           ├── parse.py
-│           └── prompts.py
+│       │   ├── __pycache__/
+│       │   │   ├── test_default_workflow.cpython-313.pyc
+│       │   │   ├── test_default_workflow.cpython-314.pyc
+│       │   │   ├── test_docs.cpython-313.pyc
+│       │   │   ├── test_docs.cpython-314.pyc
+│       │   │   ├── test_mock_host.cpython-313.pyc
+│       │   │   ├── test_protocol.cpython-313.pyc
+│       │   │   └── test_protocol.cpython-314.pyc
+│       │   ├── fixtures/
+│       │   │   └── mock.json
+│       │   ├── test_default_workflow.py
+│       │   ├── test_docs.py
+│       │   ├── test_mock_host.py
+│       │   └── test_protocol.py
+│       ├── workflows/
+│       │   ├── __pycache__/
+│       │   │   ├── context.cpython-313.pyc
+│       │   │   ├── context.cpython-314.pyc
+│       │   │   ├── main.cpython-313.pyc
+│       │   │   ├── main.cpython-314.pyc
+│       │   │   ├── parse.cpython-313.pyc
+│       │   │   ├── parse.cpython-314.pyc
+│       │   │   ├── prompts.cpython-313.pyc
+│       │   │   └── prompts.cpython-314.pyc
+│       │   ├── context.py
+│       │   ├── main.py
+│       │   ├── parse.py
+│       │   └── prompts.py
+│       ├── LICENSE
+│       ├── README.md
+│       └── pyproject.toml
 ├── src/
 │   ├── app/
 │   │   ├── core/
@@ -76,12 +117,22 @@ Last updated: 2026-11-24
 │   │   │   │   │   ├── fs-events.ts
 │   │   │   │   │   └── workspace-watcher.service.ts
 │   │   │   │   ├── lsp/
+│   │   │   │   │   ├── language-census.ts
 │   │   │   │   │   ├── lsp-bridge.service.ts
 │   │   │   │   │   ├── lsp-client.ts
 │   │   │   │   │   ├── lsp-convert.ts
+│   │   │   │   │   ├── lsp-install.service.ts
 │   │   │   │   │   ├── lsp-manager.service.ts
 │   │   │   │   │   ├── lsp-monitor.service.ts
-│   │   │   │   │   └── lsp-servers.ts
+│   │   │   │   │   ├── lsp-prompt.service.ts
+│   │   │   │   │   ├── lsp-selection.ts
+│   │   │   │   │   ├── lsp-servers.ts
+│   │   │   │   │   ├── lsp-text.ts
+│   │   │   │   │   ├── lsp.registry.service.ts
+│   │   │   │   │   ├── missing-server-dialog.ts
+│   │   │   │   │   └── workspace-languages.service.ts
+│   │   │   │   ├── navigation/
+│   │   │   │   │   └── navigation.service.ts
 │   │   │   │   ├── notification/
 │   │   │   │   │   ├── notification-list.ts
 │   │   │   │   │   └── notification.service.ts
@@ -104,13 +155,15 @@ Last updated: 2026-11-24
 │   │   │   │   ├── layout.service.ts
 │   │   │   │   ├── message.service.ts
 │   │   │   │   ├── monitoring.service.ts
-│   │   │   │   ├── persistance.service.ts
+│   │   │   │   ├── project-claim.service.ts
 │   │   │   │   ├── project-history.service.ts
 │   │   │   │   ├── project-startup.service.ts
 │   │   │   │   ├── replace.service.ts
 │   │   │   │   ├── settings-runtime.service.ts
+│   │   │   │   ├── update.service.ts
 │   │   │   │   └── workspace-state.service.ts
 │   │   │   └── store/
+│   │   │       ├── navigation.store.ts
 │   │   │       ├── node.state.ts
 │   │   │       ├── node.store.ts
 │   │   │       ├── note.store.ts
@@ -242,6 +295,7 @@ Last updated: 2026-11-24
 │   │   │   │   │   ├── git-client.service.ts
 │   │   │   │   │   ├── git-dialog.service.ts
 │   │   │   │   │   ├── git-diff.service.ts
+│   │   │   │   │   ├── git-output.ts
 │   │   │   │   │   └── git.service.ts
 │   │   │   │   ├── ui/
 │   │   │   │   │   ├── git-dialogs.ts
@@ -261,6 +315,7 @@ Last updated: 2026-11-24
 │   │   │   │   │   └── note-view.ts
 │   │   │   │   └── note.service.ts
 │   │   │   ├── output/
+│   │   │   │   ├── output-view.ts
 │   │   │   │   ├── output.format.ts
 │   │   │   │   ├── output.model.ts
 │   │   │   │   ├── output.service.ts
@@ -282,6 +337,10 @@ Last updated: 2026-11-24
 │   │   │   │   ├── search.service.ts
 │   │   │   │   └── search.ts
 │   │   │   ├── setting/
+│   │   │   │   ├── lsp-settings/
+│   │   │   │   │   ├── lsp-settings.html
+│   │   │   │   │   ├── lsp-settings.scss
+│   │   │   │   │   └── lsp-settings.ts
 │   │   │   │   ├── model-setting/
 │   │   │   │   │   ├── model-entry.model.ts
 │   │   │   │   │   ├── models-settings.html
@@ -370,8 +429,10 @@ Last updated: 2026-11-24
 │   │   │   │   └── tooltip-title.ts
 │   │   │   ├── models/
 │   │   │   │   ├── agent.model.ts
+│   │   │   │   ├── api-error.model.ts
 │   │   │   │   ├── pagination.model.ts
 │   │   │   │   ├── persistence.model.ts
+│   │   │   │   ├── project-claim.model.ts
 │   │   │   │   ├── project-startup.model.ts
 │   │   │   │   └── workspace-state.model.ts
 │   │   │   ├── pipe/
@@ -398,6 +459,7 @@ Last updated: 2026-11-24
 │   ├── src/
 │   │   ├── commands/
 │   │   │   ├── askpass.rs
+│   │   │   ├── census.rs
 │   │   │   ├── codemap.rs
 │   │   │   ├── diagnostics.rs
 │   │   │   ├── fs.rs
@@ -416,13 +478,22 @@ Last updated: 2026-11-24
 │   │   │   └── watcher.rs
 │   │   ├── services/
 │   │   │   ├── codemap/
+│   │   │   │   ├── call_specs.json
+│   │   │   │   ├── call_specs.rs
 │   │   │   │   ├── extract.rs
 │   │   │   │   ├── graph.rs
 │   │   │   │   ├── languages.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── service.rs
 │   │   │   │   ├── store.rs
+│   │   │   │   ├── structure.rs
 │   │   │   │   └── tree.rs
+│   │   │   ├── lsp/
+│   │   │   │   ├── detect.rs
+│   │   │   │   ├── install.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── registry.rs
+│   │   │   │   └── servers.json
 │   │   │   ├── models/
 │   │   │   │   └── mod.rs
 │   │   │   ├── runs/
@@ -432,11 +503,17 @@ Last updated: 2026-11-24
 │   │   │   │   └── workflows.rs
 │   │   │   ├── storage/
 │   │   │   │   └── mod.rs
+│   │   │   ├── askpass.rs
+│   │   │   ├── census.rs
 │   │   │   ├── fs.rs
+│   │   │   ├── git.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── note_service.rs
 │   │   │   ├── project.rs
+│   │   │   ├── project_focus.rs
+│   │   │   ├── project_lock.rs
 │   │   │   ├── proposal_service.rs
+│   │   │   ├── pty.rs
 │   │   │   ├── service_error.rs
 │   │   │   ├── session_history.rs
 │   │   │   ├── task_service.rs
@@ -455,8 +532,10 @@ Last updated: 2026-11-24
 │   └── tauri.conf.json
 ├── tests/
 │   ├── frontend-services.test.ts
+│   ├── navigation.test.ts
 │   ├── output.test.ts
 │   ├── project-startup.test.ts
+│   ├── update.service.test.ts
 │   └── workspace-state.test.ts
 ├── .gitignore
 ├── .prettierrc
@@ -476,26 +555,29 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 
 | Domain | Rust types | Rust service | Rust commands | Angular api | Angular store | Angular service | Python workflow | Doc |
 |---|---|---|---|---|---|---|---|---|
-| Project | - | `src-tauri/src/services/project.rs`<br>`src-tauri/src/services/session_history.rs` | `src-tauri/src/commands/project.rs` | `src/app/core/services/tauri/work-api.service.ts` | - | `src/app/core/services/project-history.service.ts`<br>`src/app/core/services/project-startup.service.ts`<br>`src/app/core/services/workspace-state.service.ts` | - | `docs/domains/workspace.md` |
+| Project | - | `src-tauri/src/services/project.rs`<br>`src-tauri/src/services/project_lock.rs`<br>`src-tauri/src/services/project_focus.rs`<br>`src-tauri/src/services/session_history.rs` | `src-tauri/src/commands/project.rs` (`project_open`, `project_close`, `launch_args`, `window_new`, `project_focus_existing`, `project_open_elsewhere`, `project_history`, `project_history_remove`, `project_history_clear`) | `src/app/core/services/tauri/work-api.service.ts` | - | `src/app/core/services/project-claim.service.ts`<br>`src/app/shared/models/project-claim.model.ts`<br>`src/app/core/services/project-history.service.ts`<br>`src/app/core/services/project-startup.service.ts`<br>`src/app/core/services/workspace-state.service.ts` | - | `docs/domains/workspace.md` |
 | Frontend core | - | - | - | `src/app/core/services/tauri/work-api.service.ts`<br>`src/app/core/services/tauri/work-events.ts` | - | `src/app/core/services/tauri/api-error.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/core/services/proposals/proposal-notifier.service.ts` | - | `docs/domains/frontend-core.md` |
 | Tasks | `src-tauri/src/types/task.rs` | `src-tauri/src/services/task_service.rs` | `src-tauri/src/commands/tasks.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/task.store.ts` | `src/app/feature/tasks/task.service.ts` | - | `docs/domains/tasks-notes.md#tasks-notes` |
 | Notes | `src-tauri/src/types/note.rs` | `src-tauri/src/services/note_service.rs` | `src-tauri/src/commands/notes.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/note.store.ts` | `src/app/feature/notes/note.service.ts`<br>`src/app/shared/components/anchor-picker/picker.service.ts` | - | `docs/domains/tasks-notes.md#tasks-notes` |
 | Proposals | `src-tauri/src/types/proposal.rs` | `src-tauri/src/services/proposal_service.rs` | `src-tauri/src/commands/proposals.rs` | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/proposal.store.ts` | `src/app/core/services/proposals/proposal-notifier.service.ts`<br>`src/app/core/services/proposals/proposal.service.ts` | - | `docs/domains/proposals.md` |
-| Runs and workflows | - | `src-tauri/src/services/runs/mod.rs`<br>`src-tauri/src/services/runs/rpc.rs`<br>`src-tauri/src/services/runs/files.rs`<br>`src-tauri/src/services/runs/workflows.rs`<br>`src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/runs.rs` (`run_start`, `run_cancel`, `run_get`, `run_list`, `run_log`, `workflow_status`, `workflow_choose`, `workflow_choice_clear`, `workflow_templates`, `workflow_template_get`, `workflow_create`, `workspace_trust_status`, `workspace_trust`, `workspace_trust_revoke`) | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/run.store.ts` | `src/app/core/services/runs/run.service.ts`<br>`src/app/core/services/runs/workflow.service.ts`<br>`src/app/core/services/file-system/workspace-watcher.service.ts`<br>`src/app/feature/setting/workflow-settings/workflow-settings.ts` | `sdk/python/workflows/main.py`<br>`sdk/python/templates/blank.py`<br>`sdk/python/templates/steps.py`<br>`sdk/python/templates/edit-file.py` | `docs/domains/runs.md#runs`<br>`docs/domains/patches.md`<br>`docs/domains/model.md` |
+| Runs and workflows | - | `src-tauri/src/services/runs/mod.rs`<br>`src-tauri/src/services/runs/rpc.rs`<br>`src-tauri/src/services/runs/files.rs`<br>`src-tauri/src/services/runs/workflows.rs`<br>`src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/runs.rs` (`run_start`, `run_cancel`, `run_get`, `run_list`, `run_log`, `workflow_status`, `workflow_choose`, `workflow_choice_clear`, `workflow_templates`, `workflow_template_get`, `workflow_create`, `workspace_trust_status`, `workspace_trust`, `workspace_trust_revoke`) | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/run.store.ts` | `src/app/core/services/runs/run.service.ts`<br>`src/app/core/services/runs/workflow.service.ts`<br>`src/app/core/services/file-system/workspace-watcher.service.ts`<br>`src/app/feature/setting/workflow-settings/workflow-settings.ts` | `sdk/python/workflows/main.py`<br>`sdk/python/templates/blank.py`<br>`sdk/python/templates/steps.py`<br>`sdk/python/templates/edit-file.py`<br>`sdk/python/praide_mock/` | `sdk/python/README.md`<br>`docs/domains/runs.md#runs`<br>`docs/domains/patches.md`<br>`docs/domains/model.md` |
 | Patches | - | `src-tauri/src/services/runs/files.rs` | `src-tauri/src/commands/runs.rs` (`patch_list`, `patch_get`, `patch_discard`, `patch_apply`) | `src/app/core/services/tauri/work-api.service.ts` | `src/app/core/store/patch.store.ts` | `src/app/core/services/patches/patch.service.ts` | - | `docs/domains/patches.md` |
 | Watcher and fs | - | `src-tauri/src/services/watcher.rs` | `src-tauri/src/commands/watcher.rs` | `src/app/core/services/file-system/file-system.service.ts` | - | `src/app/core/services/file-system/workspace-watcher.service.ts` | - | `docs/domains/watcher-fs.md` |
 | Codemap | `src-tauri/src/types/codemap.rs` | `src-tauri/src/services/codemap/extract.rs`<br>`src-tauri/src/services/codemap/graph.rs`<br>`src-tauri/src/services/codemap/languages.rs`<br>`src-tauri/src/services/codemap/mod.rs`<br>`src-tauri/src/services/codemap/service.rs`<br>`src-tauri/src/services/codemap/store.rs`<br>`src-tauri/src/services/codemap/tree.rs` | `src-tauri/src/commands/codemap.rs` | `src/app/core/services/codemap/codemap.service.ts` | - | - | - | `docs/domains/codemap.md` |
 | Settings and models | - | `src-tauri/src/services/models/mod.rs` | `src-tauri/src/commands/models.rs` | - | `src/app/core/store/setting.store.ts` (empty, unused) | `src/app/feature/setting/settings.service.ts`<br>`src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md`<br>`docs/domains/model.md` |
+| Updater | - | `tauri-plugin-updater`<br>`tauri-plugin-process` | - | `@tauri-apps/plugin-updater`<br>`@tauri-apps/plugin-process` | - | `src/app/core/services/update.service.ts`<br>`src/app/core/services/notification/notification.service.ts` | - | `docs/domains/updater.md` |
 | Secrets | - | - | `src-tauri/src/commands/secrets.rs` | - | - | `src/app/feature/setting/model-setting/models-settings.ts` | - | `docs/domains/settings.md` |
-| Git | - | - | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
-| LSP | - | - | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts` | - | `docs/domains/lsp.md` |
-| Output | - | - | - | - | - | `src/app/feature/output/output.service.ts`<br>`src/app/feature/output/output.model.ts`<br>`src/app/feature/output/output.format.ts` | - | `docs/domains/output.md` |
-| Terminal | - | - | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
+| Git | - | `src-tauri/src/services/askpass.rs`<br>`src-tauri/src/services/git.rs` | `src-tauri/src/commands/askpass.rs`<br>`src-tauri/src/commands/git.rs` | `src/app/feature/git/services/git-client.service.ts` | - | `src/app/feature/git/services/git-askpass.service.ts`<br>`src/app/feature/git/services/git-blame.service.ts`<br>`src/app/feature/git/services/git-dialog.service.ts`<br>`src/app/feature/git/services/git-diff.service.ts`<br>`src/app/feature/git/services/git.service.ts` | - | `docs/domains/git.md` |
+| LSP | - | `src-tauri/src/services/lsp/mod.rs`<br>`src-tauri/src/services/lsp/registry.rs`<br>`src-tauri/src/services/lsp/detect.rs`<br>`src-tauri/src/services/lsp/install.rs`<br>`src-tauri/src/services/lsp/servers.json` | `src-tauri/src/commands/lsp.rs` | `src/app/core/services/lsp/lsp-bridge.service.ts`<br>`src/app/core/services/lsp/lsp.registry.service.ts`<br>`src/app/core/services/lsp/lsp-install.service.ts` | `src/app/core/services/lsp/lsp-monitor.service.ts` | `src/app/core/services/lsp/lsp-manager.service.ts`<br>`src/app/core/services/lsp/lsp-client.ts`<br>`src/app/core/services/lsp/lsp-selection.ts`<br>`src/app/core/services/lsp/lsp-servers.ts`<br>`src/app/core/services/lsp/lsp-prompt.service.ts`<br>`src/app/core/services/lsp/missing-server-dialog.ts`<br>`src/app/core/services/lsp/lsp-text.ts`<br>`src/app/feature/setting/lsp-settings/lsp-settings.ts` | - | `docs/domains/lsp.md` |
+| Workspace census | - | `src-tauri/src/services/census.rs` | `src-tauri/src/commands/census.rs` | `src/app/core/services/lsp/workspace-languages.service.ts` | - | `src/app/core/services/lsp/language-census.ts` | - | `docs/domains/lsp.md#workspace-languages` |
+| Notifications | - | - | - | - | `src/app/core/services/notification/notification.service.ts` | `src/app/core/services/notification/notification-list.ts` | - | `docs/domains/notifications.md` |
+| Output | - | - | - | - | - | `src/app/feature/output/output.service.ts`<br>`src/app/feature/output/output.model.ts`<br>`src/app/feature/output/output.format.ts`<br>`src/app/feature/output/output-view.ts`<br>`src/app/feature/output/output.ts`<br>`src/app/feature/git/services/git-output.ts` | - | `docs/domains/output.md` |
+| Terminal | - | `src-tauri/src/services/pty.rs` | `src-tauri/src/commands/pty.rs` | `src/app/feature/terminal/terminal.service.ts` | - | - | - | `docs/domains/terminal.md` |
 | Search | `src-tauri/src/types/search.rs` | - | `src-tauri/src/commands/search.rs` | `src/app/feature/search/search.service.ts` | - | - | - | `docs/domains/search.md` |
 | Explorer and nodes | `src-tauri/src/types/workspace_node.rs` | `src-tauri/src/services/fs.rs` | `src-tauri/src/commands/fs.rs` | `src/app/core/services/file-system/file-system.service.ts` | `src/app/core/store/node.store.ts` | - | - | `docs/domains/explorer.md`<br>`docs/domains/nodes.md` |
-| Tabs and editor | - | - | - | - | `src/app/core/store/tab.store.ts` | `src/app/core/services/command/app-commands.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/feature/editor/editor.commands.ts`<br>`src/app/feature/editor/services/editor.service.ts`<br>`src/app/feature/editor/services/model-source.service.ts` | - | `docs/domains/tabs.md`<br>`docs/domains/editor.md` |
+| Tabs and editor | - | - | - | - | `src/app/core/store/tab.store.ts`<br>`src/app/core/store/navigation.store.ts` | `src/app/core/services/command/app-commands.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/navigation/navigation.service.ts`<br>`src/app/feature/editor/editor.commands.ts`<br>`src/app/feature/editor/services/editor.service.ts`<br>`src/app/feature/editor/services/model-source.service.ts` | - | `docs/domains/tabs.md`<br>`docs/domains/editor.md` |
 | Diagnostics | - | - | `src-tauri/src/commands/diagnostics.rs` | `src/app/core/services/diagnostics.service.ts` | - | `src/app/core/services/settings-runtime.service.ts` | - | `docs/domains/settings.md#diagnostics` |
-| Anything else | - | - | - | `src/app/core/services/tauri/tauri-bridge.service.ts` | - | `src/app/core/services/close-handler.service.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/dialog/dialog.service.ts`<br>`src/app/core/services/layout.service.ts`<br>`src/app/core/services/message.service.ts`<br>`src/app/core/services/monitoring.service.ts`<br>`src/app/core/services/notification/notification.service.ts`<br>`src/app/core/services/persistance.service.ts`<br>`src/app/core/services/replace.service.ts`<br>`src/app/core/services/tauri/tauri-boot.service.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/feature/chat/chat.service.ts` | - | - |
+| Anything else | - | - | - | `src/app/core/services/tauri/tauri-bridge.service.ts` | - | `src/app/core/services/close-handler.service.ts`<br>`src/app/core/services/command/command.service.ts`<br>`src/app/core/services/command/keybinding.service.ts`<br>`src/app/core/services/dialog/dialog.service.ts`<br>`src/app/core/services/layout.service.ts`<br>`src/app/core/services/message.service.ts`<br>`src/app/core/services/monitoring.service.ts`<br>`src/app/core/services/replace.service.ts`<br>`src/app/core/services/tauri/tauri-boot.service.ts`<br>`src/app/core/services/tauri/work-sync.service.ts`<br>`src/app/feature/chat/chat.service.ts` | - | - |
 | Uncategorized | `src-tauri/src/types/mod.rs` | `src-tauri/src/services/mod.rs`<br>`src-tauri/src/services/service_error.rs`<br>`src-tauri/src/services/storage/mod.rs` | `src-tauri/src/commands/mod.rs` | - | - | - | - | - |
 
 ## Logic in the wrong layer
@@ -506,19 +588,13 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | `src/app/feature/tasks/task.service.ts:129` | Duplicates the Rust task eligibility contract; see [tasks and notes](domains/tasks-notes.md#tasks-notes). | Rust task service; Angular should consume the Rust result. |
 | `src-tauri/src/commands/project.rs:63` | See [workspace](domains/workspace.md). | Project/run/history services. |
 | `src-tauri/src/commands/project.rs:95` | See [workspace](domains/workspace.md). | Project/run/history services. |
-| `src/app/feature/editor/features/diff-editor.component.ts:216` | Manages diff-model acquisition, stale-load races, missing-model errors, and held-side release in the component. | `ModelSourceService` should own source resolution/race-safe acquisition and held-model lifecycle; the component should only mount and render. |
-| `src/app/core/services/command/app-commands.ts:79` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
-| `src-tauri/src/commands/codemap.rs:94-106` | See [codemap](domains/codemap.md). | CodeMap service. |
+| `src/app/core/services/command/app-commands.ts:83-88` | Reimplements tab wrapping/cycling instead of using the existing `TabStore.cycleTab`/`nextTab` methods. | `TabStore`; command registration should call store methods only. |
+| `src-tauri/src/commands/codemap.rs:94-107` | See [codemap](domains/codemap.md). | CodeMap service. |
 | `src-tauri/src/commands/fs.rs:103-169` | See [explorer nodes](domains/nodes.md). | Rust filesystem/search service. |
 | `src-tauri/src/commands/fs.rs:21-89` | See [explorer nodes](domains/nodes.md). | Rust filesystem service. |
 | `src-tauri/src/commands/watcher.rs:8-24` | See [watcher and filesystem events](domains/watcher-fs.md). | Rust watcher service. |
 | `src/app/feature/explorer/node/node-dnd.directive.ts:126-143` | Drag/drop target validation is duplicated in static directive helpers. | `NodeStore` move/copy policy; the directive should collect UI events only. |
-| `src-tauri/src/commands/git.rs:67-208` | See [Git](domains/git.md). | Rust Git process/service module. |
-| `src-tauri/src/commands/askpass.rs:38-127` | See [Git](domains/git.md). | Rust Git/askpass service. |
-| `src-tauri/src/commands/pty.rs:53-146` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
-| `src-tauri/src/commands/pty.rs:151-178` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
-| `src-tauri/src/commands/pty.rs:182-192` | See [terminal](domains/terminal.md). | Rust terminal/PTY service. |
-| `src/app/feature/git/features/changes/git-changes.ts:160-168` | The changes component sequences commit-and-push/sync workflows. | `GitClient` pipelines should own workflow sequencing. |
+| `src/app/feature/git/features/changes/git-changes.ts:169-176` | The changes component sequences commit-and-push/sync workflows. | `GitClient` pipelines should own workflow sequencing. |
 | `src/app/feature/git/client/branch.pipeline.ts:43-77` | Stash-switch-restore/migrate recovery sequencing lives in a client pipeline. | `GitService` or a dedicated Git operation service should own the operation sequence. |
 | `src/app/feature/git/client/commit.pipeline.ts:18-74` | Commit preflight, staged/unstaged decisions, and recovery sequencing live in UI pipeline logic. | `GitService` or `GitClient` orchestration should own action sequencing. |
 | `src-tauri/src/commands/codemap.rs:155-163` | See [codemap](domains/codemap.md). | CodeMap service. |
@@ -534,4 +610,4 @@ Paths are relative to the repository root. Shared `work-api.service.ts` and
 | `src-tauri/src/commands/search.rs:83-176` | See [search](domains/search.md). | Rust search service. |
 | `src-tauri/src/commands/search.rs:179-244` | See [search](domains/search.md). | Rust search service. |
 | `src/app/feature/search/search.ts:338-399` | Replace-all confirmation, bulk-target construction, progress state, and result/skipped-match reconciliation are sequenced in the component. | The replace/search facade or a dedicated replace workflow service should own orchestration; the component should render state and dispatch. |
-| `src-tauri/src/commands/lsp.rs:145-185` | See [LSP](domains/lsp.md). | Rust LSP transport service/module. |
+| `src-tauri/src/commands/lsp.rs:220-310` | See [LSP](domains/lsp.md). | Rust LSP transport service/module. |

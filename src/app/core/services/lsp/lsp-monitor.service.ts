@@ -1,6 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import type * as lsp from 'vscode-languageserver-types';
-import { LspServerConfig, resolveCommand } from './lsp-servers';
+import { LspServerConfig } from './lsp-servers';
 
 const MAX_EVENTS = 200;
 const MAX_LOG_LINES = 300;
@@ -142,7 +142,7 @@ export class LspMonitor {
       );
     };
 
-    const command = resolveCommand(config);
+    const command = config.command;
     this._servers.update((s) => ({
       ...s,
       [id]: { id, command, status: 'starting', startedAt: Date.now(), openDocuments: 0 },
@@ -150,7 +150,8 @@ export class LspMonitor {
     setStatus('starting', `Spawning ${[command, ...config.args].join(' ')}`);
 
     return {
-      initializing: () => setStatus('initializing', 'Process started, waiting for initialize response'),
+      initializing: () =>
+        setStatus('initializing', 'Process started, waiting for initialize response'),
 
       ready: (caps) =>
         setStatus('running', 'Ready', {
@@ -192,7 +193,9 @@ export class LspMonitor {
 
       documents: (count) => {
         if (!live()) return;
-        this._servers.update((s) => (s[id] ? { ...s, [id]: { ...s[id], openDocuments: count } } : s));
+        this._servers.update((s) =>
+          s[id] ? { ...s, [id]: { ...s[id], openDocuments: count } } : s,
+        );
       },
 
       log: (level, text) => {

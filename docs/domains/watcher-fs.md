@@ -1,5 +1,7 @@
 # Watcher and filesystem events
 
+## 1. Purpose and ownership
+
 ## Rules and consumers
 
 “Shown on read” means what `get_directory_content` can return from a directory
@@ -37,6 +39,12 @@ pattern list affects live and codemap filtering; this repository ignores
 /.gitignore:28, but `.praide` is explicitly re-admitted for live events while
 cache/runs remain hidden.
 
+## 2. Data shapes
+
+None.
+
+## 3. Rust
+
 ### Ordered event filters
 
 One notify event passes these drop points, in order:
@@ -60,19 +68,6 @@ One notify event passes these drop points, in order:
    `ProjectState::reload_changed` classifies task versus note and calls
    `reload_external`; repeated corrupt reads retry once, then emit
    `project:reloaded` ([project.rs](../../src-tauri/src/services/project.rs):82-125).
-5. **Angular event split:** `fs:changed` immediately emits `fsEvents$`; Git
-   refreshes are debounced 500 ms
-   ([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):65-79,
-   [git.service.ts](../../src/app/feature/git/services/git.service.ts):160-164).
-6. **Angular event-kind filter:** `classifyWatchEvent` drops access and metadata
-   events; create/remove/modify/rename continue
-   ([external-watcher.utils.ts](../../src/app/core/services/file-system/external-watcher.utils.ts):10-31).
-7. **Explorer process filter:** `process` drops no path under a basename named
-   `.git` (a defensive basename check), then updates/opens/closes nodes
-   ([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):120-145).
-8. **Codemap queue:** non-ignored event kinds add absolute paths to a 400 ms
-   batched `codemap.updateFiles` call
-   ([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):106-119).
 9. **Codemap strict hidden/filter drop:** `update_files` drops paths outside the
    root or for which `is_ignored` sees any dot component or an ignore match
    ([service.rs](../../src-tauri/src/services/codemap/service.rs):88-108,
@@ -90,12 +85,14 @@ One notify event passes these drop points, in order:
 | Heavy entry in workspace search: `node_modules`, `.git`, `target` | Directory-search skip at scan | Search/listing optimization, not the shared live event filter |
 | Valid task/note external reload: exactly `.praide/tasks|notes/<name>.json` | `is_praide_data_path` | Reload only names not starting `.`, not ending `.tmp`, and with `.json` extension |
 
-## Filesystem events
+### Events
 
 | Outside change in the tree | event `fs:changed` `{ events:[{kind,paths}], overflow }`; on `overflow` do a full refresh |
 | Watcher failed | event `fs:watch-error` `{ message }` -> show a notice |
 
-## Tauri commands
+### Commands
+
+#### Tauri commands
 
 | Command | JS arguments (camelCase) | Return |
 |---|---|---|
@@ -104,3 +101,33 @@ One notify event passes these drop points, in order:
 
 Both commands return string errors; their implementations are in
 [watcher.rs](../../src-tauri/src/commands/watcher.rs).
+
+## 4. Angular
+
+None.
+
+## 5. Flows
+
+### Angular event split
+
+5. **Angular event split:** `fs:changed` immediately emits `fsEvents$`; Git
+   refreshes are debounced 500 ms
+   ([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):65-79,
+   [git.service.ts](../../src/app/feature/git/services/git.service.ts):160-164).
+6. **Angular event-kind filter:** `classifyWatchEvent` drops access and metadata
+   events; create/remove/modify/rename continue
+   ([external-watcher.utils.ts](../../src/app/core/services/file-system/external-watcher.utils.ts):10-31).
+7. **Explorer process filter:** `process` drops no path under a basename named
+   `.git` (a defensive basename check), then updates/opens/closes nodes
+   ([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):120-145).
+8. **Codemap queue:** non-ignored event kinds add absolute paths to a 400 ms
+   batched `codemap.updateFiles` call
+   ([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):106-119).
+
+## 6. Gaps
+
+None.
+
+## 7. Logic in the wrong layer
+
+None.

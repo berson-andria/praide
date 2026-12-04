@@ -16,6 +16,8 @@ export interface TabState {
   focusHistory: Tab[];
   diffTabs: Record<string, DiffTab>;
   dirty: Record<string, true>;
+  highlightDirty: boolean;
+  previewTabId: string | null;
 }
 
 const focused = (history: Tab[], tab: Tab): Tab[] => [
@@ -29,11 +31,33 @@ const without = <T>(record: Record<string, T>, keys: string[]): Record<string, T
   return next;
 };
 
+const previewSlot = (s: TabState, tab: Tab): Partial<TabState> => {
+  const existing = s.openedTabs.find((t) => t.id === tab.id);
+  if (existing) return { focusHistory: focused(s.focusHistory, existing) };
+
+  const oldId = s.previewTabId;
+  const oldIndex = oldId ? s.openedTabs.findIndex((t) => t.id === oldId) : -1;
+  const replace = oldIndex >= 0 && !s.dirty[oldId!];
+  return {
+    openedTabs: replace
+      ? s.openedTabs.map((t, i) => (i === oldIndex ? tab : t))
+      : [...s.openedTabs, tab],
+    focusHistory: focused(
+      replace ? s.focusHistory.filter((h) => h.id !== oldId) : s.focusHistory,
+      tab,
+    ),
+    diffTabs: replace && s.diffTabs[oldId!] ? without(s.diffTabs, [oldId!]) : s.diffTabs,
+    previewTabId: tab.id,
+  };
+};
+
 export const initialTabState: TabState = {
   openedTabs: [],
   focusHistory: [],
   diffTabs: {},
   dirty: {},
+  highlightDirty: false,
+  previewTabId: null,
 };
 
 /**
@@ -43,7 +67,7 @@ export const initialTabState: TabState = {
 export const TabStore = signalStore(
   { providedIn: 'root' },
   withState<TabState>(initialTabState),
-  withComputed(({ openedTabs, focusHistory, dirty }) => ({
+  withComputed(({ openedTabs, focusHistory, dirty, highlightDirty, previewTabId }) => ({
     /** Currently active tab object, or null if no tabs are open. */
     activeTab: computed(() => focusHistory()[0] ?? null),
     /** Currently active tab ID, or null if no tabs are open. */
@@ -57,6 +81,9 @@ export const TabStore = signalStore(
     dirtyIds: computed(() => Object.keys(dirty())),
 
     dirtyCount: computed(() => Object.keys(dirty()).length),
+    dirtyHighlightActive: computed(() => highlightDirty() && Object.keys(dirty()).length > 0),
+    persistableTabs: computed(() => openedTabs().filter((t) => t.id !== previewTabId())),
+    persistableFocusHistory: computed(() => focusHistory().filter((t) => t.id !== previewTabId())),
   })),
   withMethods((store) => ({
     isDirty: (id: string) => !!store.dirty()[id],
@@ -64,9 +91,43 @@ export const TabStore = signalStore(
     setDirty(id: string, dirty: boolean) {
       patchState(store, (s) => {
         if (!!s.dirty[id] === dirty) return {};
-        return { dirty: dirty ? { ...s.dirty, [id]: true as const } : without(s.dirty, [id]) };
+        return {
+          dirty: dirty ? { ...s.dirty, [id]: true as const } : without(s.dirty, [id]),
+          ...(dirty && s.previewTabId === id ? { previewTabId: null } : {}),
+        };
       });
     },
+
+    /** Opens a file in the single preview slot, replacing the previous preview in place. */
+    openPreviewFile(id: string, title?: string) {
+      const tab: Tab = { id, type: 'CodeEditor', ...(title ? { title } : {}) };
+      patchState(store, (s) => previewSlot(s, tab));
+    },
+
+    /** Opens a diff in the single preview slot (shared with file previews). Returns the diff tab id. */
+    openPreviewDiff(request: DiffRequest, title?: string): string {
+      const id = diffTabId(request);
+      const resolvedTitle = title ?? diffTitle(request);
+      const diffTab: DiffTab = { id, title: resolvedTitle, request };
+      const tab: Tab = {
+        id,
+        type: 'DiffEditor',
+        title: resolvedTitle,
+        data: request.original.path,
+      };
+
+      patchState(store, (s) => {
+        const slot = previewSlot(s, tab);
+        return { ...slot, diffTabs: { ...(slot.diffTabs ?? s.diffTabs), [id]: diffTab } };
+      });
+      return id;
+    },
+
+    pin(id: string) {
+      if (store.previewTabId() === id) patchState(store, { previewTabId: null });
+    },
+
+    isPreview: (id: string) => store.previewTabId() === id,
 
     /**
      * Opens a tab or focuses it if already open.
@@ -218,6 +279,7 @@ export const TabStore = signalStore(
         openedTabs: newTabs,
         focusHistory: newHistory,
         diffTabs,
+        ...(gone.has(store.previewTabId() ?? '') ? { previewTabId: null } : {}),
       });
 
       return newHistory[0]?.id ?? null;
@@ -298,6 +360,13 @@ export const TabStore = signalStore(
 
     previousTab() {
       this.cycleTab(-1);
+    },
+    // withMethods
+    setHighlightDirty(value: boolean) {
+      patchState(store, { highlightDirty: value });
+    },
+    toggleHighlightDirty() {
+      patchState(store, (s) => ({ highlightDirty: !s.highlightDirty }));
     },
   })),
 );

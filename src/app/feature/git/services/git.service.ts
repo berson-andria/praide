@@ -6,6 +6,8 @@ import { debounceTime } from 'rxjs';
 import { TauriBridgeService } from '../../../core/services/tauri/tauri-bridge.service';
 import { listen } from '@tauri-apps/api/event';
 
+import { OutputService } from '../../output/output.service';
+import { describeRun, type GitLogLevel, type GitRun } from './git-output';
 import { GitChangeKind } from '../parser/git-types';
 import { GitFileStatus, GitStatus, parseStatusV2, STATUS_ARGS } from '../parser/status.parser';
 import { BRANCH_FORMAT, GitBranch, parseBranches } from '../parser/branch.parser';
@@ -95,7 +97,8 @@ const keyOf = (path: string) => normalizePath(path).toLowerCase();
 
 @Injectable({ providedIn: 'root' })
 export class GitService {
-  tauri = inject(TauriBridgeService);
+  private readonly tauri = inject(TauriBridgeService);
+  private readonly output = inject(OutputService);
   rootPath = signal<string | null>(null);
 
   /** Top of the repository, or null when the open folder is not inside one. */
@@ -261,19 +264,26 @@ export class GitService {
    */
   private async exec(
     args: string[],
-    options: { cwd?: string; timeoutSecs?: number; stdin?: string } = {},
+    options: { cwd?: string; timeoutSecs?: number; stdin?: string; level?: GitLogLevel } = {},
   ): Promise<GitResult> {
     const cwd = options.cwd ?? this.repoRoot() ?? this.rootPath();
     if (!cwd) return fail('No folder is open.');
+    const level = options.level ?? 'debug';
+    const started = performance.now();
     try {
       const out = await this.runGitCommand(cwd, args, options.timeoutSecs, options.stdin);
+      this.logRun(args, level, started, out);
       return { ok: out.success, output: out.stdout, error: (out.stderr || out.stdout).trim() };
     } catch (err) {
-      return {
-        ...fail(typeof err === 'string' ? err : 'Git could not be run.'),
-        unavailable: true,
-      };
+      const error = typeof err === 'string' ? err : 'Git could not be run.';
+      this.logRun(args, level, started, { unavailable: error });
+      return { ...fail(error), unavailable: true };
     }
+  }
+
+  private logRun(args: string[], level: GitLogLevel, started: number, run: GitRun): void {
+    const entry = describeRun(args, level, performance.now() - started, run);
+    this.output.append('git', entry.level, entry.message);
   }
 
   /**
@@ -287,7 +297,7 @@ export class GitService {
     const job = this.mutations.then(async () => {
       this.busy.set(true);
       try {
-        return await this.exec(args, options);
+        return await this.exec(args, { ...options, level: 'info' });
       } finally {
         this.busy.set(false);
       }
@@ -322,11 +332,14 @@ export class GitService {
     const workspace = this.rootPath();
     if (!workspace) return this.clear(null);
 
-    const top = await this.exec(['rev-parse', '--show-toplevel'], { cwd: workspace });
+    const top = await this.exec(['rev-parse', '--show-toplevel'], {
+      cwd: workspace,
+      level: 'trace',
+    });
     if (top.unavailable) return this.clear(top.error); // git missing or refused
     if (!top.ok) return this.clear(null); // a plain folder, not a repository
 
-    const status = await this.exec(STATUS_ARGS, { cwd: workspace });
+    const status = await this.exec(STATUS_ARGS, { cwd: workspace, level: 'trace' });
     if (!status.ok) return this.clear(`git status failed: ${status.error}`);
 
     this.repoRoot.set(normalizePath(top.output.trim()));
@@ -1064,6 +1077,7 @@ export class GitService {
     const result = await this.exec(['clone', '--', target, name], {
       cwd: parentDir,
       timeoutSecs: 900,
+      level: 'info',
     });
     return { ...result, path: result.ok ? `${normalizePath(parentDir)}\\${name}` : undefined };
   }

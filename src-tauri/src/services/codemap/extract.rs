@@ -32,6 +32,11 @@ impl Extractor {
 
     /// `file` is the workspace-relative path (it becomes part of every symbol id).
     pub fn extract(&mut self, lang: &str, file: &str, source: &str) -> Result<Extracted, String> {
+        if lang != "rust" && languages::can_extract(lang) {
+            let mut extracted = super::structure::extract(lang, file, source)?;
+            super::call_specs::extract(lang, source, &mut extracted);
+            return Ok(extracted);
+        }
         let tree = self
             .parser(lang)?
             .parse(source, None)
@@ -44,9 +49,10 @@ impl Extractor {
             out: Vec::new(),
             calls: Vec::new(),
         };
-        match lang {
-            "rust" => walk.rust(tree.root_node(), false),
-            other => return Err(format!("no extractor for {other}")),
+        if lang == "rust" {
+            walk.rust(tree.root_node(), false);
+        } else {
+            return Err(format!("no extractor for {lang}"));
         }
         Ok(Extracted {
             symbols: walk.out,
