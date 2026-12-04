@@ -228,7 +228,13 @@ The module map links each domain to its code and documentation.
 
 ## License
 
-The app is licensed under the license in [`LICENSE`](LICENSE). The Python SDK
-in [`sdk/python/`](sdk/python/) has its own [`LICENSE`](sdk/python/LICENSE).
+The Praide app is source-available under the
+[PolyForm Perimeter License 1.0.1](LICENSE): you may use, modify and
+redistribute it, including at work, but not to provide a product that competes
+with it. It is not an open source license.
+
+The Python SDK in [`sdk/python/`](sdk/python/) (`praide-sdk` on PyPI, including
+the `praide_mock` test host) is under the [MIT License](sdk/python/LICENSE).
+
 Third-party dependency notices are in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
