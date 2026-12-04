@@ -200,28 +200,6 @@ impl ProjectState {
             before_swap,
         )
     }
-    pub fn open_with_run_guard(
-        &self,
-        path: impl AsRef<Path>,
-        sink: impl EventSink + 'static,
-        run_guard: Arc<dyn super::task_service::RunGuard>,
-    ) -> Result<PathBuf, ServiceError> {
-        self.open_internal(path, sink, Some(run_guard), || Ok(()))
-    }
-    fn open_internal(
-        &self,
-        path: impl AsRef<Path>,
-        sink: impl EventSink + 'static,
-        run_guard: Option<Arc<dyn super::task_service::RunGuard>>,
-        before_swap: impl FnOnce() -> Result<(), ServiceError>,
-    ) -> Result<PathBuf, ServiceError> {
-        let locks_dir = self
-            .locks_dir
-            .read()
-            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
-            .clone();
-        self.open_internal_at(path, sink, run_guard, &locks_dir, "", before_swap)
-    }
     fn open_internal_at(
         &self,
         path: impl AsRef<Path>,
@@ -423,6 +401,20 @@ impl ProjectState {
         self.open_internal_at(path, sink, None, locks_dir, "", before_swap)
     }
 
+    fn open_internal(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+        run_guard: Option<Arc<dyn super::task_service::RunGuard>>,
+        before_swap: impl FnOnce() -> Result<(), ServiceError>,
+    ) -> Result<PathBuf, ServiceError> {
+        let locks_dir = self
+            .locks_dir
+            .read()
+            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
+            .clone();
+        self.open_internal_at(path, sink, run_guard, &locks_dir, "", before_swap)
+    }
 }
 
 struct SharedSink(Arc<dyn EventSink>);
