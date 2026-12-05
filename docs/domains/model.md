@@ -180,6 +180,10 @@ redacted body characters.
 Run traces record method, model id, elapsed time, success, token usage, and
 sanitized errors. Model prompts and responses, authorization headers, and API
 keys are never written to `run.log` or `trace.jsonl`. Successful model calls
-are stored separately under `.praide/runs/<runId>/calls/<n>.json`; messages and
-response text are sanitized before writing. Each call file is limited to 1 MB
-and a run to 20 MB. No headers or API keys are stored in call files.
+and provider failures are stored under
+`.praide/runs/<runId>/calls/<n>.json`. Records include the model id, call
+options, elapsed time, and sanitized messages; success records also include
+response text, finish reason, and usage, while failure records include the
+sanitized error code and message. Messages and response/error text are
+redacted before writing. Call files are limited to 1 MB each and 20 MB per run.
+Headers, API keys, and endpoint URLs are never stored in call files.

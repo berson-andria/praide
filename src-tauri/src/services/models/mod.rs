@@ -255,7 +255,29 @@ pub trait ModelClient: Send + Sync {
         stop: Option<Value>,
         json_mode: bool,
         control: &ModelCallControl,
-    ) -> Result<ProviderCompletion, ServiceError>;
+    ) -> Result<ProviderCompletion, ModelClientError>;
+}
+
+#[derive(Debug)]
+pub struct ModelClientError {
+    error: ServiceError,
+    safe_messages: Vec<ChatMessage>,
+}
+
+impl ModelClientError {
+    fn from_messages(error: ServiceError, messages: &[ChatMessage], secret: Option<&str>) -> Self {
+        Self {
+            error,
+            safe_messages: redact_messages(messages, secret),
+        }
+    }
+
+    fn with_safe_messages(error: ServiceError, safe_messages: Vec<ChatMessage>) -> Self {
+        Self {
+            error,
+            safe_messages,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,44 +314,61 @@ impl ModelClient for OpenAiCompatible {
         stop: Option<Value>,
         json_mode: bool,
         control: &ModelCallControl,
-    ) -> Result<ProviderCompletion, ServiceError> {
+    ) -> Result<ProviderCompletion, ModelClientError> {
         let Some(base_url) = entry
             .base_url
             .as_deref()
             .filter(|value| !value.trim().is_empty())
         else {
-            return Err(ServiceError::new(
-                ServiceErrorCode::ModelUnavailable,
-                format!(
-                    "model {} has no endpoint; register the server as an API model with a baseUrl",
-                    entry.id
+            return Err(ModelClientError::from_messages(
+                ServiceError::new(
+                    ServiceErrorCode::ModelUnavailable,
+                    format!(
+                        "model {} has no endpoint; register the server as an API model with a baseUrl",
+                        entry.id
+                    ),
                 ),
+                messages,
+                None,
             ));
         };
         let endpoint = completion_endpoint(base_url).map_err(|_| {
-            ServiceError::new(
-                ServiceErrorCode::ModelUnavailable,
-                format!("Model endpoint for {} is invalid", entry.id),
+            ModelClientError::from_messages(
+                ServiceError::new(
+                    ServiceErrorCode::ModelUnavailable,
+                    format!("Model endpoint for {} is invalid", entry.id),
+                ),
+                messages,
+                None,
             )
         })?;
         let host_port = endpoint_host_port(base_url);
         let api_key = if let Some(reference) = entry.api_key_ref.as_deref() {
             let key = self.secrets.get(reference).map_err(|_| {
-                ServiceError::new(
-                    ServiceErrorCode::ModelUnavailable,
-                    format!("Could not retrieve API credentials for model {}", entry.id),
+                ModelClientError::from_messages(
+                    ServiceError::new(
+                        ServiceErrorCode::ModelUnavailable,
+                        format!("Could not retrieve API credentials for model {}", entry.id),
+                    ),
+                    messages,
+                    None,
                 )
             })?;
             if key.is_empty() {
-                return Err(ServiceError::new(
-                    ServiceErrorCode::ModelUnavailable,
-                    format!("API credential for model {} is empty", entry.id),
+                return Err(ModelClientError::from_messages(
+                    ServiceError::new(
+                        ServiceErrorCode::ModelUnavailable,
+                        format!("API credential for model {} is empty", entry.id),
+                    ),
+                    messages,
+                    Some(&key),
                 ));
             }
             Some(key)
         } else {
             None
         };
+        let safe_messages = redact_messages(messages, api_key.as_deref());
 
         let model_name = entry.model_name.as_deref().unwrap_or(&entry.id);
         let mut body = json!({
@@ -348,15 +387,21 @@ impl ModelClient for OpenAiCompatible {
         if json_mode {
             body["response_format"] = json!({"type":"json_object"});
         }
-        let body = serde_json::to_string(&body)
-            .map_err(|error| ServiceError::new(ServiceErrorCode::ModelError, error.to_string()))?;
+        let body = serde_json::to_string(&body).map_err(|error| {
+            ModelClientError::with_safe_messages(
+                ServiceError::new(ServiceErrorCode::ModelError, error.to_string()),
+                safe_messages.clone(),
+            )
+        })?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(MODEL_TIMEOUT))
             .max_redirects(0)
             .http_status_as_error(false)
             .build()
             .into();
-        control.install_agent(&agent)?;
+        control
+            .install_agent(&agent)
+            .map_err(|error| ModelClientError::with_safe_messages(error, safe_messages.clone()))?;
         let mut request = agent
             .post(&endpoint)
             .header("Content-Type", "application/json");
@@ -372,47 +417,48 @@ impl ModelClient for OpenAiCompatible {
                     .with_config()
                     .limit(MAX_RESPONSE_BYTES)
                     .read_to_string();
-                let response_body = match response_body {
-                    Ok(body) => body,
-                    Err(_) => {
-                        control.clear_agent();
-                        return Err(ServiceError::new(
+                match response_body {
+                    Err(_) => Err(ModelClientError::with_safe_messages(
+                        ServiceError::new(
                             ServiceErrorCode::ModelUnavailable,
                             format!("Could not reach model endpoint {host_port}"),
-                        ));
+                        ),
+                        safe_messages.clone(),
+                    )),
+                    Ok(response_body) if status != 200 => {
+                        let redacted = redact_text(&response_body, api_key.as_deref());
+                        let short = truncate_chars(&redacted, MAX_ERROR_BODY_CHARS);
+                        Err(ModelClientError::with_safe_messages(
+                            ServiceError::new(
+                                ServiceErrorCode::ModelError,
+                                format!("Model endpoint returned HTTP {status}: {short}"),
+                            ),
+                            safe_messages.clone(),
+                        ))
                     }
-                };
-                if status != 200 {
-                    let redacted = redact_text(&response_body, api_key.as_deref());
-                    let short = truncate_chars(&redacted, MAX_ERROR_BODY_CHARS);
-                    Err(ServiceError::new(
-                        ServiceErrorCode::ModelError,
-                        format!("Model endpoint returned HTTP {status}: {short}"),
-                    ))
-                } else {
-                    parse_completion(&response_body)
+                    Ok(response_body) => parse_completion(&response_body)
                         .map(|mut completion| {
                             completion.text = redact_text(&completion.text, api_key.as_deref());
-                            completion.safe_messages = messages
-                                .iter()
-                                .map(|message| ChatMessage {
-                                    role: message.role.clone(),
-                                    content: redact_text(&message.content, api_key.as_deref()),
-                                })
-                                .collect();
+                            completion.safe_messages = safe_messages.clone();
                             completion
                         })
                         .map_err(|message| {
-                            ServiceError::new(
-                                ServiceErrorCode::ModelError,
-                                format!("Invalid response from model {}: {message}", entry.id),
+                            ModelClientError::with_safe_messages(
+                                ServiceError::new(
+                                    ServiceErrorCode::ModelError,
+                                    format!("Invalid response from model {}: {message}", entry.id),
+                                ),
+                                safe_messages.clone(),
                             )
-                        })
+                        }),
                 }
             }
-            Err(_) => Err(ServiceError::new(
-                ServiceErrorCode::ModelUnavailable,
-                format!("Could not reach model endpoint {host_port}"),
+            Err(_) => Err(ModelClientError::with_safe_messages(
+                ServiceError::new(
+                    ServiceErrorCode::ModelUnavailable,
+                    format!("Could not reach model endpoint {host_port}"),
+                ),
+                safe_messages,
             )),
         };
         control.clear_agent();
@@ -525,6 +571,19 @@ fn redact_text(text: &str, secret: Option<&str>) -> String {
         |secret| text.replace(secret, "[REDACTED]"),
     );
     redact_key_like_strings(&text)
+}
+
+fn redact_messages(messages: &[ChatMessage], secret: Option<&str>) -> Vec<ChatMessage> {
+    messages
+        .iter()
+        .map(|message| ChatMessage {
+            role: message.role.clone(),
+            content: match secret {
+                Some(secret) => redact_text(&message.content, Some(secret)),
+                None => redact_key_like_strings(&message.content),
+            },
+        })
+        .collect()
 }
 
 fn redact_key_like_strings(text: &str) -> String {
@@ -650,6 +709,12 @@ impl ModelBroker {
                 ));
             }
         }
+        let options = json!({
+            "maxTokens":max_tokens,
+            "temperature":temperature,
+            "hasStop":stop.is_some(),
+            "jsonMode":json_mode
+        });
         let _serial = self
             .serial
             .lock()
@@ -661,7 +726,7 @@ impl ModelBroker {
             ));
         }
         let started = Instant::now();
-        let completion = self.client.complete(
+        let completion = match self.client.complete(
             entry,
             messages,
             max_tokens,
@@ -669,7 +734,31 @@ impl ModelBroker {
             stop,
             json_mode,
             &self.control,
-        )?;
+        ) {
+            Ok(completion) => completion,
+            Err(ModelClientError {
+                error,
+                safe_messages,
+            }) => {
+                let ms = started.elapsed().as_millis() as u64;
+                let mut record = json!({
+                    "ok":false,
+                    "model":entry.id,
+                    "options":options,
+                    "error":{
+                        "code":error.code,
+                        "message":error.message
+                    },
+                    "ms":ms,
+                    "messages":safe_messages
+                });
+                if let Some(model_name) = &entry.model_name {
+                    record["modelName"] = json!(model_name);
+                }
+                self.write_call_file(record);
+                return Err(error);
+            }
+        };
         let ms = started.elapsed().as_millis() as u64;
         let result = ModelCompletion {
             text: completion.text,
@@ -678,11 +767,21 @@ impl ModelBroker {
             model: entry.id.clone(),
             ms,
         };
-        self.write_call_file(&completion.safe_messages, &result);
+        let record = json!({
+            "ok":true,
+            "model":entry.id,
+            "options":options,
+            "finishReason":result.finish_reason,
+            "usage":result.usage,
+            "ms":result.ms,
+            "messages":completion.safe_messages,
+            "text":result.text
+        });
+        self.write_call_file(record);
         Ok(result)
     }
 
-    fn write_call_file(&self, messages: &[ChatMessage], completion: &ModelCompletion) {
+    fn write_call_file(&self, mut record: Value) {
         let calls_dir = self.run_directory.join("calls");
         if let Err(error) = fs::create_dir_all(&calls_dir) {
             tauri_plugin_log::log::error!("Could not create model call directory: {error}");
@@ -690,12 +789,6 @@ impl ModelBroker {
         }
         let call_index = self.call_index.fetch_add(1, Ordering::SeqCst) + 1;
         let path = calls_dir.join(format!("{call_index}.json"));
-        let mut saved_messages = messages.to_vec();
-        let mut saved_text = completion.text.clone();
-        let mut record = json!({
-            "messages":saved_messages,
-            "text":saved_text
-        });
         let mut encoded = match serde_json::to_vec(&record) {
             Ok(encoded) => encoded,
             Err(error) => {
@@ -704,13 +797,13 @@ impl ModelBroker {
             }
         };
         if encoded.len() > MAX_CALL_FILE_BYTES {
-            let mut content_budget = MAX_CALL_FILE_BYTES / (saved_messages.len() + 1) / 12;
+            let message_count = record
+                .get("messages")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let mut content_budget = MAX_CALL_FILE_BYTES / (message_count + 2) / 12;
             while encoded.len() > MAX_CALL_FILE_BYTES {
-                for message in &mut saved_messages {
-                    message.content = truncate_chars(&message.content, content_budget);
-                }
-                saved_text = truncate_chars(&saved_text, content_budget);
-                record = json!({"messages":saved_messages,"text":saved_text});
+                truncate_call_record_content(&mut record, content_budget);
                 encoded = match serde_json::to_vec(&record) {
                     Ok(encoded) => encoded,
                     Err(error) => {
@@ -767,6 +860,35 @@ impl ModelBroker {
         if let Err(error) = fs::write(path, encoded) {
             tauri_plugin_log::log::error!("Could not write model call record: {error}");
         }
+    }
+}
+
+fn truncate_call_record_content(record: &mut Value, budget: usize) {
+    if let Some(messages) = record.get_mut("messages").and_then(Value::as_array_mut) {
+        for message in messages {
+            if let Some(content) = message
+                .get("content")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                message["content"] = json!(truncate_chars(&content, budget));
+            }
+        }
+    }
+    if let Some(text) = record
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    {
+        record["text"] = json!(truncate_chars(&text, budget));
+    }
+    if let Some(message) = record
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    {
+        record["error"]["message"] = json!(truncate_chars(&message, budget));
     }
 }
 
@@ -975,10 +1097,123 @@ mod tests {
             .unwrap();
         let request = server_thread.join().unwrap();
         let call_file = fs::read_to_string(directory.path().join("run/calls/1.json")).unwrap();
+        let record: Value = serde_json::from_str(&call_file).unwrap();
         assert!(request.contains(&format!("Bearer {key}")));
         assert!(!result.text.contains(key));
         assert!(!call_file.contains(key));
         assert!(call_file.contains("[REDACTED]"));
+        assert_eq!(record["ok"], true);
+        assert_eq!(record["model"], "test-model");
+        assert_eq!(record["options"]["maxTokens"], Value::Null);
+        assert_eq!(record["options"]["temperature"], Value::Null);
+        assert_eq!(record["options"]["hasStop"], false);
+        assert_eq!(record["options"]["jsonMode"], false);
+        assert_eq!(record["finishReason"], "stop");
+        assert_eq!(record["usage"], json!({}));
+        assert!(record["ms"].is_u64());
+        assert_eq!(record["messages"][0]["content"], "use [REDACTED]");
+        assert_eq!(record["text"], "response [REDACTED]");
+    }
+
+    #[test]
+    fn http_400_writes_redacted_failure_call_record() {
+        let key = "test-api-secret";
+        let body = format!("rejected credential {key}");
+        let response = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (url, server_thread) = server(response);
+        let registry = Arc::new(Registry {
+            models: vec![entry(url, Some("model:test-model"))],
+            default_model: Some("test-model".into()),
+        });
+        let directory = tempdir().unwrap();
+        let broker = ModelBroker::new(
+            registry,
+            Arc::new(OpenAiCompatible::new(Arc::new(TestSecrets(Some(
+                key.into(),
+            ))))),
+            Arc::new(ModelCallControl::default()),
+            directory.path().join("run"),
+        );
+        let error = broker
+            .complete(
+                None,
+                &[ChatMessage {
+                    role: MessageRole::User,
+                    content: format!("use {key}"),
+                }],
+                Some(48),
+                Some(0.25),
+                Some(json!(["stop"])),
+                true,
+            )
+            .unwrap_err();
+        let request = server_thread.join().unwrap();
+        let call_file = fs::read_to_string(directory.path().join("run/calls/1.json")).unwrap();
+        let record: Value = serde_json::from_str(&call_file).unwrap();
+        assert_eq!(error.code, ServiceErrorCode::ModelError);
+        assert!(error.message.contains("HTTP 400"));
+        assert_eq!(record["ok"], false);
+        assert_eq!(record["model"], "test-model");
+        assert_eq!(record["modelName"], "remote-name");
+        assert_eq!(record["options"]["maxTokens"], 48);
+        assert_eq!(record["options"]["temperature"], 0.25);
+        assert_eq!(record["options"]["hasStop"], true);
+        assert_eq!(record["options"]["jsonMode"], true);
+        assert_eq!(record["error"]["code"], "ModelError");
+        assert!(record["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("HTTP 400"));
+        assert!(record["ms"].is_u64());
+        assert_eq!(record["messages"][0]["content"], "use [REDACTED]");
+        assert!(!call_file.contains(key));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains(&format!("authorization: bearer {key}")));
+    }
+
+    #[test]
+    fn refused_connection_writes_failure_call_record() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let key = "test-api-secret";
+        let registry = Arc::new(Registry {
+            models: vec![entry(format!("http://{address}"), Some("model:test-model"))],
+            default_model: Some("test-model".into()),
+        });
+        let directory = tempdir().unwrap();
+        let broker = ModelBroker::new(
+            registry,
+            Arc::new(OpenAiCompatible::new(Arc::new(TestSecrets(Some(
+                key.into(),
+            ))))),
+            Arc::new(ModelCallControl::default()),
+            directory.path().join("run"),
+        );
+        let error = broker
+            .complete(
+                None,
+                &[ChatMessage {
+                    role: MessageRole::User,
+                    content: format!("use {key}"),
+                }],
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap_err();
+        let call_file = fs::read_to_string(directory.path().join("run/calls/1.json")).unwrap();
+        let record: Value = serde_json::from_str(&call_file).unwrap();
+        assert_eq!(error.code, ServiceErrorCode::ModelUnavailable);
+        assert_eq!(record["ok"], false);
+        assert_eq!(record["error"]["code"], "ModelUnavailable");
+        assert_eq!(record["messages"][0]["content"], "use [REDACTED]");
+        assert!(!call_file.contains(key));
     }
 
     #[test]
@@ -1049,9 +1284,9 @@ mod tests {
                 &ModelCallControl::default(),
             )
             .unwrap_err();
-        assert_eq!(error.code, ServiceErrorCode::ModelUnavailable);
-        assert!(error.message.contains(&address.to_string()));
-        assert!(!error.message.contains("Bearer"));
+        assert_eq!(error.error.code, ServiceErrorCode::ModelUnavailable);
+        assert!(error.error.message.contains(&address.to_string()));
+        assert!(!error.error.message.contains("Bearer"));
     }
 
     #[test]
@@ -1075,9 +1310,9 @@ mod tests {
                 &ModelCallControl::default(),
             )
             .unwrap_err();
-        assert_eq!(error.code, ServiceErrorCode::ModelUnavailable);
+        assert_eq!(error.error.code, ServiceErrorCode::ModelUnavailable);
         assert_eq!(
-            error.message,
+            error.error.message,
             "model local-model has no endpoint; register the server as an API model with a baseUrl"
         );
     }
@@ -1103,11 +1338,11 @@ mod tests {
             )
             .unwrap_err();
         let request = server.join().unwrap();
-        assert_eq!(error.code, ServiceErrorCode::ModelError);
-        assert!(error.message.contains("HTTP 500"));
-        assert!(!error.message.contains(secret));
-        assert!(error.message.contains("[REDACTED]"));
-        let body = error.message.split_once(": ").unwrap().1;
+        assert_eq!(error.error.code, ServiceErrorCode::ModelError);
+        assert!(error.error.message.contains("HTTP 500"));
+        assert!(!error.error.message.contains(secret));
+        assert!(error.error.message.contains("[REDACTED]"));
+        let body = error.error.message.split_once(": ").unwrap().1;
         assert!(body.chars().count() <= MAX_ERROR_BODY_CHARS + 3);
         assert!(request
             .to_ascii_lowercase()
@@ -1145,22 +1380,32 @@ mod tests {
         });
         let control = Arc::new(ModelCallControl::default());
         let call_control = control.clone();
-        let client = Arc::new(OpenAiCompatible::default());
-        let call = thread::spawn(move || {
-            client.complete(
-                &entry(format!("http://{address}"), None),
-                &[],
-                None,
-                None,
-                None,
-                false,
-                &call_control,
-            )
-        });
+        let directory = tempdir().unwrap();
+        let broker = Arc::new(ModelBroker::new(
+            Arc::new(Registry {
+                models: vec![entry(format!("http://{address}"), None)],
+                default_model: Some("test-model".into()),
+            }),
+            Arc::new(OpenAiCompatible::default()),
+            call_control,
+            directory.path().join("run"),
+        ));
+        let call = thread::spawn(move || broker.complete(None, &[], None, None, None, false));
         accepted_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let started = Instant::now();
         control.cancel();
-        let _ = call.join().unwrap();
+        let error = call.join().unwrap().unwrap_err();
+        assert_eq!(
+            error,
+            ServiceError::new(
+                ServiceErrorCode::ModelUnavailable,
+                format!("Could not reach model endpoint {address}")
+            )
+        );
+        let call_file = fs::read_to_string(directory.path().join("run/calls/1.json")).unwrap();
+        let record: Value = serde_json::from_str(&call_file).unwrap();
+        assert_eq!(record["ok"], false);
+        assert_eq!(record["error"]["message"], error.message);
         closed_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("client connection remained open after cancellation");

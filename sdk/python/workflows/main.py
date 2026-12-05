@@ -101,12 +101,12 @@ def _explore(extra_model, model_id, max_tokens, task, unit, notes_text, seeds, l
             repair_error=repair_error,
         )
         response = extra_model.complete(
-            messages, model=model_id, max_tokens=max_tokens, json=True
+            messages, model=model_id, max_tokens=max_tokens, json=False
         )
         try:
             value = parse.first_json_object(response.text)
             if not isinstance(value, dict) or not isinstance(value.get("files"), list):
-                raise ValueError("response must be a JSON object with a files list")
+                raise TypeError("response must be a JSON object with a files list")
             return context.unique_paths(
                 path
                 for path in value["files"][:6]
@@ -229,7 +229,7 @@ def _process_unit(
                 messages,
                 model=model_id,
                 max_tokens=budget["max_tokens"],
-                json=True,
+                json=False,
             )
         except PraideError as error:
             if error.code == "ContextTooLarge" and not context_retried:
