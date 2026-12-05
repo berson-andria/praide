@@ -27,6 +27,7 @@ pub fn run() {
         .manage(commands::lsp::LspState::default())
         .manage(commands::lsp::LspInstallState::default())
         .manage(commands::codemap::CodeMapState::default())
+        .manage(services::pty::PtyService::default())
         .manage(services::watcher::WorkspaceWatcher::default())
         .manage(services::project::ProjectState::default())
         .setup(|app| {
@@ -91,7 +92,8 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
-    let app = builder.invoke_handler(tauri::generate_handler![
+    let app = builder
+        .invoke_handler(tauri::generate_handler![
             commands::fs::read_directory_content,
             commands::fs::get_files,
             commands::fs::read_text_file,
