@@ -1086,6 +1086,55 @@ impl RunManager {
         Ok(records)
     }
 
+    pub fn run_delete(
+        &self,
+        projects: &ProjectState,
+        run_id: &str,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<(), ServiceError> {
+        validate_run_id(run_id)?;
+        {
+            let state = self.lock_state()?;
+            if state.starting
+                || state.active.as_ref().is_some_and(|active| {
+                    active
+                        .record
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .run_id
+                        == run_id
+                })
+            {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::RunActive,
+                    "Cannot delete a run while a workflow is starting or active",
+                ));
+            }
+        }
+
+        let record = self.run_get_by_id(projects, run_id)?;
+        let project = projects.services()?;
+        let run_directory = project.root.join(".praide").join("runs").join(run_id);
+        fs::remove_dir_all(&run_directory).map_err(|error| {
+            let code = if error.kind() == io::ErrorKind::NotFound {
+                ServiceErrorCode::NotFound
+            } else {
+                ServiceErrorCode::Io
+            };
+            ServiceError::new(code, error.to_string())
+        })?;
+
+        {
+            let mut state = self.lock_state()?;
+            if state.last.as_ref().is_some_and(|last| last.run_id == run_id) {
+                state.last = None;
+            }
+        }
+        let task_cleanup = project.tasks.remove_run_reference(&record.task_id, run_id);
+        sink.emit(ChangeEvent::RunDeleted(run_id.to_owned()));
+        task_cleanup
+    }
+
     pub fn run_log(
         &self,
         projects: &ProjectState,
@@ -2146,6 +2195,52 @@ mod tests {
                 .code,
             ServiceErrorCode::NotFound
         );
+    }
+
+    #[test]
+    fn run_delete_removes_artifacts_task_reference_and_emits_event() {
+        let root = tempdir().unwrap();
+        let sink = RecordingSink::default();
+        let project = ProjectState::default();
+        project.open(root.path(), sink.clone()).unwrap();
+        let services = project.services().unwrap();
+        let mut task = crate::types::task::TaskItem::new("task");
+        task.runs = Some(vec!["finished-run".into(), "other-run".into()]);
+        let task = services.tasks.create(task).unwrap();
+        let manager = RunManager::default();
+        let record = RunRecord {
+            run_id: "finished-run".into(),
+            task_id: task.id.clone(),
+            workflow: "default".into(),
+            source: workflows::WorkflowSource::Project,
+            script_hash: "hash".into(),
+            started_at: 10,
+            ended_at: Some(11),
+            outcome: Some(RunOutcome::NeedsReview),
+            reason: None,
+            summary: None,
+            steps: Vec::new(),
+        };
+        let run_directory = root
+            .path()
+            .join(".praide")
+            .join("runs")
+            .join(&record.run_id);
+        write_run_record(&run_directory, &record).unwrap();
+
+        manager
+            .run_delete(&project, &record.run_id, Arc::new(sink.clone()))
+            .unwrap();
+
+        assert!(!run_directory.exists());
+        assert_eq!(
+            services.tasks.get(&task.id).unwrap().runs,
+            Some(vec!["other-run".into()])
+        );
+        assert!(sink.events().iter().any(
+            |event| matches!(event, ChangeEvent::RunDeleted(id) if id == "finished-run")
+        ));
+        assert!(manager.run_get().unwrap().is_none());
     }
 
     #[test]

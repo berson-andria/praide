@@ -19,6 +19,7 @@ The Tauri commands are:
 | `run_cancel` | — | `null` |
 | `run_get` | optional `runId` | with an id, that run record; without one, active run record, last run record, or `null` |
 | `run_list` | `limit` | run records, newest first |
+| `run_delete` | `runId` | `null` |
 | `run_log` | `runId`, `maxLines` | `string[]` |
 | `workflow_status` | — | resolved scope, choice requirement, and per-scope folder status |
 | `workflow_choose` | `scope` (`bundled` or `global`) | `null` |
@@ -38,6 +39,9 @@ returns `NotFound`; malformed ids return `Validation`.
 `run_log` returns the last `maxLines` lines from a run's log, clamped to
 1–2000; a missing log returns an empty array. `runId` must match
 `[A-Za-z0-9-]{1,64}`.
+`run_delete` removes the run directory and its task-history reference; it
+returns `RunActive` while a workflow is starting or active, and emits
+`run:deleted` after removing the run.
 
 Each scope is a `workflows/` directory with one entry point, exactly
 `main.py` directly inside it. The scopes are `.praide/workflows` in the project,

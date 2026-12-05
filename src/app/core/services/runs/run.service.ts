@@ -175,6 +175,15 @@ export class RunService {
     }
   }
 
+  async deleteRun(runId: string): Promise<void> {
+    try {
+      await this.api.runDelete(runId);
+      this.store.remove(runId);
+    } catch (error) {
+      await handleApiError(error, this.notices);
+    }
+  }
+
   async loadLog(runId: string, maxLines: number): Promise<string[] | undefined> {
     try {
       const lines = await this.api.runLog(runId, maxLines);

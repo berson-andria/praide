@@ -107,7 +107,7 @@ function makeHarness(
     workflowStatus?: WorkflowStatus;
     needsTrustReview?: boolean;
     trustState?: 'unknown' | 'none' | 'unreviewed' | 'changed' | 'trusted';
-    runStore?: Pick<RunStore, 'current' | 'logLines' | 'refresh' | 'record' | 'setRecord'>;
+    runStore?: Pick<RunStore, 'current' | 'logLines' | 'refresh' | 'record' | 'setRecord' | 'remove'>;
     api?: Partial<WorkApiService>;
     choose?: (scope: Exclude<WorkflowScope, 'project'>) => Promise<boolean>;
   } = {},
@@ -115,6 +115,7 @@ function makeHarness(
   const taskStore = new TaskStore();
   taskStore.replace(options.tasks ?? [task('task-1')], []);
   const runRecords = signal<Record<string, RunRecord>>({});
+  const removedRuns: string[] = [];
   const runStore = options.runStore ?? {
     current: signal(options.current ?? null).asReadonly(),
     logLines: () => signal<string[]>([]).asReadonly(),
@@ -122,6 +123,7 @@ function makeHarness(
     record: (runId: string) => computed(() => runRecords()[runId]),
     setRecord: (record: RunRecord) =>
       runRecords.update((records) => ({ ...records, [record.runId]: record })),
+    remove: (runId: string) => removedRuns.push(runId),
   };
   const api: Partial<WorkApiService> = {
     runStart: async () => ({}) as RunRecord,
@@ -163,7 +165,7 @@ function makeHarness(
     providers: [{ provide: RunService, useValue: runService }],
   });
   const taskService = runInInjectionContext(taskInjector, () => new TaskService());
-  return { injector, taskStore, runStore, runService, taskService, api, workflows };
+  return { injector, taskStore, runStore, runService, taskService, api, workflows, removedRuns };
 }
 
 test('availableActions offers cancellation only for the task with the active run', () => {
@@ -211,6 +213,24 @@ test('isRunning ignores an unfinished run whose cached task is no longer running
     current: { runId: 'run-1', taskId: 'task-1' },
   });
   assert.equal(harness.runService.isRunning(), false);
+});
+
+test('deleteRun removes cached run state only after the API succeeds', async () => {
+  const harness = makeHarness({
+    api: { runDelete: async () => {} },
+  });
+  await harness.runService.deleteRun('run-1');
+  assert.deepEqual(harness.removedRuns, ['run-1']);
+
+  const failed = makeHarness({
+    api: {
+      runDelete: async () => {
+        throw { code: 'Io', message: 'failed' };
+      },
+    },
+  });
+  await failed.runService.deleteRun('run-2');
+  assert.deepEqual(failed.removedRuns, []);
 });
 
 test('run:finished refreshes exactly once and replaces partial current state', async () => {

@@ -223,6 +223,9 @@ export class WorkApiService {
   runList(limit: number) {
     return this.call<RunRecord[]>('run_list', { limit });
   }
+  runDelete(runId: string) {
+    return this.call<void>('run_delete', { runId });
+  }
   runLog(runId: string, maxLines: number) {
     return this.call<string[]>('run_log', { runId, maxLines });
   }

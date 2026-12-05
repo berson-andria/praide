@@ -748,6 +748,34 @@ impl TaskService {
         self.emit_changed(updated.clone());
         Ok(updated)
     }
+    pub fn remove_run_reference(&self, id: &str, run_id: &str) -> Result<(), ServiceError> {
+        let _g = self.lock()?;
+        let mut task = match self.tasks.get(id) {
+            Ok(task) => task,
+            Err(error)
+                if error.code == crate::services::storage::StorageErrorCode::NotFound =>
+            {
+                return Ok(())
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let Some(runs) = task.runs.as_mut() else {
+            return Ok(());
+        };
+        let previous_len = runs.len();
+        runs.retain(|candidate| candidate != run_id);
+        if runs.len() == previous_len {
+            return Ok(());
+        }
+        if runs.is_empty() {
+            task.runs = None;
+        }
+        task.updated_at = Some(now_ms());
+        let updated = self.tasks.update(task.clone(), task.rev)?;
+        drop(_g);
+        self.emit_changed(updated);
+        Ok(())
+    }
     pub fn complete(&self, id: &str, expected_rev: u64) -> Result<TaskItem, ServiceError> {
         self.set_status(id, TaskStatus::Completed, expected_rev, Actor::Ui)
     }

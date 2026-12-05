@@ -141,6 +141,7 @@ pub fn run() {
             commands::runs::run_cancel,
             commands::runs::run_get,
             commands::runs::run_list,
+            commands::runs::run_delete,
             commands::runs::run_log,
             commands::runs::workflow_status,
             commands::runs::workflow_choose,

@@ -59,6 +59,16 @@ pub async fn run_list(
 }
 
 #[tauri::command]
+pub async fn run_delete(
+    run_id: String,
+    app: AppHandle,
+    projects: State<'_, ProjectState>,
+    runs: State<'_, RunManager>,
+) -> Result<(), ServiceError> {
+    runs.run_delete(&projects, &run_id, Arc::new(TauriEventSink(app)))
+}
+
+#[tauri::command]
 pub async fn run_log(
     run_id: String,
     max_lines: u32,
