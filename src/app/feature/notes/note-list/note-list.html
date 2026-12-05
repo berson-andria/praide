@@ -2,7 +2,7 @@
   <span class="rail-section--header">Notes</span>
   <div class="rail__body">
     @if (!nodeStore.rootPath()) {
-      <div class="empty-state__description">Open a folder to use tasks and notes</div>
+      <no-folder feature="notes"></no-folder>
     } @else {
       @if (noteService.errors().length) {
         <details class="muted">

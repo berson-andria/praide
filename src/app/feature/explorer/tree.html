@@ -1,8 +1,8 @@
 <div class="rail-section" [class.rail-section--active]="layoutService.isRailSectionActive('Files')">
-  @if (nodeStore.rootName()) {
-    <div class="rail-section--header">
-      <span class="rail-section__title"> Explorer </span>
-      <div class="btn-group">
+  <div class="rail-section--header">
+    <span class="rail-section__title"> Explorer </span>
+    <div class="btn-group">
+      @if (nodeStore.rootPath()) {
         <button class="icon-btn" (click)="$event.stopPropagation(); addNode('file')">
           <ng-icon name="lucideFilePlus2" />
         </button>
@@ -15,8 +15,12 @@
         <button class="icon-btn" (click)="$event.stopPropagation()">
           <ng-icon name="bootstrapArrowsCollapse" />
         </button>
-      </div>
+      }
     </div>
+  </div>
+  @if (!nodeStore.rootPath()) {
+    <no-folder feature="explorer" (clone)="cloneRepo()" />
+  } @else {
     <div class="rail__body">
       <div
         class="container"

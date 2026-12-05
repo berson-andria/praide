@@ -87,6 +87,8 @@ export const LETTERS: Record<GitChangeKind, string> = {
   conflicted: '!',
 };
 
+export type GitUnavailableReason = 'no-folder' | 'no-repo' | 'error';
+
 const NETWORK_TIMEOUT = 300; // seconds: fetch/pull/push
 const SLOW_TIMEOUT = 120; // commit hooks can take a while
 
@@ -151,6 +153,14 @@ export class GitService {
       }
     }
     return folders;
+  });
+
+  /** null = a repository is open and usable. */
+  readonly unavailable = computed<GitUnavailableReason | null>(() => {
+    if (this.isRepo()) return null;
+    if (!this.rootPath()) return 'no-folder';
+    if (this.error()) return 'error';
+    return 'no-repo';
   });
 
   private running?: Promise<void>;

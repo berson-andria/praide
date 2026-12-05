@@ -2,695 +2,666 @@
   <div class="rail-section--header">
     <span>Source Control</span>
   </div>
-  @if (nodeStore.rootPath()) {
-    @if (git.isRepo()) {
-      <div class="header change-header" (click)="toggleFocusSection('changes')">
-        <div class="title">
-          @if (focusSection() === 'changes') {
-            <ng-icon name="lucideChevronDown" />
-          } @else {
-            <ng-icon name="lucideChevronRight" />
-          }
-          <span>Changes</span>
-        </div>
+  @if (git.unavailable(); as reason) {
+    <git-unavailable
+      [reason]="reason"
+      [message]="git.error()"
+      [busy]="git.busy()"
+      (initialize)="gitClient.init()"
+      (openFolder)="editorCommand.openFolder()"
+      (clone)="gitClient.cloneRepo('')"
+    />
+  } @else {
+    <div class="header change-header" (click)="toggleFocusSection('changes')">
+      <div class="title">
         @if (focusSection() === 'changes') {
-          <div class="btn-group">
-            <button
-              class="icon-btn"
-              title="Open Git Graph"
-              aria-label="Open Git Graph"
-              (click)="toggleToolkit('Git'); $event.stopPropagation()"
-            >
-              <ng-icon name="lucideGitGraph" />
-            </button>
-            <button
-              class="icon-btn"
-              title="Refresh"
-              aria-label="Refresh source control"
-              (click)="git.refresh(); $event.stopPropagation()"
-            >
-              <ng-icon name="lucideRotateCcw " />
-            </button>
-            <button
-              class="icon-btn"
-              title="More actions"
-              aria-label="More source control actions"
-              (click)="$event.stopPropagation()"
-              [appMenu]="action"
-              [menuPosition]="'bottom left'"
-            >
-              <ng-icon name="lucideEllipsis" />
-            </button>
-            <ng-template #action>
-              <div class="menu actions-menu" role="menu">
-                @if (conflictFiles().length) {
-                  <div class="menu-item-group">
-                    <button
-                      class="menu-item menu-btn-danger"
-                      role="menuitem"
-                      (click)="gitClient.abort()"
-                    >
-                      Abort merge
-                    </button>
-                  </div>
-                }
-                <div class="menu-item-group">
-                  <button class="menu-item" role="menuitem" (click)="pull()">Pull</button>
-                  <button class="menu-item" role="menuitem" (click)="gitClient.push()">Push</button>
-                  <button class="menu-item" role="menuitem" (click)="gitClient.cloneRepo('')">
-                    Clone
-                  </button>
-                  <button class="menu-item" role="menuitem" (click)="gitClient.checkoutTo()">
-                    Checkout to ...
-                  </button>
-                  <button class="menu-item" role="menuitem" (click)="gitClient.fetch()">
-                    Fetch
-                  </button>
-                </div>
-                <div class="menu-item-group">
-                  <button
-                    class="menu-item menu-accordion-btn"
-                    [appMenu]="commitMenu"
-                    [menuPosition]="'center left'"
-                  >
-                    <span>Commit</span> <ng-icon name="lucideChevronRight" />
-                  </button>
-                  <ng-template #commitMenu>
-                    <div class="menu">
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.commit('staged')"
-                        >
-                          Commit
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.commit('staged')"
-                        >
-                          Commit Staged
-                        </button>
-                        <button class="menu-item" role="menuitem" (click)="gitClient.commit('all')">
-                          Commit All
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.commit('amend')"
-                        >
-                          Amend Commit
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.undoLastCommit()"
-                        >
-                          Undo Last Commit
-                        </button>
-                      </div>
-                    </div>
-                  </ng-template>
-
-                  <button
-                    class="menu-item menu-accordion-btn"
-                    [appMenu]="changes"
-                    [menuPosition]="'center left'"
-                  >
-                    <span>Changes</span> <ng-icon name="lucideChevronRight" />
-                  </button>
-                  <ng-template #changes>
-                    <div class="menu">
-                      <div class="menu-item-group">
-                        <button class="menu-item" role="menuitem" (click)="gitClient.stageAll()">
-                          Stage All
-                        </button>
-                        <button class="menu-item" role="menuitem" (click)="gitClient.unstageAll()">
-                          Unstage All
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item menu-btn-danger"
-                          role="menuitem"
-                          (click)="discardAll()"
-                        >
-                          Discard All changes ...
-                        </button>
-                      </div>
-                    </div>
-                  </ng-template>
-                  <button
-                    class="menu-item menu-accordion-btn"
-                    [appMenu]="pull_push"
-                    [menuPosition]="'center left'"
-                  >
-                    <span>Pull, Push</span> <ng-icon name="lucideChevronRight" />
-                  </button>
-                  <ng-template #pull_push>
-                    <div class="menu">
-                      <div class="menu-item-group">
-                        <button class="menu-item" role="menuitem" (click)="gitClient.sync()">
-                          Sync
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button class="menu-item" role="menuitem" (click)="gitClient.pullFrom()">
-                          Pull From
-                        </button>
-                        <button class="menu-item" role="menuitem" (click)="gitClient.pullRebase()">
-                          Pull (Rebase)
-                        </button>
-                        <button class="menu-item" role="menuitem" (click)="gitClient.pushTo()">
-                          Push to
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.push({ force: true })"
-                        >
-                          Push Force
-                        </button>
-                      </div>
-                    </div>
-                  </ng-template>
-                  <button
-                    class="menu-item menu-accordion-btn"
-                    [appMenu]="branch"
-                    [menuPosition]="'center left'"
-                  >
-                    <span>Branch</span> <ng-icon name="lucideChevronRight" />
-                  </button>
-                  <ng-template #branch>
-                    <div class="menu">
-                      <div class="menu-item-group">
-                        <button class="menu-item" role="menuitem" (click)="gitClient.mergeBranch()">
-                          Merge Branch
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.rebaseBranch()"
-                        >
-                          Rebase Branch
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.createBranch()"
-                        >
-                          Create Branch...
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.createBranch(true)"
-                        >
-                          Create Branch From...
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.checkoutDetached()"
-                        >
-                          Checkout Detached
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.renameBranch()"
-                        >
-                          Rename Branch...
-                        </button>
-                        <button
-                          class="menu-item menu-btn-danger"
-                          role="menuitem"
-                          (click)="gitClient.deleteBranch()"
-                        >
-                          Delete Branch...
-                        </button>
-                        <button
-                          class="menu-item menu-btn-danger"
-                          role="menuitem"
-                          (click)="gitClient.deleteRemoteBranch()"
-                        >
-                          Delete Remote Branch...
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.publishBranch()"
-                        >
-                          Publish Branch...
-                        </button>
-                      </div>
-                    </div>
-                  </ng-template>
-                  <button
-                    class="menu-item menu-accordion-btn"
-                    [appMenu]="stash"
-                    [menuPosition]="'center left'"
-                  >
-                    <span>Stash</span> <ng-icon name="lucideChevronRight" />
-                  </button>
-                  <ng-template #stash>
-                    <div class="menu">
-                      <div class="menu-item-group">
-                        <button class="menu-item" role="menuitem" (click)="gitClient.stash()">
-                          Stash Changes
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.stash({ scope: 'all', includeUntracked: true })"
-                        >
-                          Stash Including Untracked
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.stashLatest('apply')"
-                        >
-                          Apply Latest Stash
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.stashLatest('pop')"
-                        >
-                          Pop Latest Stash
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.stashPick('apply')"
-                        >
-                          Apply Stash...
-                        </button>
-                        <button
-                          class="menu-item"
-                          role="menuitem"
-                          (click)="gitClient.stashPick('pop')"
-                        >
-                          Pop Stash...
-                        </button>
-                      </div>
-                      <div class="menu-item-group">
-                        <button
-                          class="menu-item menu-btn-danger"
-                          role="menuitem"
-                          (click)="gitClient.stashPick('drop')"
-                        >
-                          Drop Stash...
-                        </button>
-                        <button
-                          class="menu-item menu-btn-danger"
-                          role="menuitem"
-                          (click)="gitClient.dropAllStashes()"
-                        >
-                          Drop All Stashes
-                        </button>
-                      </div>
-                    </div>
-                  </ng-template>
-                </div>
-                <div class="menu-item-group">
-                  <button class="menu-item" role="menuitem" (click)="gitClient.addRemote()">
-                    Add Remote
-                  </button>
-                  <button class="menu-item" role="menuitem" (click)="gitClient.removeRemote()">
-                    Remove Remote
-                  </button>
-                </div>
-              </div>
-            </ng-template>
-          </div>
+          <ng-icon name="lucideChevronDown" />
+        } @else {
+          <ng-icon name="lucideChevronRight" />
         }
+        <span>Changes</span>
       </div>
-      @if (focusSection() == 'changes') {
-        <div class="content">
-          <div class="input-container">
-            <div class="input-form">
-              <textarea
-                autoExpand
-                class="scrolling-el"
-                rows="1"
-                aria-label="Commit message"
-                [ngModel]="commitMessage()"
-                (ngModelChange)="commitMessage.set($event)"
-                placeholder="Message (⌘ + ⏎ to commit on '{{ branchName() }}')"
-                (keydown.control.enter)="commit()"
-                (keydown.meta.enter)="commit()"
-              ></textarea>
-            </div>
-            <div
-              class="btn-group"
-              style="display: flex; gap: var(--space-6); margin-top: var(--space-10)"
-            >
-              @if (ahead() > 0 && stagedFiles().length == 0 && changedFiles().length == 0) {
-                <button
-                  class="btn-action full_width"
-                  [disabled]="git.busy()"
-                  (click)="gitClient.sync()"
-                >
-                  <ng-icon name="lucideRefreshCcw" />
-                  <span style="margin: 0 var(--space-6)">Sync Changes {{ ahead() }}</span>
-                  <ng-icon name="lucideArrowUp" />
-                </button>
-              } @else {
-                <div class="linked-btn full_width">
+      @if (focusSection() === 'changes') {
+        <div class="btn-group">
+          <button
+            class="icon-btn"
+            title="Open Git Graph"
+            aria-label="Open Git Graph"
+            (click)="toggleToolkit('Git'); $event.stopPropagation()"
+          >
+            <ng-icon name="lucideGitGraph" />
+          </button>
+          <button
+            class="icon-btn"
+            title="Refresh"
+            aria-label="Refresh source control"
+            (click)="git.refresh(); $event.stopPropagation()"
+          >
+            <ng-icon name="lucideRotateCcw " />
+          </button>
+          <button
+            class="icon-btn"
+            title="More actions"
+            aria-label="More source control actions"
+            (click)="$event.stopPropagation()"
+            [appMenu]="action"
+            [menuPosition]="'bottom left'"
+          >
+            <ng-icon name="lucideEllipsis" />
+          </button>
+          <ng-template #action>
+            <div class="menu actions-menu" role="menu">
+              @if (conflictFiles().length) {
+                <div class="menu-item-group">
                   <button
-                    class="btn-action main-btn"
-                    style="flex: 1"
-                    [disabled]="!hasChanges() || git.busy()"
-                    (click)="commit()"
+                    class="menu-item menu-btn-danger"
+                    role="menuitem"
+                    (click)="gitClient.abort()"
                   >
-                    Commit
-                  </button>
-                  <button
-                    class="btn-action"
-                    [appMenu]="action"
-                    [menuPosition]="'bottom left'"
-                    [disabled]="!hasChanges() || git.busy()"
-                  >
-                    <ng-icon name="lucideEllipsis" />
+                    Abort merge
                   </button>
                 </div>
-                <ng-template #action>
-                  <div class="menu actions-menu" role="menu">
+              }
+              <div class="menu-item-group">
+                <button class="menu-item" role="menuitem" (click)="pull()">Pull</button>
+                <button class="menu-item" role="menuitem" (click)="gitClient.push()">Push</button>
+                <button class="menu-item" role="menuitem" (click)="gitClient.cloneRepo('')">
+                  Clone
+                </button>
+                <button class="menu-item" role="menuitem" (click)="gitClient.checkoutTo()">
+                  Checkout to ...
+                </button>
+                <button class="menu-item" role="menuitem" (click)="gitClient.fetch()">Fetch</button>
+              </div>
+              <div class="menu-item-group">
+                <button
+                  class="menu-item menu-accordion-btn"
+                  [appMenu]="commitMenu"
+                  [menuPosition]="'center left'"
+                >
+                  <span>Commit</span> <ng-icon name="lucideChevronRight" />
+                </button>
+                <ng-template #commitMenu>
+                  <div class="menu">
                     <div class="menu-item-group">
                       <button
                         class="menu-item"
                         role="menuitem"
-                        [disabled]="git.busy()"
-                        (click)="commitAmend()"
+                        (click)="gitClient.commit('staged')"
                       >
-                        Commit (Amend)
+                        Commit
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.commit('staged')"
+                      >
+                        Commit Staged
+                      </button>
+                      <button class="menu-item" role="menuitem" (click)="gitClient.commit('all')">
+                        Commit All
                       </button>
                     </div>
                     <div class="menu-item-group">
-                      <button
-                        class="menu-item"
-                        role="menuitem"
-                        [disabled]="!hasChanges() || git.busy()"
-                        (click)="commitAndPush()"
-                      >
-                        Commit &amp; Push
+                      <button class="menu-item" role="menuitem" (click)="gitClient.commit('amend')">
+                        Amend Commit
                       </button>
                       <button
                         class="menu-item"
                         role="menuitem"
-                        [disabled]="!hasChanges() || git.busy()"
-                        (click)="commitAndSync()"
+                        (click)="gitClient.undoLastCommit()"
                       >
-                        Commit &amp; Sync
+                        Undo Last Commit
                       </button>
                     </div>
                   </div>
                 </ng-template>
-              }
+
+                <button
+                  class="menu-item menu-accordion-btn"
+                  [appMenu]="changes"
+                  [menuPosition]="'center left'"
+                >
+                  <span>Changes</span> <ng-icon name="lucideChevronRight" />
+                </button>
+                <ng-template #changes>
+                  <div class="menu">
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.stageAll()">
+                        Stage All
+                      </button>
+                      <button class="menu-item" role="menuitem" (click)="gitClient.unstageAll()">
+                        Unstage All
+                      </button>
+                    </div>
+                    <div class="menu-item-group">
+                      <button
+                        class="menu-item menu-btn-danger"
+                        role="menuitem"
+                        (click)="discardAll()"
+                      >
+                        Discard All changes ...
+                      </button>
+                    </div>
+                  </div>
+                </ng-template>
+                <button
+                  class="menu-item menu-accordion-btn"
+                  [appMenu]="pull_push"
+                  [menuPosition]="'center left'"
+                >
+                  <span>Pull, Push</span> <ng-icon name="lucideChevronRight" />
+                </button>
+                <ng-template #pull_push>
+                  <div class="menu">
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.sync()">
+                        Sync
+                      </button>
+                    </div>
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.pullFrom()">
+                        Pull From
+                      </button>
+                      <button class="menu-item" role="menuitem" (click)="gitClient.pullRebase()">
+                        Pull (Rebase)
+                      </button>
+                      <button class="menu-item" role="menuitem" (click)="gitClient.pushTo()">
+                        Push to
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.push({ force: true })"
+                      >
+                        Push Force
+                      </button>
+                    </div>
+                  </div>
+                </ng-template>
+                <button
+                  class="menu-item menu-accordion-btn"
+                  [appMenu]="branch"
+                  [menuPosition]="'center left'"
+                >
+                  <span>Branch</span> <ng-icon name="lucideChevronRight" />
+                </button>
+                <ng-template #branch>
+                  <div class="menu">
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.mergeBranch()">
+                        Merge Branch
+                      </button>
+                      <button class="menu-item" role="menuitem" (click)="gitClient.rebaseBranch()">
+                        Rebase Branch
+                      </button>
+                    </div>
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.createBranch()">
+                        Create Branch...
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.createBranch(true)"
+                      >
+                        Create Branch From...
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.checkoutDetached()"
+                      >
+                        Checkout Detached
+                      </button>
+                    </div>
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.renameBranch()">
+                        Rename Branch...
+                      </button>
+                      <button
+                        class="menu-item menu-btn-danger"
+                        role="menuitem"
+                        (click)="gitClient.deleteBranch()"
+                      >
+                        Delete Branch...
+                      </button>
+                      <button
+                        class="menu-item menu-btn-danger"
+                        role="menuitem"
+                        (click)="gitClient.deleteRemoteBranch()"
+                      >
+                        Delete Remote Branch...
+                      </button>
+                    </div>
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.publishBranch()">
+                        Publish Branch...
+                      </button>
+                    </div>
+                  </div>
+                </ng-template>
+                <button
+                  class="menu-item menu-accordion-btn"
+                  [appMenu]="stash"
+                  [menuPosition]="'center left'"
+                >
+                  <span>Stash</span> <ng-icon name="lucideChevronRight" />
+                </button>
+                <ng-template #stash>
+                  <div class="menu">
+                    <div class="menu-item-group">
+                      <button class="menu-item" role="menuitem" (click)="gitClient.stash()">
+                        Stash Changes
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.stash({ scope: 'all', includeUntracked: true })"
+                      >
+                        Stash Including Untracked
+                      </button>
+                    </div>
+                    <div class="menu-item-group">
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.stashLatest('apply')"
+                      >
+                        Apply Latest Stash
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.stashLatest('pop')"
+                      >
+                        Pop Latest Stash
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.stashPick('apply')"
+                      >
+                        Apply Stash...
+                      </button>
+                      <button
+                        class="menu-item"
+                        role="menuitem"
+                        (click)="gitClient.stashPick('pop')"
+                      >
+                        Pop Stash...
+                      </button>
+                    </div>
+                    <div class="menu-item-group">
+                      <button
+                        class="menu-item menu-btn-danger"
+                        role="menuitem"
+                        (click)="gitClient.stashPick('drop')"
+                      >
+                        Drop Stash...
+                      </button>
+                      <button
+                        class="menu-item menu-btn-danger"
+                        role="menuitem"
+                        (click)="gitClient.dropAllStashes()"
+                      >
+                        Drop All Stashes
+                      </button>
+                    </div>
+                  </div>
+                </ng-template>
+              </div>
+              <div class="menu-item-group">
+                <button class="menu-item" role="menuitem" (click)="gitClient.addRemote()">
+                  Add Remote
+                </button>
+                <button class="menu-item" role="menuitem" (click)="gitClient.removeRemote()">
+                  Remove Remote
+                </button>
+              </div>
             </div>
-            @if (conflictFiles().length) {
-              <section class="file-group expanded">
-                <header class="group-header">
-                  <span class="group-toggle">
-                    <span>Merge Conflicts</span>
-                    <span class="count">{{ conflictFiles().length }}</span>
-                  </span>
-                </header>
-                @for (file of conflictFiles(); track file.path) {
-                  <div class="file-row">
-                    <ng-icon class="file-icon" name="lucideFile" />
-                    <span class="file-path" [title]="file.path" (click)="openDiff(file)">{{
-                      file.path
-                    }}</span>
-                    <span [class]="statusClass(file.status)" [title]="statusLabel(file.status)">{{
-                      file.status
-                    }}</span>
+          </ng-template>
+        </div>
+      }
+    </div>
+    @if (focusSection() == 'changes') {
+      <div class="content">
+        <div class="input-container">
+          <div class="input-form">
+            <textarea
+              autoExpand
+              class="scrolling-el"
+              rows="1"
+              aria-label="Commit message"
+              [ngModel]="commitMessage()"
+              (ngModelChange)="commitMessage.set($event)"
+              placeholder="Message (⌘ + ⏎ to commit on '{{ branchName() }}')"
+              (keydown.control.enter)="commit()"
+              (keydown.meta.enter)="commit()"
+            ></textarea>
+          </div>
+          <div
+            class="btn-group"
+            style="display: flex; gap: var(--space-6); margin-top: var(--space-10)"
+          >
+            @if (ahead() > 0 && stagedFiles().length == 0 && changedFiles().length == 0) {
+              <button
+                class="btn-action full_width"
+                [disabled]="git.busy()"
+                (click)="gitClient.sync()"
+              >
+                <ng-icon name="lucideRefreshCcw" />
+                <span style="margin: 0 var(--space-6)">Sync Changes {{ ahead() }}</span>
+                <ng-icon name="lucideArrowUp" />
+              </button>
+            } @else {
+              <div class="linked-btn full_width">
+                <button
+                  class="btn-action main-btn"
+                  style="flex: 1"
+                  [disabled]="!hasChanges() || git.busy()"
+                  (click)="commit()"
+                >
+                  Commit
+                </button>
+                <button
+                  class="btn-action"
+                  [appMenu]="action"
+                  [menuPosition]="'bottom left'"
+                  [disabled]="!hasChanges() || git.busy()"
+                >
+                  <ng-icon name="lucideEllipsis" />
+                </button>
+              </div>
+              <ng-template #action>
+                <div class="menu actions-menu" role="menu">
+                  <div class="menu-item-group">
                     <button
-                      class="row-action"
-                      type="button"
-                      title="Mark as resolved (stage)"
-                      [attr.aria-label]="'Mark ' + file.path + ' as resolved'"
+                      class="menu-item"
+                      role="menuitem"
                       [disabled]="git.busy()"
-                      (click)="stageFile(file)"
+                      (click)="commitAmend()"
                     >
-                      +
+                      Commit (Amend)
                     </button>
                   </div>
-                }
-              </section>
+                  <div class="menu-item-group">
+                    <button
+                      class="menu-item"
+                      role="menuitem"
+                      [disabled]="!hasChanges() || git.busy()"
+                      (click)="commitAndPush()"
+                    >
+                      Commit &amp; Push
+                    </button>
+                    <button
+                      class="menu-item"
+                      role="menuitem"
+                      [disabled]="!hasChanges() || git.busy()"
+                      (click)="commitAndSync()"
+                    >
+                      Commit &amp; Sync
+                    </button>
+                  </div>
+                </div>
+              </ng-template>
             }
           </div>
-          <div class="scrolling-el changes-list">
-            <!-- Staged Files Group -->
-            <div class="staged" style="margin-bottom: var(--space-10)">
-              <div class="section-header" (click)="stagedOpen = !stagedOpen">
-                @if (stagedOpen) {
-                  <ng-icon name="lucideChevronDown" />
-                } @else {
-                  <ng-icon name="lucideChevronRight" />
-                }
-                <span> Staged </span>
-                <span class="count">{{ stagedFiles().length }}</span>
-                <div class="btn-action-group">
+          @if (conflictFiles().length) {
+            <section class="file-group expanded">
+              <header class="group-header">
+                <span class="group-toggle">
+                  <span>Merge Conflicts</span>
+                  <span class="count">{{ conflictFiles().length }}</span>
+                </span>
+              </header>
+              @for (file of conflictFiles(); track file.path) {
+                <div class="file-row">
+                  <ng-icon class="file-icon" name="lucideFile" />
+                  <span class="file-path" [title]="file.path" (click)="openDiff(file)">{{
+                    file.path
+                  }}</span>
+                  <span [class]="statusClass(file.status)" [title]="statusLabel(file.status)">{{
+                    file.status
+                  }}</span>
                   <button
-                    class="icon-btn"
-                    title="Stash Staged  Changes"
-                    (click)="gitClient.stash({ scope: 'staged' })"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      class="lucide lucide-archive-arrow-down preview-icon"
-                    >
-                      <rect width="20" height="5" x="2" y="3" rx="1" />
-                      <path d="M4 8v11a2 2 0 0 0 2 2h.343" />
-                      <path d="M20 8v11a2 2 0 0 1-2 2h-.343" />
-                      <path d="m9 18 3 3 3-3" />
-                      <path d="M12 12v9" />
-                    </svg>
-                  </button>
-                  <button
+                    class="row-action"
                     type="button"
-                    class="icon-btn"
-                    (click)="unstageAll(); $event.stopPropagation()"
-                    title="Unstage All"
-                  >
-                    <ng-icon name="lucideMinus "></ng-icon>
-                  </button>
-                </div>
-              </div>
-              @if (stagedOpen) {
-                @for (file of stagedFiles(); track file.path) {
-                  <div
-                    class="file"
-                    (click)="openDiff(file)"
-                    (dblclick)="openDiff(file, false, true)"
-                  >
-                    <file-icon [name]="getFileNameFromPath(file.path)" [type]="'file'" />
-                    <div class="label">
-                      <span class="file-name">{{ getFileNameFromPath(file.path) }}</span>
-                      <span class="file-path" style="margin-left: var(--space-8)">{{
-                        path(file)
-                      }}</span>
-                    </div>
-                    <div class="actions">
-                      <button
-                        class="icon-btn"
-                        type="button"
-                        title="Stage file"
-                        (click)="editorCommand.openPath(file.path); $event.stopPropagation()"
-                      >
-                        <ng-icon name="lucideFileSymlink " />
-                      </button>
-                      <button
-                        type="button"
-                        (click)="unstageFile(file); $event.stopPropagation()"
-                        class="icon-btn"
-                        title="Unstage file"
-                      >
-                        <ng-icon name="lucideMinus "></ng-icon>
-                      </button>
-                      <span class="status" [style.color]="statusClass(file.status).background">
-                        {{ file.status }}
-                      </span>
-                    </div>
-                  </div>
-                } @empty {
-                  <div
-                    style="padding: 6px 16px; font-size: 13px; color: #a39b8b; font-style: italic"
-                  >
-                    No staged changes
-                  </div>
-                }
-              }
-            </div>
-            <!-- Changes Group -->
-            <div class="changes">
-              <div class="section-header" (click)="ChangesOpen = !ChangesOpen">
-                @if (ChangesOpen) {
-                  <ng-icon name="lucideChevronDown" />
-                } @else {
-                  <ng-icon name="lucideChevronRight" />
-                }
-                <span> Changes </span>
-                <span class="count">{{ changedFiles().length }}</span>
-                <div class="btn-action-group">
-                  <button
-                    class="icon-btn"
-                    title="Stash Unstaged  Changes"
-                    (click)="gitClient.stash({ scope: 'all', keepIndex: true })"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      class="lucide lucide-archive-arrow-down preview-icon"
-                    >
-                      <rect width="20" height="5" x="2" y="3" rx="1" />
-                      <path d="M4 8v11a2 2 0 0 0 2 2h.343" />
-                      <path d="M20 8v11a2 2 0 0 1-2 2h-.343" />
-                      <path d="m9 18 3 3 3-3" />
-                      <path d="M12 12v9" />
-                    </svg>
-                  </button>
-                  <button
-                    class="icon-btn"
-                    type="button"
-                    title="Discard changes"
+                    title="Mark as resolved (stage)"
+                    [attr.aria-label]="'Mark ' + file.path + ' as resolved'"
                     [disabled]="git.busy()"
-                    (click)="discardAll(); $event.stopPropagation()"
+                    (click)="stageFile(file)"
                   >
-                    <ng-icon name="lucideUndo " />
-                  </button>
-                  <button class="icon-btn" type="button" title="Stage file" (click)="discardAll()">
-                    <ng-icon name="lucideFileSymlink " />
-                  </button>
-                  <button
-                    class="icon-btn"
-                    type="button"
-                    (click)="stageAll(); $event.stopPropagation()"
-                    title="Stage All Changes"
-                  >
-                    <ng-icon name="lucidePlus" />
+                    +
                   </button>
                 </div>
-              </div>
-              @if (ChangesOpen) {
-                @for (file of changedFiles(); track file.path) {
-                  <div
-                    class="file"
-                    (click)="openDiff(file)"
-                    (dblclick)="openDiff(file, false, true)"
-                  >
-                    <file-icon
-                      [name]="getFileNameFromPath(file.path)"
-                      [type]="'file'"
-                      class="file-icon"
-                    />
-
-                    <div class="label">
-                      <span class="file-name">
-                        {{ getFileNameFromPath(file.path) }}
-                      </span>
-                      <span class="file-path">{{ file.path }}</span>
-                    </div>
-                    <div class="actions">
-                      <button
-                        class="icon-btn"
-                        type="button"
-                        [title]="file.status === 'U' ? 'Delete untracked file' : 'Discard changes'"
-                        [attr.aria-label]="'Discard ' + file.path"
-                        [disabled]="git.busy()"
-                        (click)="discardFile(file)"
-                      >
-                        <ng-icon name="lucideUndo " />
-                      </button>
-                      <button class="icon-btn" type="button" title="Stage file">
-                        <ng-icon name="lucideFileSymlink " />
-                      </button>
-                      <button
-                        class="icon-btn"
-                        type="button"
-                        (click)="stageFile(file); $event.stopPropagation()"
-                        title="Stage file"
-                      >
-                        <ng-icon name="lucidePlus" />
-                      </button>
-                      <span class="status" [style.color]="statusClass(file.status).background">
-                        {{ file.status }}
-                      </span>
-                    </div>
-                  </div>
-                } @empty {
-                  <div
-                    style="padding: 6px 16px; font-size: 13px; color: #a39b8b; font-style: italic"
-                  >
-                    No changes detected
-                  </div>
-                }
               }
-            </div>
-          </div>
-        </div>
-      }
-      <div class="divider"></div>
-      <div class="header" (click)="toggleFocusSection('stash')">
-        <div class="title">
-          @if (focusSection() === 'stash') {
-            <ng-icon name="lucideChevronDown" />
-          } @else {
-            <ng-icon name="lucideChevronRight" />
+            </section>
           }
-          <span>Stash</span>
+        </div>
+        <div class="scrolling-el changes-list">
+          <!-- Staged Files Group -->
+          <div class="staged" style="margin-bottom: var(--space-10)">
+            <div class="section-header" (click)="stagedOpen = !stagedOpen">
+              @if (stagedOpen) {
+                <ng-icon name="lucideChevronDown" />
+              } @else {
+                <ng-icon name="lucideChevronRight" />
+              }
+              <span> Staged </span>
+              <span class="count">{{ stagedFiles().length }}</span>
+              <div class="btn-action-group">
+                <button
+                  class="icon-btn"
+                  title="Stash Staged  Changes"
+                  (click)="gitClient.stash({ scope: 'staged' })"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="lucide lucide-archive-arrow-down preview-icon"
+                  >
+                    <rect width="20" height="5" x="2" y="3" rx="1" />
+                    <path d="M4 8v11a2 2 0 0 0 2 2h.343" />
+                    <path d="M20 8v11a2 2 0 0 1-2 2h-.343" />
+                    <path d="m9 18 3 3 3-3" />
+                    <path d="M12 12v9" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  (click)="unstageAll(); $event.stopPropagation()"
+                  title="Unstage All"
+                >
+                  <ng-icon name="lucideMinus "></ng-icon>
+                </button>
+              </div>
+            </div>
+            @if (stagedOpen) {
+              @for (file of stagedFiles(); track file.path) {
+                <div class="file" (click)="openDiff(file)" (dblclick)="openDiff(file, false, true)">
+                  <file-icon [name]="getFileNameFromPath(file.path)" [type]="'file'" />
+                  <div class="label">
+                    <span class="file-name">{{ getFileNameFromPath(file.path) }}</span>
+                    <span class="file-path" style="margin-left: var(--space-8)">{{
+                      path(file)
+                    }}</span>
+                  </div>
+                  <div class="actions">
+                    <button
+                      class="icon-btn"
+                      type="button"
+                      title="Stage file"
+                      (click)="editorCommand.openPath(file.path); $event.stopPropagation()"
+                    >
+                      <ng-icon name="lucideFileSymlink " />
+                    </button>
+                    <button
+                      type="button"
+                      (click)="unstageFile(file); $event.stopPropagation()"
+                      class="icon-btn"
+                      title="Unstage file"
+                    >
+                      <ng-icon name="lucideMinus "></ng-icon>
+                    </button>
+                    <span class="status" [style.color]="statusClass(file.status).background">
+                      {{ file.status }}
+                    </span>
+                  </div>
+                </div>
+              } @empty {
+                <div style="padding: 6px 16px; font-size: 13px; color: #a39b8b; font-style: italic">
+                  No staged changes
+                </div>
+              }
+            }
+          </div>
+          <!-- Changes Group -->
+          <div class="changes">
+            <div class="section-header" (click)="ChangesOpen = !ChangesOpen">
+              @if (ChangesOpen) {
+                <ng-icon name="lucideChevronDown" />
+              } @else {
+                <ng-icon name="lucideChevronRight" />
+              }
+              <span> Changes </span>
+              <span class="count">{{ changedFiles().length }}</span>
+              <div class="btn-action-group">
+                <button
+                  class="icon-btn"
+                  title="Stash Unstaged  Changes"
+                  (click)="gitClient.stash({ scope: 'all', keepIndex: true })"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="lucide lucide-archive-arrow-down preview-icon"
+                  >
+                    <rect width="20" height="5" x="2" y="3" rx="1" />
+                    <path d="M4 8v11a2 2 0 0 0 2 2h.343" />
+                    <path d="M20 8v11a2 2 0 0 1-2 2h-.343" />
+                    <path d="m9 18 3 3 3-3" />
+                    <path d="M12 12v9" />
+                  </svg>
+                </button>
+                <button
+                  class="icon-btn"
+                  type="button"
+                  title="Discard changes"
+                  [disabled]="git.busy()"
+                  (click)="discardAll(); $event.stopPropagation()"
+                >
+                  <ng-icon name="lucideUndo " />
+                </button>
+                <button class="icon-btn" type="button" title="Stage file" (click)="discardAll()">
+                  <ng-icon name="lucideFileSymlink " />
+                </button>
+                <button
+                  class="icon-btn"
+                  type="button"
+                  (click)="stageAll(); $event.stopPropagation()"
+                  title="Stage All Changes"
+                >
+                  <ng-icon name="lucidePlus" />
+                </button>
+              </div>
+            </div>
+            @if (ChangesOpen) {
+              @for (file of changedFiles(); track file.path) {
+                <div class="file" (click)="openDiff(file)" (dblclick)="openDiff(file, false, true)">
+                  <file-icon
+                    [name]="getFileNameFromPath(file.path)"
+                    [type]="'file'"
+                    class="file-icon"
+                  />
+
+                  <div class="label">
+                    <span class="file-name">
+                      {{ getFileNameFromPath(file.path) }}
+                    </span>
+                    <span class="file-path">{{ file.path }}</span>
+                  </div>
+                  <div class="actions">
+                    <button
+                      class="icon-btn"
+                      type="button"
+                      [title]="file.status === 'U' ? 'Delete untracked file' : 'Discard changes'"
+                      [attr.aria-label]="'Discard ' + file.path"
+                      [disabled]="git.busy()"
+                      (click)="discardFile(file)"
+                    >
+                      <ng-icon name="lucideUndo " />
+                    </button>
+                    <button class="icon-btn" type="button" title="Stage file">
+                      <ng-icon name="lucideFileSymlink " />
+                    </button>
+                    <button
+                      class="icon-btn"
+                      type="button"
+                      (click)="stageFile(file); $event.stopPropagation()"
+                      title="Stage file"
+                    >
+                      <ng-icon name="lucidePlus" />
+                    </button>
+                    <span class="status" [style.color]="statusClass(file.status).background">
+                      {{ file.status }}
+                    </span>
+                  </div>
+                </div>
+              } @empty {
+                <div style="padding: 6px 16px; font-size: 13px; color: #a39b8b; font-style: italic">
+                  No changes detected
+                </div>
+              }
+            }
+          </div>
         </div>
       </div>
-      @if (focusSection() === 'stash') {
-        <div class="content">
-          <div class="input-container">
-            <div class="input-form">
-              <input
-                type="text"
-                [ngModel]="stashMessageFilter()"
-                (ngModelChange)="stashMessageFilter.set($event)"
-                placeholder="Pick a stash to view..."
-              />
-            </div>
-          </div>
-          <div class="scrolling-el stash-list">
-            @for (stash of displayedSatshes(); track $index) {
-              <git-stash [stash]="stash" />
-            }
+    }
+    <div class="divider"></div>
+    <div class="header" (click)="toggleFocusSection('stash')">
+      <div class="title">
+        @if (focusSection() === 'stash') {
+          <ng-icon name="lucideChevronDown" />
+        } @else {
+          <ng-icon name="lucideChevronRight" />
+        }
+        <span>Stash</span>
+      </div>
+    </div>
+    @if (focusSection() === 'stash') {
+      <div class="content">
+        <div class="input-container">
+          <div class="input-form">
+            <input
+              type="text"
+              [ngModel]="stashMessageFilter()"
+              (ngModelChange)="stashMessageFilter.set($event)"
+              placeholder="Pick a stash to view..."
+            />
           </div>
         </div>
-      }
-    } @else {
-      <git-no-repository />
+        <div class="scrolling-el stash-list">
+          @for (stash of displayedSatshes(); track $index) {
+            <git-stash [stash]="stash" />
+          }
+        </div>
+      </div>
     }
   }
 </div>

@@ -59,6 +59,10 @@ export class GitClient {
     saveAllOpenFiles: () => this.editor.saveAll(),
   };
 
+  async init(): Promise<void> {
+    this.ctx.notices.report(await this.ctx.git.init(), 'Initialized repository.');
+  }
+
   // ── commit / stash ────────────────────────────────────────────────────
   commit(mode: CommitMode, draft = ''): Promise<boolean> {
     return commitPipeline(this.ctx, mode, draft);

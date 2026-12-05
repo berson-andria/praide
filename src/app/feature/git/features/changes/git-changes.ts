@@ -23,7 +23,6 @@ import { GitUiFile, sideLetter, statusLabel, statusStyle } from '../../ui/git-ui
 import { getFileNameFromPath } from '../../../../shared/utils/node.utils';
 import { FileIcon } from '../../../../shared/components/file-icon';
 import { NodeStore } from '../../../../core/store/node.store';
-import { NoRepository } from '../no-git/no-repository';
 import { LayoutService, Toolkit } from '../../../../core/services/layout.service';
 import { GitClient } from '../../services/git-client.service';
 import { CommitMode } from '../../client/commit.pipeline';
@@ -31,12 +30,21 @@ import { GitStash } from '../../parser/log.parser';
 import { Stash } from '../stash/stash';
 import { AutoExpandDirective } from '../../../../shared/directives/auto-expand';
 import { TabStore } from '../../../../core/store/tab.store';
+import { GitUnavailable } from '../../../../shared/components/unavailable-content/git-unavailable';
 
 @Component({
   selector: 'git-changes',
   templateUrl: './git-changes.html',
   styleUrl: './git-changes.scss',
-  imports: [FormsModule, NgIcon, MenuDirective, FileIcon, NoRepository, Stash, AutoExpandDirective],
+  imports: [
+    FormsModule,
+    NgIcon,
+    MenuDirective,
+    FileIcon,
+    GitUnavailable,
+    Stash,
+    AutoExpandDirective,
+  ],
   providers: [
     provideIcons({
       lucideFileSymlink,

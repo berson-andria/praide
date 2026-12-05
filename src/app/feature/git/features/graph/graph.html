@@ -1,136 +1,133 @@
 <div class="graph">
-  @if (nodeStore.rootPath()) {
-    @if (git.isRepo()) {
-      <div class="body">
-        <div class="list">
-          @if (uncommitted() > 0 && !filtering()) {
-            <div class="row working">
-              <span class="lane-spacer" [style.width.px]="graphWidth()"></span>
-              <span class="sub">Uncommitted changes</span>
-              <span class="muted">{{ uncommitted() }} files</span>
-              <button
-                type="button"
-                class="tool"
-                (click)="layoutService.toggleRailSection('Changes')"
-              >
-                Open changes
-              </button>
-            </div>
-          }
+  @if (git.unavailable(); as reason) {
+    <git-unavailable
+      variant="compact"
+      [reason]="reason"
+      [message]="git.error()"
+      (openSourceControl)="layoutService.toggleRailSection('Changes')"
+    />
+  } @else {
+    <div class="body">
+      <div class="list">
+        @if (uncommitted() > 0 && !filtering()) {
+          <div class="row working">
+            <span class="lane-spacer" [style.width.px]="graphWidth()"></span>
+            <span class="sub">Uncommitted changes</span>
+            <span class="muted">{{ uncommitted() }} files</span>
+            <button type="button" class="tool" (click)="layoutService.toggleRailSection('Changes')">
+              Open changes
+            </button>
+          </div>
+        }
 
-          @if (!rows().length && !loading()) {
-            <p class="empty">{{ filtering() ? 'No commit matches.' : 'No commits yet.' }}</p>
-          }
+        @if (!rows().length && !loading()) {
+          <p class="empty">{{ filtering() ? 'No commit matches.' : 'No commits yet.' }}</p>
+        }
 
-          <cdk-virtual-scroll-viewport
-            class="viewport scrolling-el"
-            role="listbox"
-            aria-label="Commits"
-            [itemSize]="rowHeight"
-            (scrolledIndexChange)="nearEnd()"
+        <cdk-virtual-scroll-viewport
+          class="viewport scrolling-el"
+          role="listbox"
+          aria-label="Commits"
+          [itemSize]="rowHeight"
+          (scrolledIndexChange)="nearEnd()"
+        >
+          <div
+            *cdkVirtualFor="let row of rows(); trackBy: trackRow"
+            class="row"
+            role="option"
+            [class.selected]="row.commit.hash === selected()"
+            [attr.aria-selected]="row.commit.hash === selected()"
+            (click)="select(row.commit.hash)"
           >
-            <div
-              *cdkVirtualFor="let row of rows(); trackBy: trackRow"
-              class="row"
-              role="option"
-              [class.selected]="row.commit.hash === selected()"
-              [attr.aria-selected]="row.commit.hash === selected()"
-              (click)="select(row.commit.hash)"
-            >
-              @if (!filtering()) {
-                <svg
-                  class="lanes"
-                  [attr.width]="graphWidth()"
-                  [attr.height]="rowHeight"
-                  aria-hidden="true"
-                >
-                  @for (seg of row.segments; track $index) {
-                    <path [attr.d]="seg.d" [style.stroke]="color(seg.branch)" />
-                  }
-                  <circle
-                    [attr.cx]="x(row.col)"
-                    [attr.cy]="rowHeight / 2"
-                    [attr.r]="isHead(row) ? 5 : 4"
-                    [style.stroke]="color(row.branch)"
-                    [style.fill]="row.merge ? 'var(--graph-bg)' : color(row.branch)"
-                  />
-                </svg>
-              }
-              <span class="subject">{{ row.commit.subject }}</span>
-              @for (ref of row.commit.refs; track ref.name) {
-                <span
-                  class="ref"
-                  [attr.data-kind]="ref.kind"
-                  [class.current]="ref.current"
-                  [class.branch]="isBranch(ref) && !row.bare.includes(ref.name)"
-                  [style.--ref-color]="
-                    isBranch(ref) && !row.bare.includes(ref.name) ? color(ref.name) : null
-                  "
-                  >{{ ref.name }}</span
-                >
-              }
-              <span class="grow"></span>
-              <span class="muted author">{{ row.commit.author }}</span>
-              <span class="muted when" [title]="fullDate(row.commit.date)">{{
-                ago(row.commit.date)
-              }}</span>
-              <code class="muted hash">{{ row.commit.shortHash }}</code>
-            </div>
-          </cdk-virtual-scroll-viewport>
-
-          @if (loading()) {
-            <div class="muted loading">Loading…</div>
-          }
-        </div>
-
-        @if (selectedCommit(); as c) {
-          <aside class="details" aria-label="Commit details">
-            <div class="header">
-              <h3>{{ c.subject }}</h3>
-              <button class="icon-btn" (click)="selected.set(null)">
-                <ng-icon name="lucideX"></ng-icon>
-              </button>
-            </div>
-            <span class="muted">
-              <code>{{ c.shortHash }}</code> · {{ c.author }} · {{ ago(c.date) }}
-            </span>
-            @if (details(); as d) {
-              @if (d.message !== c.subject) {
-                <pre class="message scrolling-el">{{ d.message }}</pre>
-              }
-              <div class="files-head">{{ d.files.length }} files</div>
-              <div class="files-list scrolling-el">
-                @for (file of d.files; track file.path) {
-                  <button
-                    type="button"
-                    class="file"
-                    (click)="openDiff(c.hash, file, true)"
-                    (dblclick)="openDiff(c.hash, file, false)"
-                  >
-                    <file-icon [name]="fileName(file.path)" [type]="'file'" class="file-icon" />
-                    <span class="label">
-                      <span class="file-name">{{ fileName(file.path) }}</span>
-                      <span class="file-path">{{ file.path }}</span>
-                      @if (file.origPath) {
-                        <span class="file-path">from {{ file.origPath }}</span>
-                      }
-                    </span>
-                    <span class="status" [style]="statusStyle(statusLetter(file.status))">
-                      {{ statusLetter(file.status) }}
-                    </span>
-                  </button>
+            @if (!filtering()) {
+              <svg
+                class="lanes"
+                [attr.width]="graphWidth()"
+                [attr.height]="rowHeight"
+                aria-hidden="true"
+              >
+                @for (seg of row.segments; track $index) {
+                  <path [attr.d]="seg.d" [style.stroke]="color(seg.branch)" />
                 }
-              </div>
-            } @else {
-              <p class="muted">Loading files…</p>
+                <circle
+                  [attr.cx]="x(row.col)"
+                  [attr.cy]="rowHeight / 2"
+                  [attr.r]="isHead(row) ? 5 : 4"
+                  [style.stroke]="color(row.branch)"
+                  [style.fill]="row.merge ? 'var(--graph-bg)' : color(row.branch)"
+                />
+              </svg>
             }
-          </aside>
+            <span class="subject">{{ row.commit.subject }}</span>
+            @for (ref of row.commit.refs; track ref.name) {
+              <span
+                class="ref"
+                [attr.data-kind]="ref.kind"
+                [class.current]="ref.current"
+                [class.branch]="isBranch(ref) && !row.bare.includes(ref.name)"
+                [style.--ref-color]="
+                  isBranch(ref) && !row.bare.includes(ref.name) ? color(ref.name) : null
+                "
+                >{{ ref.name }}</span
+              >
+            }
+            <span class="grow"></span>
+            <span class="muted author">{{ row.commit.author }}</span>
+            <span class="muted when" [title]="fullDate(row.commit.date)">{{
+              ago(row.commit.date)
+            }}</span>
+            <code class="muted hash">{{ row.commit.shortHash }}</code>
+          </div>
+        </cdk-virtual-scroll-viewport>
+
+        @if (loading()) {
+          <div class="muted loading">Loading…</div>
         }
       </div>
-    } @else {
-      <git-no-repository />
-    }
-  } @else {
-    <git-no-folder />
+
+      @if (selectedCommit(); as c) {
+        <aside class="details" aria-label="Commit details">
+          <div class="header">
+            <h3>{{ c.subject }}</h3>
+            <button class="icon-btn" (click)="selected.set(null)">
+              <ng-icon name="lucideX"></ng-icon>
+            </button>
+          </div>
+          <span class="muted">
+            <code>{{ c.shortHash }}</code> · {{ c.author }} · {{ ago(c.date) }}
+          </span>
+          @if (details(); as d) {
+            @if (d.message !== c.subject) {
+              <pre class="message scrolling-el">{{ d.message }}</pre>
+            }
+            <div class="files-head">{{ d.files.length }} files</div>
+            <div class="files-list scrolling-el">
+              @for (file of d.files; track file.path) {
+                <button
+                  type="button"
+                  class="file"
+                  (click)="openDiff(c.hash, file, true)"
+                  (dblclick)="openDiff(c.hash, file, false)"
+                >
+                  <file-icon [name]="fileName(file.path)" [type]="'file'" class="file-icon" />
+                  <span class="label">
+                    <span class="file-name">{{ fileName(file.path) }}</span>
+                    <span class="file-path">{{ file.path }}</span>
+                    @if (file.origPath) {
+                      <span class="file-path">from {{ file.origPath }}</span>
+                    }
+                  </span>
+                  <span class="status" [style]="statusStyle(statusLetter(file.status))">
+                    {{ statusLetter(file.status) }}
+                  </span>
+                </button>
+              }
+            </div>
+          } @else {
+            <p class="muted">Loading files…</p>
+          }
+        </aside>
+      }
+    </div>
   }
 </div>

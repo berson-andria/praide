@@ -11,6 +11,7 @@ import { TabStore } from '../../../core/store/tab.store';
 import { NewTask } from '../new/new-task';
 import { NodeStore } from '../../../core/store/node.store';
 import { EmptyExplorer } from '../../explorer/empty-explorer';
+import { NoFolder } from '../../../shared/components/unavailable-content/no-folder';
 
 @Component({
   selector: 'task-list',
@@ -19,56 +20,58 @@ import { EmptyExplorer } from '../../explorer/empty-explorer';
       class="rail-section"
       [class.rail-section--active]="layoutService.isRailSectionActive('Work')"
     >
-      @if (nodeStore.rootPath()) {
-        <div class="rail-section--header" (click)="layoutService.toggleRailSection('Work')">
-          <span class="rail-section__title"> Tasks</span>
-          <!-- <span class="rail-section__title"> Tasks {{ tasks().length }}</span> -->
-
-          @if (tasks().length > 0) {
-            <button
-              class="icon-btn"
-              type="button"
-              aria-label="Create new task"
-              title="Create new task"
-              (click)="$event.stopPropagation(); createTask()"
-            >
-              <ng-icon name="lucidePlus" />
-            </button>
-          }
-        </div>
-        <div class="rail__body">
-          @if (taskService.errors().length) {
-            <details class="muted">
-              <summary>{{ taskService.errors().length }} files could not be loaded</summary>
-              @for (error of taskService.errors(); track $index) {
-                <div>{{ error.message }}</div>
-              }
-            </details>
-          }
-          @if (tasks().length === 0) {
-            <empty-task-list />
-          } @else {
-            <div class="task-groups scrolling-el">
-              @for (status of statuses; track status) {
-                @let group = tasksByStatus()[status];
-                @if (group.length) {
-                  <div class="task-group-label">
-                    <span>{{ statusLabel(status) }}</span
-                    ><span>{{ group.length }}</span>
-                  </div>
-                  @for (item of group; track item.id) {
-                    <app-task
-                      [task]="item"
-                      [selected]="selectedTaskId() === item.id"
-                      (taskSelected)="select($event)"
-                    />
+      <div class="rail-section--header" (click)="layoutService.toggleRailSection('Work')">
+        <span class="rail-section__title">Tasks</span>
+        @if (nodeStore.rootPath() && tasks().length > 0) {
+          <button
+            class="icon-btn"
+            type="button"
+            aria-label="Create new task"
+            title="Create new task"
+            (click)="$event.stopPropagation(); createTask()"
+          >
+            <ng-icon name="lucidePlus" />
+          </button>
+        }
+      </div>
+      <div class="rail__body">
+        @if (!nodeStore.rootPath()) {
+          <no-folder feature="tasks" />
+        } @else {
+          <div class="rail__body">
+            @if (taskService.errors().length) {
+              <details class="muted">
+                <summary>{{ taskService.errors().length }} files could not be loaded</summary>
+                @for (error of taskService.errors(); track $index) {
+                  <div>{{ error.message }}</div>
+                }
+              </details>
+            }
+            @if (tasks().length === 0) {
+              <empty-task-list />
+            } @else {
+              <div class="task-groups scrolling-el">
+                @for (status of statuses; track status) {
+                  @let group = tasksByStatus()[status];
+                  @if (group.length) {
+                    <div class="task-group-label">
+                      <span>{{ statusLabel(status) }}</span
+                      ><span>{{ group.length }}</span>
+                    </div>
+                    @for (item of group; track item.id) {
+                      <app-task
+                        [task]="item"
+                        [selected]="selectedTaskId() === item.id"
+                        (taskSelected)="select($event)"
+                      />
+                    }
                   }
                 }
-              }
-            </div>
-          }
-        </div>
-      }
+              </div>
+            }
+          </div>
+        }
+      </div>
     </div>
   `,
   styles: `
@@ -95,7 +98,7 @@ import { EmptyExplorer } from '../../explorer/empty-explorer';
   `,
   host: { '[style.flex]': 'layoutService.isRailSectionActive("Work")? 1: "none"' },
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgIcon, EmptyTaskList, Task],
+  imports: [NgIcon, EmptyTaskList, NoFolder, Task],
   providers: [provideIcons({ bootstrapChevronDown, bootstrapChevronRight, lucidePlus })],
 })
 export class TaskList {

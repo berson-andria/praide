@@ -14,8 +14,6 @@ import {
 import { NodeStore } from '../../../../core/store/node.store';
 import { CommitDetails, CommitFile, GraphCommit } from '../../parser/log.parser';
 import { GitService } from '../../services/git.service';
-import { NoOpenFolder } from '../no-git/no-git-folder';
-import { NoRepository } from '../no-git/no-repository';
 import {
   GraphRow,
   LANE_W,
@@ -33,6 +31,7 @@ import { GitUiStatus, statusStyle } from '../../ui/git-ui';
 import { LayoutService } from '../../../../core/services/layout.service';
 import { GitDiffService } from '../../services/git-diff.service';
 import { NoticeManager } from '../../../../core/services/notification/notification.service';
+import { GitUnavailable } from '../../../../shared/components/unavailable-content/git-unavailable';
 
 // Lane colors come from the hue tokens, so they change with the theme. Not the attention color:
 // that one is reserved for things that need you.
@@ -49,7 +48,7 @@ const PALETTE = [
   selector: 'git-graph',
   templateUrl: './graph.html',
   styleUrl: './graph.scss',
-  imports: [ScrollingModule, NoRepository, NoOpenFolder, NgIcon, FileIcon],
+  imports: [ScrollingModule, GitUnavailable, NgIcon, FileIcon],
   providers: [provideIcons({ lucideX })],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { tabindex: '0', '(keydown)': 'onKey($event)' },

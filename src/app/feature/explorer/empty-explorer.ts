@@ -11,33 +11,30 @@ import { GitClient } from '../git/services/git-client.service';
         Open a project to see its tasks, files, notes and reviews.
       </div>
       <button class="btn-action full_width" (click)="command.openFolder()">Open Folder</button>
-      <button class="btn-primary full_width" style="margin-top: var(--space-10);" (click)="clone()">
-        Clone Repository
-      </button>
+      <button class="btn-primary full_width" (click)="clone()">Clone Repository</button>
     </div>
   `,
   styles: `
-    :host {
-      width: 100%;
-      height: 100%;
-    }
     .m {
       height: 100%;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 0 40px;
-      margin: auto;
+      gap: var(--space-6);
+      padding: 0 var(--space-10);
+      margin: var(--space-24) auto;
     }
-    button {
+    .title {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    button.full_width {
       max-width: 300px;
     }
     .s {
-      color: var(--color-text-faint);
+      color: var(--color-text-secondary);
       font-size: var(--font-size-ui);
       line-height: 1.55;
+      margin: var(--space-8) 0;
     }
   `,
 })

@@ -44,22 +44,18 @@
   </button>
 </div>
 <div class="rail-section-container">
-  @if (nodeStore.rootPath()) {
-    @switch (layout.activeRail()) {
-      @case ('Files') {
-        <file-tree />
-      }
-      @case ('Changes') {
-        <git-changes />
-      }
-      @case ('Work') {
-        <task-list />
-      }
-      @case ('Notes') {
-        <note-list />
-      }
+  @switch (layout.activeRail()) {
+    @case ('Files') {
+      <file-tree />
     }
-  } @else {
-    <empty-explorer />
+    @case ('Changes') {
+      <git-changes />
+    }
+    @case ('Work') {
+      <task-list />
+    }
+    @case ('Notes') {
+      <note-list />
+    }
   }
 </div>
