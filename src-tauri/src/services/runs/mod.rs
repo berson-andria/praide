@@ -507,10 +507,6 @@ impl Default for RunManager {
 }
 
 impl RunManager {
-    pub fn with_resource_dir(resource_dir: Option<PathBuf>) -> Self {
-        Self::with_runtime_dirs(resource_dir, None)
-    }
-
     pub fn with_runtime_dirs(
         resource_dir: Option<PathBuf>,
         trust_data_dir: Option<PathBuf>,
@@ -574,22 +570,6 @@ impl RunManager {
         Arc::new(RunManagerGuard(Arc::downgrade(&self.inner)))
     }
 
-    pub fn run_start(
-        &self,
-        projects: &ProjectState,
-        task_id: String,
-        expected_rev: u64,
-        sink: Arc<dyn EventSink>,
-    ) -> Result<RunRecord, ServiceError> {
-        self.run_start_with_registry(
-            projects,
-            task_id,
-            expected_rev,
-            Arc::new(Registry::default()),
-            sink,
-        )
-    }
-
     pub fn run_start_with_registry(
         &self,
         projects: &ProjectState,
@@ -606,26 +586,6 @@ impl RunManager {
             sink,
             || Ok(()),
             || {},
-        )
-    }
-
-    fn run_start_with_hooks(
-        &self,
-        projects: &ProjectState,
-        task_id: String,
-        expected_rev: u64,
-        sink: Arc<dyn EventSink>,
-        after_spawn: impl FnOnce() -> Result<(), ServiceError>,
-        before_active: impl FnOnce(),
-    ) -> Result<RunRecord, ServiceError> {
-        self.run_start_with_registry_hooks(
-            projects,
-            task_id,
-            expected_rev,
-            Arc::new(Registry::default()),
-            sink,
-            after_spawn,
-            before_active,
         )
     }
 
@@ -1758,6 +1718,45 @@ fn finalize(inner: &ManagerInner, control: &Arc<RunControl>, exit_code: i32) {
         return;
     }
     finalize_after_guard(inner, control, exit_code);
+}
+
+#[cfg(test)]
+impl RunManager {
+    pub fn run_start(
+        &self,
+        projects: &ProjectState,
+        task_id: String,
+        expected_rev: u64,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<RunRecord, ServiceError> {
+        self.run_start_with_registry(
+            projects,
+            task_id,
+            expected_rev,
+            Arc::new(Registry::default()),
+            sink,
+        )
+    }
+
+    fn run_start_with_hooks(
+        &self,
+        projects: &ProjectState,
+        task_id: String,
+        expected_rev: u64,
+        sink: Arc<dyn EventSink>,
+        after_spawn: impl FnOnce() -> Result<(), ServiceError>,
+        before_active: impl FnOnce(),
+    ) -> Result<RunRecord, ServiceError> {
+        self.run_start_with_registry_hooks(
+            projects,
+            task_id,
+            expected_rev,
+            Arc::new(Registry::default()),
+            sink,
+            after_spawn,
+            before_active,
+        )
+    }
 }
 
 #[cfg(test)]

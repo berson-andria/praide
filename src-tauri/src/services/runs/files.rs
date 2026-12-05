@@ -11,19 +11,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const SECRET_FILE_PATTERNS: [&str; 10] = [
-    ".env",
-    ".env.*",
-    ".npmrc",
-    ".pypirc",
-    "id_rsa*",
-    "id_ed25519*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-];
-
 const DEFAULT_MAX_BYTES: u64 = 200_000;
 const MAX_READ_BYTES: u64 = 1_000_000;
 const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
@@ -186,6 +173,7 @@ fn denied_component(name: &str) -> bool {
     lower == ".git" || lower == ".praide" || secret_name(name) || windows_component_invalid(name)
 }
 
+#[cfg(test)]
 pub fn is_denied_name(name: &str) -> bool {
     secret_name(name)
 }

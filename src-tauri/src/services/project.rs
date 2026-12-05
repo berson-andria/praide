@@ -178,38 +178,6 @@ impl ProjectState {
             }
         }
     }
-    pub fn open(
-        &self,
-        path: impl AsRef<Path>,
-        sink: impl EventSink + 'static,
-    ) -> Result<PathBuf, ServiceError> {
-        self.open_internal(path, sink, None, || Ok(()))
-    }
-    pub fn open_with_lock_dir(
-        &self,
-        path: impl AsRef<Path>,
-        sink: impl EventSink + 'static,
-        locks_dir: &Path,
-    ) -> Result<PathBuf, ServiceError> {
-        self.open_internal_at(path, sink, None, locks_dir, "", || Ok(()))
-    }
-    pub fn open_with_lock_dir_and_before_swap(
-        &self,
-        path: impl AsRef<Path>,
-        sink: impl EventSink + 'static,
-        locks_dir: &Path,
-        before_swap: impl FnOnce() -> Result<(), ServiceError>,
-    ) -> Result<PathBuf, ServiceError> {
-        self.open_internal_at(path, sink, None, locks_dir, "", before_swap)
-    }
-    pub fn open_with_run_guard(
-        &self,
-        path: impl AsRef<Path>,
-        sink: impl EventSink + 'static,
-        run_guard: Arc<dyn super::task_service::RunGuard>,
-    ) -> Result<PathBuf, ServiceError> {
-        self.open_internal(path, sink, Some(run_guard), || Ok(()))
-    }
     pub fn open_with_run_guard_and_label(
         &self,
         path: impl AsRef<Path>,
@@ -231,20 +199,6 @@ impl ProjectState {
             window_label,
             before_swap,
         )
-    }
-    fn open_internal(
-        &self,
-        path: impl AsRef<Path>,
-        sink: impl EventSink + 'static,
-        run_guard: Option<Arc<dyn super::task_service::RunGuard>>,
-        before_swap: impl FnOnce() -> Result<(), ServiceError>,
-    ) -> Result<PathBuf, ServiceError> {
-        let locks_dir = self
-            .locks_dir
-            .read()
-            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
-            .clone();
-        self.open_internal_at(path, sink, run_guard, &locks_dir, "", before_swap)
     }
     fn open_internal_at(
         &self,
@@ -415,6 +369,51 @@ impl ProjectState {
             .write()
             .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))? = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl ProjectState {
+    pub fn open(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+    ) -> Result<PathBuf, ServiceError> {
+        self.open_internal(path, sink, None, || Ok(()))
+    }
+
+    pub fn open_with_lock_dir(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+        locks_dir: &Path,
+    ) -> Result<PathBuf, ServiceError> {
+        self.open_internal_at(path, sink, None, locks_dir, "", || Ok(()))
+    }
+
+    pub fn open_with_lock_dir_and_before_swap(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+        locks_dir: &Path,
+        before_swap: impl FnOnce() -> Result<(), ServiceError>,
+    ) -> Result<PathBuf, ServiceError> {
+        self.open_internal_at(path, sink, None, locks_dir, "", before_swap)
+    }
+
+    fn open_internal(
+        &self,
+        path: impl AsRef<Path>,
+        sink: impl EventSink + 'static,
+        run_guard: Option<Arc<dyn super::task_service::RunGuard>>,
+        before_swap: impl FnOnce() -> Result<(), ServiceError>,
+    ) -> Result<PathBuf, ServiceError> {
+        let locks_dir = self
+            .locks_dir
+            .read()
+            .map_err(|e| ServiceError::new(ServiceErrorCode::Io, e.to_string()))?
+            .clone();
+        self.open_internal_at(path, sink, run_guard, &locks_dir, "", before_swap)
     }
 }
 

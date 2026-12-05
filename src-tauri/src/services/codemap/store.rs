@@ -79,11 +79,6 @@ impl Store {
         Ok(store)
     }
 
-    /// No file behind it: `save` does nothing.
-    pub fn in_memory() -> Self {
-        Self::empty(None)
-    }
-
     fn empty(path: Option<PathBuf>) -> Self {
         Self {
             path,
@@ -262,10 +257,6 @@ impl Store {
         Ok(self.symbols.get(id).cloned())
     }
 
-    pub fn all_symbols(&self) -> Result<Vec<Symbol>, String> {
-        Ok(self.sorted(|_| true))
-    }
-
     /// Case-insensitive substring match on name, qualified name and summary.
     pub fn search(&self, text: &str, limit: usize) -> Result<Vec<Symbol>, String> {
         let needle = text.to_lowercase();
@@ -278,21 +269,6 @@ impl Store {
         });
         found.truncate(limit);
         Ok(found)
-    }
-
-    /// Functions and methods whose summary is missing or was written for older code.
-    pub fn stale_symbols(&self) -> Result<Vec<Symbol>, String> {
-        Ok(self.sorted(|s| s.is_summary_stale()))
-    }
-
-    /// Call `save` (or the service's `flush`) after a batch of these.
-    pub fn set_summary(&mut self, id: &str, summary: &str, for_hash: &str) -> Result<(), String> {
-        if let Some(s) = self.symbols.get_mut(id) {
-            s.summary = Some(summary.to_string());
-            s.summary_hash = Some(for_hash.to_string());
-            self.dirty = true;
-        }
-        Ok(())
     }
 
     /// Calls written inside one function.
@@ -329,6 +305,33 @@ impl Store {
         let mut out: Vec<Symbol> = self.symbols.values().filter(|s| keep(s)).cloned().collect();
         out.sort_by(|a, b| (&a.file, a.start_byte).cmp(&(&b.file, b.start_byte)));
         out
+    }
+}
+
+#[cfg(test)]
+impl Store {
+    /// No file behind it: `save` does nothing.
+    pub fn in_memory() -> Self {
+        Self::empty(None)
+    }
+
+    pub fn all_symbols(&self) -> Result<Vec<Symbol>, String> {
+        Ok(self.sorted(|_| true))
+    }
+
+    /// Functions and methods whose summary is missing or was written for older code.
+    pub fn stale_symbols(&self) -> Result<Vec<Symbol>, String> {
+        Ok(self.sorted(|s| s.is_summary_stale()))
+    }
+
+    /// Call `save` (or the service's `flush`) after a batch of these.
+    pub fn set_summary(&mut self, id: &str, summary: &str, for_hash: &str) -> Result<(), String> {
+        if let Some(s) = self.symbols.get_mut(id) {
+            s.summary = Some(summary.to_string());
+            s.summary_hash = Some(for_hash.to_string());
+            self.dirty = true;
+        }
+        Ok(())
     }
 }
 

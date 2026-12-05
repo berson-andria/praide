@@ -834,28 +834,6 @@ impl TaskService {
         self.emit_changed(t.clone());
         Ok(t)
     }
-    pub fn remove_linked_note(&self, note_id: &str) -> Result<Vec<String>, ServiceError> {
-        let _g = self.lock()?;
-        let mut ids = Vec::new();
-        let mut changed = Vec::new();
-        for mut t in self.all()? {
-            if t.linked_note_ids
-                .as_ref()
-                .is_some_and(|v| v.contains(&note_id.to_string()))
-            {
-                t.linked_note_ids.as_mut().unwrap().retain(|n| n != note_id);
-                t.updated_at = Some(now_ms());
-                let x = self.tasks.update(t.clone(), t.rev)?;
-                ids.push(x.id.clone());
-                changed.push(x);
-            }
-        }
-        drop(_g);
-        for task in changed {
-            self.emit_changed(task);
-        }
-        Ok(ids)
-    }
     pub fn delete(&self, id: &str) -> Result<(), ServiceError> {
         if !Self::is_valid_id(id) {
             return Err(ServiceError::validation(
