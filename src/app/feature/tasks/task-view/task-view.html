@@ -86,7 +86,7 @@
                 <button
                   class="btn-action run-button"
                   [disabled]="!canStart()"
-                  (click)="startTask()"
+                  (click)="perform('run')"
                 >
                   Start
                 </button>
@@ -306,7 +306,11 @@
         </div>
         <div class="run-list">
           @for (run of runs(); track run.runId) {
-            <run-item [run]="run" [subtasks]="item.subTasks ?? []" />
+            <run-item
+              [run]="run"
+              [subtasks]="item.subTasks ?? []"
+              (runDeleted)="removeRun($event)"
+            />
           } @empty {
             <p class="muted">No runs yet.</p>
           }

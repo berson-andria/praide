@@ -175,12 +175,14 @@ export class RunService {
     }
   }
 
-  async deleteRun(runId: string): Promise<void> {
+  async deleteRun(runId: string): Promise<boolean> {
     try {
       await this.api.runDelete(runId);
       this.store.remove(runId);
+      return true;
     } catch (error) {
       await handleApiError(error, this.notices);
+      return false;
     }
   }
 

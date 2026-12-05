@@ -569,6 +569,7 @@ Start/cancel workflows and expose live run state.
 | `loadHistory(limit)` / `loadLog(runId, maxLines)` | Call `run_list` / `run_log` and cache results |
 | `attemptCount(task)` / `lastRunId(task)` | Read task history locally; no command calls |
 | `loadRunsFor(task, limit = 5)` | Load the newest task attempts, fetching only cache misses and skipping deleted runs |
+| `deleteRun(runId)` | Delete a run and clear its cached state; return whether deletion succeeded |
 | `clear()` | Clear run state on workspace change |
 
 Errors other than the handled `TrustRequired` path are reported through

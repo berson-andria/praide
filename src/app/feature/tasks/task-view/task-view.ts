@@ -159,6 +159,10 @@ export class TaskView {
     await this.taskService.perform(<TaskItem>this.task(), action);
   }
 
+  removeRun(runId: string): void {
+    this.runs.update((runs) => runs.filter((run) => run.runId !== runId));
+  }
+
   async completeTask(): Promise<void> {
     const task = this.task();
     if (task) await this.taskService.complete(task.id);

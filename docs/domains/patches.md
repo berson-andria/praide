@@ -97,7 +97,9 @@ Review recipe: list pending patches for a task, load a patch, display its
 as `{ kind: 'conflict', message }`; show the Rust message as plain text and do
 not parse it. Successful apply refreshes patch summaries because workspace
 files changed on disk; filesystem watcher events continue to update the
-explorer. Patch handling does not mutate node or tab stores.
+explorer. Run history shows each patch summary with its changed path when there
+is one, or a button that expands the path list when there are multiple.
+Patch handling does not mutate node or tab stores.
 
 ## 6. Gaps
 
