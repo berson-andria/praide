@@ -125,7 +125,7 @@ Tauri command and returns the command result
 | `search(query: string, limit?: number): Promise<CodeSymbol[]>` | `codemap_search` | Invoke errors reject. |
 | `symbolSource(id: string): Promise<string>` | `codemap_symbol_source` | Invoke errors reject. |
 | `missingLanguage(): Promise<MissingLanguage[]>` | `codemap_missing_languages` | Invoke errors reject; automatic checks log and suppress failures. |
-| `installLanguages(names: string[]): Promise<IndexStats>` | `codemap_install_languages` | Invoke errors reject; the dialog catches install errors and displays them. |
+| `installLanguages(names: string[]): Promise<IndexStats>` | `codemap_install_languages` | Invoke errors reject; the caller reports installation status through a notification task. |
 
 There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
 `MissingLanguageDialog` has local signals only for its form state
@@ -149,11 +149,12 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
   Rust query method → immediate result to Angular; there is no event/store
   synchronization (`src/app/core/services/codemap/codemap.service.ts:83-105`,
   `src-tauri/src/commands/codemap.rs:122-178`).
-- **Install parser:** the dialog calls `installLanguages(names)` after user
-  action → `codemap_install_languages` downloads the requested parsers and
-  re-indexes waiting files → updated stats return to the dialog
-  (`src/app/core/services/codemap/missing-language-dialog.ts:79-99`,
-  `src/app/core/services/codemap/codemap.service.ts:111`,
+- **Install parser:** the dialog returns the user's install decision and saves
+  dismissal preferences → `CodeMapService` starts a notification task and calls
+  `codemap_install_languages` → Rust downloads the requested parsers and
+  re-indexes waiting files → the task reports success or failure
+  (`src/app/core/services/codemap/missing-language-dialog.ts`,
+  `src/app/core/services/codemap/codemap.service.ts`,
   `src-tauri/src/commands/codemap.rs:94-107`).
 
 ## 6. Confirmed limitations

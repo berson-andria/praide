@@ -2,9 +2,18 @@ import { Injectable, inject } from '@angular/core';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { firstValueFrom } from 'rxjs';
 import { DialogService } from '../dialog/dialog.service';
+import { NoticeManager } from '../notification/notification.service';
 import { MissingLanguageDialogData } from './missing-language-dialog';
 
-export type SymbolKind = 'function' | 'method' | 'struct' | 'enum' | 'trait' | 'class' | 'interface' | 'type';
+export type SymbolKind =
+  | 'function'
+  | 'method'
+  | 'struct'
+  | 'enum'
+  | 'trait'
+  | 'class'
+  | 'interface'
+  | 'type';
 
 export interface CodeSymbol {
   id: string;
@@ -56,6 +65,7 @@ export interface MissingLanguage {
 @Injectable({ providedIn: 'root' })
 export class CodeMapService {
   private readonly dialog = inject(DialogService);
+  private readonly notices = inject(NoticeManager);
   private readonly promptedThisSession = new Set<string>();
   private promptInFlight?: Promise<void>;
 
@@ -125,12 +135,15 @@ export class CodeMapService {
         askAbout.forEach(({ name }) => this.promptedThisSession.add(name));
         const data: MissingLanguageDialogData = { languages: askAbout };
         const { MissingLanguageDialog } = await import('./missing-language-dialog');
-        const ref = this.dialog.open<'installed' | undefined>(MissingLanguageDialog, {
+        const ref = this.dialog.open<'install' | undefined>(MissingLanguageDialog, {
           title: 'Language support is missing',
           data,
           width: 'min(460px, 90vw)',
         });
-        await firstValueFrom(ref.closed, { defaultValue: undefined });
+        const result = await firstValueFrom(ref.closed, { defaultValue: undefined });
+        if (result === 'install') {
+          await this.installLanguagesWithNotice(askAbout.map(({ name }) => name));
+        }
       })
       .catch((error) => console.error('Could not check for missing code map languages:', error))
       .finally(() => {
@@ -138,6 +151,24 @@ export class CodeMapService {
       });
 
     return this.promptInFlight;
+  }
+
+  private async installLanguagesWithNotice(names: string[]): Promise<void> {
+    const task = this.notices.task({
+      title: 'Installing code map language support',
+      text: 'Downloading and installing parsers...',
+    });
+
+    try {
+      await this.installLanguages(names);
+      task.done('Code map language support installed');
+    } catch (error) {
+      const message = typeof error === 'string' ? error : 'Could not install language support.';
+      task.fail(message, {
+        label: 'Try again',
+        run: () => void this.installLanguagesWithNotice(names),
+      });
+    }
   }
 
   isLanguageDismissed(name: string): boolean {

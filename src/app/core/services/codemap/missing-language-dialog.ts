@@ -42,10 +42,6 @@ export interface MissingLanguageDialogData {
         color: var(--color-text-faint);
         font-size: var(--font-size-small);
       }
-      .error {
-        margin-top: var(--space-8);
-        color: var(--color-error-fg);
-      }
     `,
   ],
   template: `
@@ -76,20 +72,14 @@ export interface MissingLanguageDialogData {
       }
     </div>
 
-    @if (error(); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
-
     <div class="actions">
       <button type="button" class="btn-primary" (click)="close()">Not now</button>
-      <button type="button" class="btn-action" [disabled]="installing()" (click)="install()">
-        {{ installing() ? 'Installing…' : 'Install' }}
-      </button>
+      <button type="button" class="btn-action" (click)="install()">Install</button>
     </div>
   `,
 })
 export class MissingLanguageDialog {
-  private readonly ref = inject<DialogRef<'installed' | undefined>>(DialogRef);
+  private readonly ref = inject<DialogRef<'install' | undefined>>(DialogRef);
   private readonly rawData = inject(DIALOG_DATA, { optional: true }) as
     | { childData?: MissingLanguageDialogData }
     | MissingLanguageDialogData
@@ -100,26 +90,14 @@ export class MissingLanguageDialog {
       : ((this.rawData as MissingLanguageDialogData | null) ?? { languages: [] });
   protected readonly service = inject(CodeMapService);
   protected readonly dontAskAgain = signal<Record<string, boolean>>({});
-  protected readonly installing = signal(false);
-  protected readonly error = signal<string | null>(null);
 
   protected setDontAskAgain(name: string, value: boolean): void {
     this.dontAskAgain.update((current) => ({ ...current, [name]: value }));
   }
 
-  protected async install(): Promise<void> {
-    if (this.installing()) return;
-    this.installing.set(true);
-    this.error.set(null);
-    try {
-      await this.service.installLanguages(this.data.languages.map(({ name }) => name));
-      this.savePreferences();
-      this.ref.close('installed');
-    } catch (error) {
-      this.error.set(typeof error === 'string' ? error : 'Could not install language support.');
-    } finally {
-      this.installing.set(false);
-    }
+  protected install(): void {
+    this.savePreferences();
+    this.ref.close('install');
   }
 
   protected close(): void {
