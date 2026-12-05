@@ -34,12 +34,13 @@ pub fn run() {
             let handle = app.handle().clone();
             let resource_dir = app.path().resource_dir().ok();
             let app_data_dir = app.path().app_data_dir()?;
+            let locks_dir = app_data_dir.join("locks");
             app.try_state::<services::project::ProjectState>()
                 .ok_or_else(|| std::io::Error::other("ProjectState was not managed before setup"))?
-                .set_locks_dir(app_data_dir.join("locks"))?;
+                .set_locks_dir(locks_dir.clone())?;
+            services::project_lock::sweep_stale(&locks_dir);
             let key_handle = app.handle().clone();
             let focus_handle = app.handle().clone();
-            let locks_dir = app_data_dir.join("locks");
             let listener = services::project_focus::spawn_focus_listener(
                 locks_dir,
                 move || {

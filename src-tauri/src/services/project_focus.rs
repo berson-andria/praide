@@ -139,6 +139,10 @@ fn read_request(path: &Path) -> Option<FocusRequest> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
+pub(super) fn is_valid_request(path: &Path) -> bool {
+    read_request(path).is_some_and(|request| request.schema_version == 1)
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -48,7 +48,7 @@ and `src/app/core/services/tauri/work-api.service.ts:38-53`.
 |---|---|---|
 | `ProjectState::open` | Validate and canonicalize directory, install task/note/proposal services, recover interrupted work. | `Validation`, `Io` (`src-tauri/src/services/project.rs:133-180`). |
 | `ProjectState::close` | Clear the held project state. | `Io` (`src-tauri/src/services/project.rs:228-234`). |
-| `project_lock::acquire/read_holder` | Hold one OS file lock per canonical project path under app-data `locks/`; JSON holder metadata is advisory. Opening an already-held path returns `AlreadyOpen`. | `AlreadyOpen`, `Io` (`src-tauri/src/services/project_lock.rs:82-115`). |
+| `project_lock::acquire/read_holder` | Hold one OS file lock per canonical project path under app-data `locks/`; JSON holder metadata is advisory. Opening an already-held path returns `AlreadyOpen`. Lock and holder files are removed on release; startup sweeps crash leftovers. | `AlreadyOpen`, `Io` (`src-tauri/src/services/project_lock.rs:82-115`). |
 | `project_lock::probe` / `project_focus::request_focus` | Probe shared project locks and signal an existing holder through an atomic `.focus` request acknowledged by its listener. | `FocusOutcome` (`src-tauri/src/services/project_lock.rs:34-52`, `src-tauri/src/services/project_focus.rs:30-78,102-126`). |
 | `ProjectState::root_path/services` | Read current root or require an open project. | `Io`, `NoProject` (`src-tauri/src/services/project.rs:213-227`). |
 | `session_history::record_open` | Record canonical path, timestamp, name, merge concurrent writes, and cap history. | `io::Result` (`src-tauri/src/services/session_history.rs:101-119`). |
@@ -181,8 +181,9 @@ Rust locks the canonical project path for the lifetime of `ProjectState`.
 Opening the same path in another process returns `AlreadyOpen` before service
 installation or interrupted-work recovery. A refused project switch preserves
 the currently open project and its lock. Holder JSON is best-effort advisory
-metadata; the OS lock file itself is never deleted. Run cancellation and
-history recording occur only after the requested project opens successfully
+metadata. On release, the holder JSON and OS lock file are removed while the
+lock is held; startup sweeps crash leftovers. Run cancellation and history
+recording occur only after the requested project opens successfully
 (`src-tauri/src/services/project.rs:254-343`,
 `src-tauri/src/commands/project.rs:120-148`).
 
@@ -226,7 +227,7 @@ Window close and process quit mutate no history.
 - Two-process lock, focus, and refusal behavior remain unverified.
 - A brief visible-window flash while a focused `--folder` launch exits remains
   unverified.
-- `project_lock::probe` leaves an empty `<key>.lock` file when a path is unheld; this is accepted.
+- Lock and holder files are removed on release; startup sweeps crash leftovers.
 - Project history and launch arguments have no encryption, privacy/redaction
   guarantee, opt-out/retention UI beyond clearing, or sync/backup behavior.
 

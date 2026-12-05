@@ -277,9 +277,6 @@ Last updated: 2026-12-02
 │   │   │   │   │   │   ├── graph.layout.ts
 │   │   │   │   │   │   ├── graph.scss
 │   │   │   │   │   │   └── graph.ts
-│   │   │   │   │   ├── no-git/
-│   │   │   │   │   │   ├── no-git-folder.ts
-│   │   │   │   │   │   └── no-repository.ts
 │   │   │   │   │   └── stash/
 │   │   │   │   │       └── stash.ts
 │   │   │   │   ├── parser/
@@ -420,6 +417,9 @@ Last updated: 2026-12-02
 │   │   │   │   │   ├── trust.html
 │   │   │   │   │   ├── trust.scss
 │   │   │   │   │   └── trust.ts
+│   │   │   │   ├── unavailable-content/
+│   │   │   │   │   ├── git-unavailable.ts
+│   │   │   │   │   └── no-folder.ts
 │   │   │   │   ├── file-icon.ts
 │   │   │   │   └── link-file.ts
 │   │   │   ├── directives/

@@ -20,8 +20,9 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   of the frontend list.
 - Same-project exclusion uses one OS lock per project in app data. Focus uses
   a request file and acknowledgment; there is no socket, listening port, or
-  new crate. `ProjectState`, watchers, codemap state, and run state are
-  process-local by decision.
+  new crate. Delete-on-release is safe because acquisition verifies the lock
+  path still identifies the file it locked. `ProjectState`, watchers, codemap
+  state, and run state are process-local by decision.
 - Git, askpass, and PTY logic live in their own Rust services; commands
   validate and delegate, keeping process logic with each host service.
 - Navigation back/forward belongs to tab history, while editor navigation
