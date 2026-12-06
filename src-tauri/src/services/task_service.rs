@@ -299,11 +299,11 @@ impl TaskService {
             if !should_remove(task_id) {
                 continue;
             }
-            match crate::services::runs::files::pending_journaled_patch_ids(&run_dir) {
+            match crate::services::runs::files::journaled_patch_ids(&run_dir) {
                 Ok(patches) if patches.is_empty() => {}
                 Ok(patches) => {
                     tauri_plugin_log::log::warn!(
-                        "Leaving run {run_id} in place because patches have pending journals: {}",
+                        "Leaving run {run_id} in place because patches have journals: {}",
                         patches.join(", ")
                     );
                     continue;
@@ -326,7 +326,7 @@ impl TaskService {
         deleted
     }
 
-    fn ensure_no_pending_patch_journals_for_task(&self, task_id: &str) -> Result<(), ServiceError> {
+    fn ensure_no_journaled_patches_for_task(&self, task_id: &str) -> Result<(), ServiceError> {
         let entries = match std::fs::read_dir(&self.runs_dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -367,7 +367,7 @@ impl TaskService {
                 continue;
             }
             pending.extend(
-                crate::services::runs::files::pending_journaled_patch_ids(&run_directory)?
+                crate::services::runs::files::journaled_patch_ids(&run_directory)?
                     .into_iter()
                     .map(|patch_id| format!("{run_id}/{patch_id}")),
             );
@@ -378,7 +378,7 @@ impl TaskService {
             Err(ServiceError::new(
                 ServiceErrorCode::PatchConflict,
                 format!(
-                    "Cannot delete task while patches have pending journals: {}",
+                    "Cannot delete task while patches have journals: {}",
                     pending.join(", ")
                 ),
             ))
@@ -577,7 +577,7 @@ impl TaskService {
     }
     pub(crate) fn delete_locked(&self, id: &str) -> Result<Vec<TaskItem>, ServiceError> {
         self.tasks.get(id)?;
-        self.ensure_no_pending_patch_journals_for_task(id)?;
+        self.ensure_no_journaled_patches_for_task(id)?;
         self.tasks.delete(id)?;
         let mut changed_records = Vec::new();
         for mut task in self.all()? {

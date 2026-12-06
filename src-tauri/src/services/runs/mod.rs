@@ -214,6 +214,25 @@ pub fn validate_record_text(
     }
     if let Some(patch) = patch {
         if patch
+            .input
+            .as_ref()
+            .is_some_and(|input| input.text.len() > MAX_PATCH_STORED_TEXT_BYTES)
+        {
+            return Err(ServiceError::validation(
+                "Patch input text exceeds 1,000,000 bytes",
+            ));
+        }
+        if patch.title.len() > MAX_PATCH_STORED_TEXT_BYTES
+            || patch
+                .summary
+                .as_ref()
+                .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
+        {
+            return Err(ServiceError::validation(
+                "Patch title or summary exceeds 1,000,000 bytes",
+            ));
+        }
+        if patch
             .thinking
             .as_ref()
             .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
@@ -596,6 +615,7 @@ pub(crate) fn recover_interrupted_runs(
             });
         }
     }
+    files::recover_running_patches(root, sink);
 }
 
 #[derive(Debug, Clone)]
@@ -1097,6 +1117,18 @@ impl RunManager {
             );
             return Err(error);
         }
+        if let Err(error) =
+            files::create_running_patch(&project, &run_id, &task, sink.as_ref())
+        {
+            return Err(self.fail_start(
+                &project,
+                &run_directory,
+                record,
+                error.message,
+                error.code,
+                sink,
+            ));
+        }
         let Some(sdk_dir) = sdk_dir(
             cfg!(debug_assertions),
             &self.inner.manifest_dir,
@@ -1293,6 +1325,7 @@ impl RunManager {
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: run_directory.join("trace.jsonl"),
             models,
+            proposed_edit_count: Mutex::new(0),
         });
         spawn_rpc_reader(stdout, stdin, rpc_context, control.clone());
         spawn_log_reader(stderr, run_directory.join("run.log"), run_id, task_id, sink);
@@ -1320,6 +1353,19 @@ impl RunManager {
         record.reason = Some(reason.clone());
         if let Err(error) = write_run_record(run_directory, &record) {
             tauri_plugin_log::log::error!("Could not persist failed run metadata: {error}");
+        }
+        if let Err(error) = files::finish_running_patch(
+            project,
+            &record.run_id,
+            RunOutcome::Failed,
+            Some(reason.clone()),
+            None,
+            sink.as_ref(),
+        ) {
+            tauri_plugin_log::log::error!(
+                "Could not fail patch for run {}: {error}",
+                record.run_id
+            );
         }
         sink.emit(ChangeEvent::RunFinished {
             run_id: record.run_id.clone(),
@@ -1528,13 +1574,13 @@ impl RunManager {
         let record = self.run_get_by_id(projects, run_id)?;
         let project = projects.services()?;
         let run_directory = project.root.join(".praide").join("runs").join(run_id);
-        let pending_patches = files::pending_journaled_patch_ids(&run_directory)?;
-        if !pending_patches.is_empty() {
+        let journaled_patches = files::journaled_patch_ids(&run_directory)?;
+        if !journaled_patches.is_empty() {
             return Err(ServiceError::new(
                 ServiceErrorCode::PatchConflict,
                 format!(
-                    "Cannot delete run while pending patches have journals: {}",
-                    pending_patches.join(", ")
+                    "Cannot delete run while patches have journals: {}",
+                    journaled_patches.join(", ")
                 ),
             ));
         }
@@ -2299,6 +2345,23 @@ mod tests {
 
     impl ChildLauncher for FakeLauncher {
         fn spawn(&self, config: &LaunchConfig) -> io::Result<Box<dyn ChildProcess>> {
+            let patch_path = config
+                .root
+                .join(".praide")
+                .join("runs")
+                .join(&config.run_id)
+                .join("patches")
+                .join("1.json");
+            let patch = fs::read(&patch_path)
+                .and_then(|bytes| serde_json::from_slice::<files::Patch>(&bytes).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                }))?;
+            if patch.status != files::PatchStatus::Running || patch.attempt != 1 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "first patch was not running before spawn",
+                ));
+            }
             if self.fail {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "uv missing"));
             }
@@ -2721,6 +2784,16 @@ mod tests {
         )
     }
 
+    fn patch_for(harness: &Harness, run: &RunRecord) -> files::Patch {
+        let project = harness.project.services().unwrap();
+        let summary = files::patch_list(&project, &run.run_id)
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("run should have its first patch");
+        files::patch_get(&project, &run.run_id, &summary.id).unwrap()
+    }
+
     fn wait_outcome(manager: &RunManager) -> RunRecord {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -2772,6 +2845,7 @@ mod tests {
                     .join("runs")
                     .join(&run.run_id),
             )),
+            proposed_edit_count: Mutex::new(0),
         };
         rpc::dispatch(
             &context,
@@ -3004,6 +3078,7 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 control.run_directory.clone(),
             )),
+            proposed_edit_count: Mutex::new(0),
         }
     }
 
@@ -3193,7 +3268,7 @@ mod tests {
                     ._root
                     .path()
                     .join(".praide/runs")
-                    .join(run.run_id)
+                    .join(&run.run_id)
                     .join("run.json"),
             )
             .unwrap(),
@@ -3204,6 +3279,16 @@ mod tests {
             Some("step not finished")
         );
         assert_eq!(finalized_run.steps[0].outcome, Some(RunOutcome::Failed));
+        let finalized_patch = patch_for(&harness, &run);
+        assert_eq!(finalized_patch.status, files::PatchStatus::Failed);
+        assert_eq!(
+            finalized_patch.steps[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.reason.as_deref()),
+            Some("step not finished")
+        );
+        assert_eq!(finalized_patch.rev, 4);
         assert_eq!(task.sub_tasks.unwrap()[0].status, TaskStatus::Ready);
     }
 
@@ -3236,7 +3321,16 @@ mod tests {
     #[test]
     fn run_finish_needs_review_is_applied_after_exit() {
         let h = harness(Duration::from_secs(3), false);
-        start(&h).unwrap();
+        let run = start(&h).unwrap();
+        let patch = patch_for(&h, &run);
+        assert_eq!(patch.status, files::PatchStatus::Running);
+        assert_eq!(patch.attempt, 1);
+        let input = patch.input.unwrap();
+        assert_eq!(input.kind, files::PatchInputKind::Task);
+        assert!(input.text.is_empty());
+        assert_eq!(input.task_rev, run.task_snapshot.rev);
+        let task = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        assert_eq!(input.task_hash, task_hash(&task).unwrap());
         let control = h.manager.lock_state().unwrap().active.clone().unwrap();
         *control.finish.lock().unwrap() = Some(rpc::FinishRequest {
             outcome: RunOutcome::NeedsReview,
@@ -3245,6 +3339,7 @@ mod tests {
         });
         h.fake.exit_code.store(0, Ordering::SeqCst);
         let record = wait_outcome(&h.manager);
+        wait_inactive(&h.manager);
         assert_eq!(record.outcome, Some(RunOutcome::NeedsReview));
         assert_eq!(record.summary.as_deref(), Some("review"));
         assert_eq!(
@@ -3257,12 +3352,53 @@ mod tests {
                 .status,
             crate::types::task::TaskStatus::NeedsReview
         );
+        let patch = patch_for(&h, &run);
+        assert_eq!(patch.status, files::PatchStatus::Applied);
+        assert_eq!(patch.rev, 2);
+        assert_eq!(
+            patch.result.as_ref().map(|result| result.outcome),
+            Some(files::PatchResultOutcome::NeedsReview)
+        );
+    }
+
+    #[test]
+    fn needs_review_with_files_leaves_the_single_run_patch_pending() {
+        let h = harness(Duration::from_secs(3), false);
+        let run = start(&h).unwrap();
+        let context = active_rpc_context(&h, &run);
+        let response = rpc::dispatch(
+            &context,
+            rpc_request(
+                1,
+                "patch.propose",
+                serde_json::json!({
+                    "title":"response",
+                    "summary":"first summary",
+                    "edits":[{"op":"write","path":"response.txt","content":"answer"}]
+                }),
+            ),
+        );
+        assert!(response.get("result").is_some(), "{response}");
+        assert_eq!(
+            files::patch_list(&h.project.services().unwrap(), &run.run_id)
+                .unwrap()
+                .len(),
+            1
+        );
+        h.fake.exit_code.store(0, Ordering::SeqCst);
+        wait_outcome(&h.manager);
+        wait_inactive(&h.manager);
+        let patch = patch_for(&h, &run);
+        assert_eq!(patch.status, files::PatchStatus::Pending);
+        assert_eq!(patch.title, "response");
+        assert_eq!(patch.summary.as_deref(), Some("first summary"));
+        assert_eq!(patch.rev, 3);
     }
 
     #[test]
     fn run_finish_hang_is_killed_after_grace_and_keeps_requested_status() {
         let h = harness_with_grace(Duration::from_secs(3), Duration::from_millis(40), false);
-        start(&h).unwrap();
+        let run = start(&h).unwrap();
         let control = h.manager.lock_state().unwrap().active.clone().unwrap();
         *control.finish.lock().unwrap() = Some(rpc::FinishRequest {
             outcome: RunOutcome::Failed,
@@ -3271,6 +3407,7 @@ mod tests {
         });
 
         let record = wait_outcome(&h.manager);
+        wait_inactive(&h.manager);
         assert_eq!(record.outcome, Some(RunOutcome::Failed));
         assert_eq!(record.reason.as_deref(), Some("workflow requested failure"));
         assert_eq!(record.summary.as_deref(), Some("finished"));
@@ -3285,6 +3422,7 @@ mod tests {
                 .status,
             crate::types::task::TaskStatus::Failed
         );
+        assert_eq!(patch_for(&h, &run).status, files::PatchStatus::Failed);
     }
 
     #[test]
@@ -3300,6 +3438,7 @@ mod tests {
         h.fake.exit_code.store(1, Ordering::SeqCst);
 
         let record = wait_outcome(&h.manager);
+        wait_inactive(&h.manager);
         assert_eq!(record.outcome, Some(RunOutcome::NeedsReview));
         assert_eq!(record.summary.as_deref(), Some("ready for review"));
         assert_eq!(
@@ -3312,6 +3451,10 @@ mod tests {
                 .status,
             crate::types::task::TaskStatus::NeedsReview
         );
+        assert_eq!(
+            patch_for(&h, &record).status,
+            files::PatchStatus::Applied
+        );
     }
 
     #[test]
@@ -3321,17 +3464,22 @@ mod tests {
         assert_eq!(project_run.workflow, "project");
         assert_eq!(project_run.source, workflows::WorkflowSource::Project);
         normal.fake.exit_code.store(0, Ordering::SeqCst);
+        let normal_record = wait_outcome(&normal.manager);
+        wait_inactive(&normal.manager);
+        assert_eq!(normal_record.outcome, Some(RunOutcome::NeedsReview));
         assert_eq!(
-            wait_outcome(&normal.manager).outcome,
-            Some(RunOutcome::NeedsReview)
+            patch_for(&normal, &normal_record).status,
+            files::PatchStatus::Applied
         );
 
         let failed = harness(Duration::from_secs(3), false);
         start(&failed).unwrap();
         failed.fake.exit_code.store(1, Ordering::SeqCst);
         let record = wait_outcome(&failed.manager);
+        wait_inactive(&failed.manager);
         assert_eq!(record.outcome, Some(RunOutcome::Failed));
         assert_eq!(record.reason.as_deref(), Some("exit code 1"));
+        assert_eq!(patch_for(&failed, &record).status, files::PatchStatus::Failed);
     }
 
     #[test]
@@ -3574,6 +3722,12 @@ mod tests {
                 .status,
             crate::types::task::TaskStatus::Failed
         );
+        let run = h.manager.run_get().unwrap().unwrap();
+        let patch = files::patch_list(&h.project.services().unwrap(), &run.run_id)
+            .unwrap()
+            .remove(0);
+        assert_eq!(patch.status, files::PatchStatus::Failed);
+        assert_eq!(patch.rev, 2);
     }
 
     #[test]
@@ -4376,6 +4530,19 @@ fn finalize_after_guard_with_hook(
         }
         record.clone()
     };
+    if let Err(error) = files::finish_running_patch(
+        &control.project,
+        &record.run_id,
+        outcome,
+        record.reason.clone(),
+        record.summary.clone(),
+        control.sink.as_ref(),
+    ) {
+        tauri_plugin_log::log::error!(
+            "Could not finalize patch for run {}: {error}",
+            record.run_id
+        );
+    }
     {
         let mut state = inner
             .state
@@ -4443,6 +4610,15 @@ fn close_open_steps(control: &RunControl) {
             record.steps[index].reason = Some("step not finished".into());
             if let Err(error) = write_run_record(&control.run_directory, &record) {
                 tauri_plugin_log::log::error!("Could not persist failed run step: {error}");
+            }
+            if let Err(error) = files::close_running_patch_step(
+                &control.project,
+                &record.run_id,
+                &subtask_id,
+                "step not finished",
+                control.sink.as_ref(),
+            ) {
+                tauri_plugin_log::log::error!("Could not close failed patch step: {error}");
             }
             events.push(ChangeEvent::RunStep {
                 run_id: record.run_id.clone(),

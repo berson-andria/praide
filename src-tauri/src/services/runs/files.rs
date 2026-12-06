@@ -19,6 +19,9 @@ const MAX_LIST_ENTRIES: usize = 500;
 const MAX_PATCH_EDITS: usize = 50;
 const MAX_PATCH_FILES: usize = 20;
 const MAX_PATCH_AFTER_BYTES: usize = 1_024 * 1_024;
+const MAX_PATCH_TOTAL_EDITS: usize = MAX_PATCH_EDITS * 4;
+const MAX_PATCH_TOTAL_FILES: usize = MAX_PATCH_FILES * 4;
+const MAX_PATCH_TOTAL_AFTER_BYTES: usize = MAX_PATCH_AFTER_BYTES * 4;
 const MAX_PATCHES_PER_RUN: usize = 20;
 const PATCH_JOURNAL_SCHEMA_VERSION: u32 = 1;
 
@@ -238,6 +241,7 @@ pub struct PatchSummary {
     pub id: String,
     pub run_id: String,
     pub task_id: String,
+    #[serde(default = "initial_patch_rev")]
     pub rev: u64,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -547,6 +551,234 @@ fn patch_directory(project: &ProjectServices, run_id: &str) -> PathBuf {
         .join("patches")
 }
 
+pub fn create_running_patch(
+    project: &ProjectServices,
+    run_id: &str,
+    task: &crate::types::task::TaskItem,
+    sink: &dyn EventSink,
+) -> Result<Patch, ServiceError> {
+    let directory = patch_directory(project, run_id);
+    ensure_praide_dir(&project.root)
+        .and_then(|_| fs::create_dir_all(&directory))
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let existing = entries
+        .filter_map(Result::ok)
+        .filter(|entry| numeric_patch_record(&entry.path()))
+        .count();
+    if existing >= MAX_PATCHES_PER_RUN {
+        return Err(ServiceError::validation(
+            "Run has reached the 20 patch limit",
+        ));
+    }
+
+    let patch = Patch {
+        id: uuid::Uuid::new_v4().to_string(),
+        run_id: run_id.to_owned(),
+        task_id: task.id.clone(),
+        rev: initial_patch_rev(),
+        attempt: initial_patch_attempt(),
+        input: Some(PatchInput {
+            kind: PatchInputKind::Task,
+            text: String::new(),
+            task_rev: task.rev,
+            task_hash: super::task_hash(task)
+                .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?,
+            attachments: Vec::new(),
+        }),
+        thinking: None,
+        result: None,
+        finished_at: None,
+        title: String::new(),
+        summary: None,
+        status: PatchStatus::Running,
+        created_at: now_ms(),
+        applied_at: None,
+        files: Vec::new(),
+        steps: Vec::new(),
+    };
+    super::validate_record_text(None, Some(&patch))?;
+    let path = directory.join("1.json");
+    if path.exists() {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Run already has a first patch record",
+        ));
+    }
+    atomic_json(&path, &patch)?;
+    sink.emit(ChangeEvent::PatchCreated(patch.summary()));
+    Ok(patch)
+}
+
+fn running_patch_path(
+    project: &ProjectServices,
+    run_id: &str,
+) -> Result<(Patch, PathBuf), ServiceError> {
+    let directory = patch_directory(project, run_id);
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let mut running = None;
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        if !numeric_patch_record(&entry.path()) {
+            continue;
+        }
+        let bytes = fs::read(entry.path())
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        let patch: Patch = serde_json::from_slice(&bytes)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Corrupt, error.to_string()))?;
+        if patch.run_id == run_id && patch.status == PatchStatus::Running {
+            if running.is_some() {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::Corrupt,
+                    "Run has more than one running patch",
+                ));
+            }
+            running = Some((patch, entry.path()));
+        }
+    }
+    running.ok_or_else(|| {
+        ServiceError::new(
+            ServiceErrorCode::InvalidTransition,
+            "Run has no current running patch",
+        )
+    })
+}
+
+fn persist_running_patch(
+    mut patch: Patch,
+    path: &Path,
+    sink: &dyn EventSink,
+) -> Result<Patch, ServiceError> {
+    patch.rev += 1;
+    super::validate_record_text(None, Some(&patch))?;
+    atomic_json(path, &patch)?;
+    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+    Ok(patch)
+}
+
+pub fn finish_running_patch(
+    project: &ProjectServices,
+    run_id: &str,
+    outcome: crate::services::service_error::RunOutcome,
+    reason: Option<String>,
+    summary: Option<String>,
+    sink: &dyn EventSink,
+) -> Result<(), ServiceError> {
+    let (mut patch, path) = running_patch_path(project, run_id)?;
+    let failed = outcome == crate::services::service_error::RunOutcome::Failed;
+    patch.status = if failed {
+        PatchStatus::Failed
+    } else if patch.files.is_empty() {
+        patch.applied_at = Some(now_ms());
+        PatchStatus::Applied
+    } else {
+        PatchStatus::Pending
+    };
+    patch.result = Some(PatchResult {
+        outcome: if failed {
+            PatchResultOutcome::Failed
+        } else {
+            PatchResultOutcome::NeedsReview
+        },
+        summary,
+        reason,
+    });
+    patch.finished_at = Some(now_ms());
+    patch.rev += 1;
+    super::validate_record_text(None, Some(&patch))?;
+    atomic_json(&path, &patch)?;
+    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+    Ok(())
+}
+
+pub fn start_patch_step(
+    project: &ProjectServices,
+    run_id: &str,
+    subtask_id: &str,
+    started_at: u64,
+    sink: &dyn EventSink,
+) -> Result<(), ServiceError> {
+    let (mut patch, path) = running_patch_path(project, run_id)?;
+    if patch.steps.iter().any(|step| step.finished_at.is_none()) {
+        return Err(ServiceError::validation("finish the current step first"));
+    }
+    patch.steps.push(PatchStep {
+        subtask_id: subtask_id.to_owned(),
+        started_at,
+        finished_at: None,
+        thinking: None,
+        result: None,
+        files: Vec::new(),
+    });
+    persist_running_patch(patch, &path, sink)?;
+    Ok(())
+}
+
+pub fn finish_patch_step(
+    project: &ProjectServices,
+    run_id: &str,
+    subtask_id: &str,
+    outcome: crate::services::service_error::RunOutcome,
+    summary: Option<String>,
+    reason: Option<String>,
+    finished_at: u64,
+    sink: &dyn EventSink,
+) -> Result<(), ServiceError> {
+    let (mut patch, path) = running_patch_path(project, run_id)?;
+    let step = patch
+        .steps
+        .iter_mut()
+        .rfind(|step| step.finished_at.is_none())
+        .ok_or_else(|| ServiceError::validation("there is no open step to finish"))?;
+    if step.subtask_id != subtask_id {
+        return Err(ServiceError::validation(
+            "subtaskId does not match the open step",
+        ));
+    }
+    step.finished_at = Some(finished_at);
+    step.result = Some(PatchStepResult {
+        outcome,
+        summary,
+        reason,
+    });
+    persist_running_patch(patch, &path, sink)?;
+    Ok(())
+}
+
+pub fn close_running_patch_step(
+    project: &ProjectServices,
+    run_id: &str,
+    subtask_id: &str,
+    reason: &str,
+    sink: &dyn EventSink,
+) -> Result<(), ServiceError> {
+    let (mut patch, path) = running_patch_path(project, run_id)?;
+    let Some(step) = patch
+        .steps
+        .iter_mut()
+        .rfind(|step| step.finished_at.is_none())
+    else {
+        return Ok(());
+    };
+    if step.subtask_id != subtask_id {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Open patch step does not match the run step",
+        ));
+    }
+    step.finished_at = Some(now_ms());
+    step.result = Some(PatchStepResult {
+        outcome: crate::services::service_error::RunOutcome::Failed,
+        summary: None,
+        reason: Some(reason.to_owned()),
+    });
+    persist_running_patch(patch, &path, sink)?;
+    Ok(())
+}
+
 fn validate_patch_id(id: &str) -> Result<(), ServiceError> {
     if (1..=64).contains(&id.len())
         && id
@@ -599,7 +831,7 @@ fn reject_pending_overlap(project: &ProjectServices, patch: &Patch) -> Result<()
             .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
         let other: Patch = serde_json::from_slice(&bytes)
             .map_err(|error| ServiceError::new(ServiceErrorCode::Corrupt, error.to_string()))?;
-        if other.status != PatchStatus::Pending {
+        if other.id == patch.id || other.status != PatchStatus::Pending {
             continue;
         }
         for file in &other.files {
@@ -615,6 +847,7 @@ fn reject_pending_overlap(project: &ProjectServices, patch: &Patch) -> Result<()
     Ok(())
 }
 
+#[cfg(test)]
 pub fn propose(
     project: &ProjectServices,
     run_id: &str,
@@ -625,9 +858,141 @@ pub fn propose(
     summary: Option<String>,
     sink: &dyn EventSink,
 ) -> Result<Patch, ServiceError> {
+    let patch_directory = patch_directory(project, run_id);
+    if !patch_directory.exists()
+        || matches!(
+            running_patch_path(project, run_id),
+            Err(ServiceError {
+                code: ServiceErrorCode::InvalidTransition,
+                ..
+            })
+        )
+    {
+        create_test_running_patch(project, run_id, task_id)?;
+    }
+    let mut edit_count = 0;
+    let patch = propose_with_edit_count(
+        project,
+        run_id,
+        task_id,
+        _run_directory,
+        edits,
+        title,
+        summary,
+        sink,
+        &mut edit_count,
+    )?;
+    finish_running_patch(
+        project,
+        run_id,
+        crate::services::service_error::RunOutcome::NeedsReview,
+        None,
+        None,
+        sink,
+    )?;
+    patch_get(project, run_id, &patch.id)
+}
+
+#[cfg(test)]
+fn create_test_running_patch(
+    project: &ProjectServices,
+    run_id: &str,
+    task_id: &str,
+) -> Result<(), ServiceError> {
+    let directory = patch_directory(project, run_id);
+    ensure_praide_dir(&project.root)
+        .and_then(|_| fs::create_dir_all(&directory))
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let existing = entries
+        .filter_map(Result::ok)
+        .filter(|entry| numeric_patch_record(&entry.path()))
+        .count();
+    if existing >= MAX_PATCHES_PER_RUN {
+        return Err(ServiceError::validation(
+            "Run has reached the 20 patch limit",
+        ));
+    }
+    let mut index = 1usize;
+    while directory.join(format!("{index}.json")).exists() {
+        index += 1;
+    }
+    let patch = Patch {
+        id: uuid::Uuid::new_v4().to_string(),
+        run_id: run_id.to_owned(),
+        task_id: task_id.to_owned(),
+        rev: initial_patch_rev(),
+        attempt: initial_patch_attempt(),
+        input: None,
+        thinking: None,
+        result: None,
+        finished_at: None,
+        title: String::new(),
+        summary: None,
+        status: PatchStatus::Running,
+        created_at: now_ms(),
+        applied_at: None,
+        files: Vec::new(),
+        steps: Vec::new(),
+    };
+    atomic_json(&directory.join(format!("{index}.json")), &patch)
+}
+
+pub fn propose_with_edit_count(
+    project: &ProjectServices,
+    run_id: &str,
+    task_id: &str,
+    _run_directory: &Path,
+    edits: Vec<PatchEdit>,
+    title: &str,
+    summary: Option<String>,
+    sink: &dyn EventSink,
+    edit_count: &mut usize,
+) -> Result<Patch, ServiceError> {
     if edits.is_empty() || edits.len() > MAX_PATCH_EDITS {
         return Err(ServiceError::validation("Patch must contain 1 to 50 edits"));
     }
+    let total_edits = edit_count
+        .checked_add(edits.len())
+        .ok_or_else(|| ServiceError::validation("Patch must contain at most 200 edits"))?;
+    if total_edits > MAX_PATCH_TOTAL_EDITS {
+        return Err(ServiceError::validation(
+            "Patch must contain at most 200 edits",
+        ));
+    }
+
+    let (mut patch, path) = running_patch_path(project, run_id)?;
+    if patch.task_id != task_id {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Running patch does not belong to this task",
+        ));
+    }
+    let journal_path = patch_journal_path(project, run_id, &patch.id);
+    let previous_journal = match fs::symlink_metadata(&journal_path) {
+        Ok(_) if patch.files.is_empty() => {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Running patch has a journal without file entries",
+            ))
+        }
+        Ok(_) => Some(read_patch_journal(project, run_id, &patch)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && patch.files.is_empty() => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Running patch journal is missing",
+            ))
+        }
+        Err(error) => {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Patch write journal is unreadable: {error}"),
+            ))
+        }
+    };
+
     let mut distinct = std::collections::BTreeSet::new();
     for edit in &edits {
         let rel = match edit {
@@ -642,7 +1007,6 @@ pub fn propose(
         ));
     }
 
-    let mut patch_files: Vec<PatchFile> = Vec::new();
     let mut text_by_path: std::collections::BTreeMap<
         String,
         (PathBuf, PatchOp, Option<String>, Option<String>, String),
@@ -665,9 +1029,20 @@ pub fn propose(
                 .map_err(|error| edit_operation_error(operation, operation_name, &rel, error))?;
         }
         let already_staged = text_by_path.contains_key(&display);
+        let initial_bytes = if !already_staged && path.exists() {
+            Some(fs::read(&path).map_err(|error| {
+                edit_operation_error(
+                    operation,
+                    operation_name,
+                    &rel,
+                    ServiceError::new(ServiceErrorCode::Io, error.to_string()),
+                )
+            })?)
+        } else {
+            None
+        };
         let entry = text_by_path.entry(display.clone()).or_insert_with(|| {
-            if path.exists() {
-                let bytes = fs::read(&path).unwrap_or_default();
+            if let Some(bytes) = initial_bytes {
                 let before = String::from_utf8_lossy(&bytes).into_owned();
                 (
                     path.clone(),
@@ -730,8 +1105,9 @@ pub fn propose(
     if total_after > MAX_PATCH_AFTER_BYTES {
         return Err(ServiceError::validation("Patch after text exceeds 1 MB"));
     }
+    let mut call_files = Vec::with_capacity(text_by_path.len());
     for (display, (_, op, base, before, after)) in text_by_path {
-        patch_files.push(PatchFile {
+        call_files.push(PatchFile {
             path: display,
             op,
             base_sha256: base,
@@ -740,52 +1116,63 @@ pub fn propose(
         });
     }
 
-    let directory = patch_directory(project, run_id);
-    ensure_praide_dir(&project.root)
-        .and_then(|_| fs::create_dir_all(&directory))
-        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
-    let entries = fs::read_dir(&directory)
-        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
-    let existing = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-        .filter(|name| {
-            name.strip_suffix(".json").is_some_and(|stem| {
-                !stem.is_empty() && stem.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        })
-        .count();
-    if existing >= MAX_PATCHES_PER_RUN {
+    let prior_files = patch.files.clone();
+    let first_propose = prior_files.is_empty();
+    let mut merged_files = prior_files;
+    for call_file in &call_files {
+        let (target, _) = resolve_in_project(&project.root, &call_file.path)?;
+        let key = patch_path_key(&target);
+        if let Some(existing) = merged_files.iter_mut().find(|file| {
+            resolve_in_project(&project.root, &file.path)
+                .ok()
+                .is_some_and(|(path, _)| patch_path_key(&path) == key)
+        }) {
+            existing.after = call_file.after.clone();
+        } else {
+            merged_files.push(call_file.clone());
+        }
+    }
+    if merged_files.len() > MAX_PATCH_TOTAL_FILES {
         return Err(ServiceError::validation(
-            "Run has reached the 20 patch limit",
+            "Patch must contain at most 80 distinct files",
         ));
     }
-    let mut n = 1usize;
-    while directory.join(format!("{n}.json")).exists() {
-        n += 1;
+    let total_patch_after: usize = merged_files.iter().map(|file| file.after.len()).sum();
+    if total_patch_after > MAX_PATCH_TOTAL_AFTER_BYTES {
+        return Err(ServiceError::validation(
+            "Patch after text exceeds 4 MB",
+        ));
     }
-    let patch = Patch {
-        id: uuid::Uuid::new_v4().to_string(),
-        run_id: run_id.to_string(),
-        task_id: task_id.to_string(),
-        rev: initial_patch_rev(),
-        attempt: initial_patch_attempt(),
-        input: None,
-        thinking: None,
-        result: None,
-        finished_at: None,
-        title: title.to_string(),
-        summary,
-        status: PatchStatus::Pending,
-        created_at: now_ms(),
-        applied_at: None,
-        files: patch_files,
-        steps: Vec::new(),
-    };
+    patch.files = merged_files;
+    if first_propose {
+        patch.title = title.to_owned();
+        patch.summary = summary;
+    }
     super::validate_record_text(None, Some(&patch))?;
-    let path = directory.join(format!("{n}.json"));
     reject_pending_overlap(project, &patch)?;
-    let written = write_patch_files(project, run_id, &patch)?;
+    let written = write_patch_files_incremental(
+        project,
+        run_id,
+        &patch,
+        &call_files,
+        previous_journal,
+    )?;
+    if let Some(step) = patch.steps.iter_mut().rfind(|step| step.finished_at.is_none()) {
+        for file in &call_files {
+            let net_file = patch
+                .files
+                .iter()
+                .find(|candidate| candidate.path == file.path)
+                .unwrap_or(file);
+            if !step.files.iter().any(|entry| entry.path == net_file.path) {
+                step.files.push(PatchStepFile {
+                    path: net_file.path.clone(),
+                    op: net_file.op,
+                });
+            }
+        }
+    }
+    patch.rev += 1;
     if let Err(error) = atomic_json(&path, &patch) {
         return Err(io_error_after_writes(
             format!(
@@ -796,7 +1183,8 @@ pub fn propose(
             &written.created_directories,
         ));
     }
-    sink.emit(ChangeEvent::PatchCreated(patch.summary()));
+    *edit_count = total_edits;
+    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
     Ok(patch)
 }
 
@@ -893,10 +1281,10 @@ pub fn patch_discard(
 ) -> Result<PatchSummary, ServiceError> {
     let (mut patch, path) = patch_path(project, run_id, patch_id)?;
     super::validate_record_text(None, Some(&patch))?;
-    if patch.status != PatchStatus::Pending {
+    if !matches!(patch.status, PatchStatus::Pending | PatchStatus::Failed) {
         return Err(ServiceError::new(
             ServiceErrorCode::InvalidTransition,
-            "Only pending patches can be discarded",
+            "Only pending or journaled failed patches can be discarded",
         ));
     }
     let journal_path = patch_journal_path(project, run_id, patch_id);
@@ -910,6 +1298,12 @@ pub fn patch_discard(
             ))
         }
     };
+    if patch.status == PatchStatus::Failed && journal.is_none() {
+        return Err(ServiceError::new(
+            ServiceErrorCode::InvalidTransition,
+            "A failed patch without a journal cannot be discarded",
+        ));
+    }
 
     if let Some(journal) = &journal {
         revert_patch_files(project, run_id, journal, force)?;
@@ -991,7 +1385,7 @@ fn patch_journal_path(project: &ProjectServices, run_id: &str, patch_id: &str) -
     patch_directory(project, run_id).join(format!("{patch_id}.journal.json"))
 }
 
-pub(crate) fn pending_journaled_patch_ids(
+pub(crate) fn journaled_patch_ids(
     run_directory: &Path,
 ) -> Result<Vec<String>, ServiceError> {
     let patches_directory = run_directory.join("patches");
@@ -1000,7 +1394,7 @@ pub(crate) fn pending_journaled_patch_ids(
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
     };
-    let mut pending = Vec::new();
+    let mut journaled = Vec::new();
     for entry in entries {
         let entry =
             entry.map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
@@ -1015,9 +1409,6 @@ pub(crate) fn pending_journaled_patch_ids(
                 format!("Could not inspect patch record before deleting run: {error}"),
             )
         })?;
-        if patch.status != PatchStatus::Pending {
-            continue;
-        }
         validate_patch_id(&patch.id).map_err(|error| {
             ServiceError::new(
                 ServiceErrorCode::Corrupt,
@@ -1026,13 +1417,116 @@ pub(crate) fn pending_journaled_patch_ids(
         })?;
         let journal_path = patches_directory.join(format!("{}.journal.json", patch.id));
         match fs::symlink_metadata(&journal_path) {
-            Ok(_) => pending.push(patch.id),
+            Ok(_) => journaled.push(patch.id),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
         }
     }
-    pending.sort();
-    Ok(pending)
+    journaled.sort();
+    Ok(journaled)
+}
+
+pub(crate) fn recover_running_patches(root: &Path, sink: &dyn EventSink) {
+    let runs_directory = root.join(".praide").join("runs");
+    let entries = match fs::read_dir(&runs_directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tauri_plugin_log::log::error!(
+                "Could not scan interrupted patches in {}: {error}",
+                runs_directory.display()
+            );
+            return;
+        }
+    };
+    for entry in entries {
+        let run_directory = match entry {
+            Ok(entry) if matches!(entry.file_type(), Ok(file_type) if file_type.is_dir()) => {
+                entry.path()
+            }
+            Ok(_) => continue,
+            Err(error) => {
+                tauri_plugin_log::log::error!(
+                    "Could not inspect run directory while recovering patches: {error}"
+                );
+                continue;
+            }
+        };
+        let patches_directory = run_directory.join("patches");
+        let patches = match fs::read_dir(&patches_directory) {
+            Ok(patches) => patches,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                tauri_plugin_log::log::error!(
+                    "Could not scan patches in {}: {error}",
+                    patches_directory.display()
+                );
+                continue;
+            }
+        };
+        for entry in patches {
+            let entry = match entry {
+                Ok(entry) if numeric_patch_record(&entry.path()) => entry,
+                Ok(_) => continue,
+                Err(error) => {
+                    tauri_plugin_log::log::error!(
+                        "Could not inspect patch in {}: {error}",
+                        patches_directory.display()
+                    );
+                    continue;
+                }
+            };
+            let bytes = match fs::read(entry.path()) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    tauri_plugin_log::log::error!(
+                        "Could not read patch record {}: {error}",
+                        entry.path().display()
+                    );
+                    continue;
+                }
+            };
+            let mut patch: Patch = match serde_json::from_slice(&bytes) {
+                Ok(patch) => patch,
+                Err(error) => {
+                    tauri_plugin_log::log::error!(
+                        "Skipping malformed patch record {}: {error}",
+                        entry.path().display()
+                    );
+                    continue;
+                }
+            };
+            if patch.status != PatchStatus::Running {
+                continue;
+            }
+            patch.status = PatchStatus::Failed;
+            patch.result = Some(PatchResult {
+                outcome: PatchResultOutcome::Failed,
+                summary: None,
+                reason: Some("interrupted (app closed during run)".into()),
+            });
+            patch.finished_at = Some(now_ms());
+            for step in &mut patch.steps {
+                if step.finished_at.is_none() {
+                    step.finished_at = Some(now_ms());
+                    step.result = Some(PatchStepResult {
+                        outcome: crate::services::service_error::RunOutcome::Failed,
+                        summary: None,
+                        reason: Some("interrupted".into()),
+                    });
+                }
+            }
+            patch.rev += 1;
+            if let Err(error) = atomic_json(&entry.path(), &patch) {
+                tauri_plugin_log::log::error!(
+                    "Could not recover interrupted patch {}: {error}",
+                    entry.path().display()
+                );
+                continue;
+            }
+            sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+        }
+    }
 }
 
 fn patch_snapshot_path(project: &ProjectServices, run_id: &str, snapshot: &str) -> PathBuf {
@@ -1119,6 +1613,7 @@ fn read_patch_journal(
         }
     }
 
+    let allow_ahead_of_record = patch.status == PatchStatus::Failed;
     let mut written_paths = std::collections::HashSet::new();
     for written in &journal.written_files {
         let (target, _) = resolve_in_project(&project.root, &written.path).map_err(|error| {
@@ -1129,19 +1624,28 @@ fn read_patch_journal(
         })?;
         let key = patch_path_key(&target);
         let Some((file, _)) = expected.get(&key) else {
+            if allow_ahead_of_record
+                && is_sha256(&written.sha256)
+                && written_paths.insert(key)
+            {
+                continue;
+            }
             return Err(ServiceError::new(
                 ServiceErrorCode::Corrupt,
                 "Journal contains a file not present in the patch",
             ));
         };
-        if written.sha256 != sha256(file.after.as_bytes()) || !written_paths.insert(key) {
+        if (!allow_ahead_of_record && written.sha256 != sha256(file.after.as_bytes()))
+            || !is_sha256(&written.sha256)
+            || !written_paths.insert(key)
+        {
             return Err(ServiceError::new(
                 ServiceErrorCode::Corrupt,
                 "Journal written-file hashes do not match the patch",
             ));
         }
     }
-    if written_paths.len() != expected.len() {
+    if expected.keys().any(|key| !written_paths.contains(key)) {
         return Err(ServiceError::new(
             ServiceErrorCode::Corrupt,
             "Journal does not record every patch file",
@@ -1157,11 +1661,10 @@ fn read_patch_journal(
             )
         })?;
         let key = patch_path_key(&target);
-        if !expected
+        let matching_create = expected
             .get(&key)
-            .is_some_and(|(file, _)| file.op == PatchOp::Create)
-            || !classified_paths.insert(key)
-        {
+            .is_some_and(|(file, _)| file.op == PatchOp::Create);
+        if (!matching_create && !allow_ahead_of_record) || !classified_paths.insert(key) {
             return Err(ServiceError::new(
                 ServiceErrorCode::Corrupt,
                 "Journal created-file list does not match the patch",
@@ -1176,11 +1679,10 @@ fn read_patch_journal(
             )
         })?;
         let key = patch_path_key(&target);
-        if !expected
+        let matching_create = expected
             .get(&key)
-            .is_some_and(|(file, _)| file.op == PatchOp::Create)
-            || !classified_paths.insert(key)
-        {
+            .is_some_and(|(file, _)| file.op == PatchOp::Create);
+        if (!matching_create && !allow_ahead_of_record) || !classified_paths.insert(key) {
             return Err(ServiceError::new(
                 ServiceErrorCode::Corrupt,
                 "Journal overwritten-empty-file list does not match the patch",
@@ -1195,10 +1697,11 @@ fn read_patch_journal(
             )
         })?;
         let key = patch_path_key(&target);
-        if !expected.get(&key).is_some_and(|(file, _)| {
+        let matching_modify = expected.get(&key).is_some_and(|(file, _)| {
             file.op == PatchOp::Modify
                 && file.base_sha256.as_deref() == Some(edited.original_sha256.as_str())
-        }) || !classified_paths.insert(key)
+        });
+        if (!matching_modify && !allow_ahead_of_record) || !classified_paths.insert(key)
         {
             return Err(ServiceError::new(
                 ServiceErrorCode::Corrupt,
@@ -1206,7 +1709,7 @@ fn read_patch_journal(
             ));
         }
     }
-    if classified_paths.len() != expected.len() {
+    if expected.keys().any(|key| !classified_paths.contains(key)) {
         return Err(ServiceError::new(
             ServiceErrorCode::Corrupt,
             "Journal does not classify every patch file",
@@ -1251,6 +1754,19 @@ fn read_patch_journal(
         }
     }
     Ok(journal)
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn journal_matches_patch(patch: &Patch, journal: &PatchJournal) -> bool {
+    journal.written_files.len() == patch.files.len()
+        && patch.files.iter().all(|file| {
+            journal.written_files.iter().any(|written| {
+                written.path == file.path && written.sha256 == sha256(file.after.as_bytes())
+            })
+        })
 }
 
 fn preflight_patch_revert(
@@ -1632,12 +2148,25 @@ struct PatchWriteReport {
     written_files: Vec<String>,
 }
 
+#[cfg(test)]
 fn write_patch_files(
     project: &ProjectServices,
     run_id: &str,
     patch: &Patch,
 ) -> Result<PatchWriteReport, ServiceError> {
-    let (planned, directories) = preflight_patch(project, &patch)?;
+    write_patch_files_incremental(project, run_id, patch, &patch.files, None)
+}
+
+fn write_patch_files_incremental(
+    project: &ProjectServices,
+    run_id: &str,
+    patch: &Patch,
+    call_files: &[PatchFile],
+    previous_journal: Option<PatchJournal>,
+) -> Result<PatchWriteReport, ServiceError> {
+    let mut call_patch = patch.clone();
+    call_patch.files = call_files.to_vec();
+    let (planned, directories) = preflight_patch(project, &call_patch)?;
     let root = project
         .root
         .canonicalize()
@@ -1647,19 +2176,51 @@ fn write_patch_files(
         .iter()
         .map(|directory| path_relative_to(&root, directory))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut created_files = Vec::new();
-    let mut overwritten_empty_files = Vec::new();
-    let mut edited_files = Vec::new();
-    let mut written_files = Vec::new();
+    let mut journal = previous_journal.unwrap_or_else(|| PatchJournal {
+        schema_version: PATCH_JOURNAL_SCHEMA_VERSION,
+        patch_id: patch.id.clone(),
+        created_directories: Vec::new(),
+        created_files: Vec::new(),
+        overwritten_empty_files: Vec::new(),
+        edited_files: Vec::new(),
+        written_files: Vec::new(),
+    });
+    if journal.patch_id != patch.id {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Patch write journal does not match the patch",
+        ));
+    }
+    let previous_paths = journal
+        .written_files
+        .iter()
+        .map(|file| {
+            resolve_in_project(&project.root, &file.path)
+                .map(|(target, _)| patch_path_key(&target))
+        })
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
     let mut snapshots = Vec::new();
+    let mut new_directory_keys = journal
+        .created_directories
+        .iter()
+        .filter_map(|directory| {
+            resolve_in_project(&project.root, directory)
+                .ok()
+                .map(|(path, _)| patch_path_key(&path))
+        })
+        .collect::<std::collections::HashSet<_>>();
     for (index, item) in planned.iter().enumerate() {
+        let key = patch_path_key(&item.target);
+        if previous_paths.contains(&key) {
+            continue;
+        }
         if item.overwrites_empty {
-            overwritten_empty_files.push(item.display.clone());
+            journal.overwritten_empty_files.push(item.display.clone());
         } else if item.op == PatchOp::Create {
-            created_files.push(item.display.clone());
+            journal.created_files.push(item.display.clone());
         }
         if let Some(original) = &item.original {
-            let snapshot = format!("{}.snapshot-{index}.bin", patch.id);
+            let snapshot = format!("{}.snapshot-{}.bin", patch.id, uuid::Uuid::new_v4());
             let snapshot_path = patch_snapshot_path(project, run_id, &snapshot);
             if let Err(error) = atomic_write_file(&snapshot_path, original) {
                 for snapshot in &snapshots {
@@ -1673,26 +2234,28 @@ fn write_patch_files(
                 ));
             }
             snapshots.push(snapshot_path);
-            edited_files.push(EditedFileJournal {
+            journal.edited_files.push(EditedFileJournal {
                 path: item.display.clone(),
                 original_sha256: sha256(original),
                 snapshot,
             });
         }
-        written_files.push(WrittenFileJournal {
-            path: item.display.clone(),
-            sha256: sha256(&item.bytes),
-        });
+        let _ = index;
     }
-    let journal = PatchJournal {
-        schema_version: PATCH_JOURNAL_SCHEMA_VERSION,
-        patch_id: patch.id.clone(),
-        created_directories: directory_paths,
-        created_files,
-        overwritten_empty_files,
-        edited_files,
-        written_files,
-    };
+    for directory in directory_paths {
+        let (target, _) = resolve_in_project(&project.root, &directory)?;
+        if new_directory_keys.insert(patch_path_key(&target)) {
+            journal.created_directories.push(directory);
+        }
+    }
+    journal.written_files = patch
+        .files
+        .iter()
+        .map(|file| WrittenFileJournal {
+            path: file.path.clone(),
+            sha256: sha256(file.after.as_bytes()),
+        })
+        .collect();
     let journal_path = patch_journal_path(project, run_id, &patch.id);
     if let Err(error) = atomic_json(&journal_path, &journal) {
         for snapshot in &snapshots {
@@ -1714,10 +2277,7 @@ fn write_patch_files(
                 &created_directories,
             ));
         }
-        created_directories.push(
-            path_relative_to(&root, &directory)
-                .unwrap_or_else(|_| directory.to_string_lossy().into_owned()),
-        );
+        created_directories.push(path_relative_to(&root, &directory)?);
     }
     for item in &planned {
         if let Err(error) = fs::write(&item.target, &item.bytes) {
@@ -1747,14 +2307,37 @@ pub fn patch_apply(
 ) -> Result<PatchSummary, ServiceError> {
     let (mut patch, path) = patch_path(project, run_id, patch_id)?;
     super::validate_record_text(None, Some(&patch))?;
-    if patch.status != PatchStatus::Pending {
+    if !matches!(patch.status, PatchStatus::Pending | PatchStatus::Failed) {
         return Err(ServiceError::new(
             ServiceErrorCode::InvalidTransition,
-            "Only pending patches can be applied",
+            "Only pending or journaled failed patches can be kept",
         ));
     }
     let journal_path = patch_journal_path(project, run_id, patch_id);
+    if patch.status == PatchStatus::Failed {
+        match fs::symlink_metadata(&journal_path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::InvalidTransition,
+                    "A failed patch without a journal cannot be kept",
+                ))
+            }
+            Err(error) => {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::Corrupt,
+                    format!("Patch write journal is unreadable: {error}"),
+                ))
+            }
+        }
+    }
     let journal = read_patch_journal(project, run_id, &patch)?;
+    if patch.status == PatchStatus::Failed && !journal_matches_patch(&patch, &journal) {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Failed patch journal does not match the recorded result",
+        ));
+    }
     patch.status = PatchStatus::Applied;
     patch.rev += 1;
     patch.applied_at = Some(now_ms());
@@ -2002,6 +2585,18 @@ mod tests {
         directory
     }
 
+    fn mark_patch_failed(project: &ProjectServices, run_id: &str, patch_id: &str) {
+        let (mut patch, path) = patch_path(project, run_id, patch_id).unwrap();
+        patch.status = PatchStatus::Failed;
+        patch.result = Some(PatchResult {
+            outcome: PatchResultOutcome::Failed,
+            summary: None,
+            reason: Some("test failure".into()),
+        });
+        patch.rev += 1;
+        atomic_json(&path, &patch).unwrap();
+    }
+
     fn bare_patch(run_id: &str, id: &str, task_id: &str, title: &str) -> Patch {
         Patch {
             id: id.into(),
@@ -2052,6 +2647,398 @@ mod tests {
                 serde_json::from_value(serde_json::to_value(&patch).unwrap()).unwrap();
             assert_eq!(loaded.steps, patch.steps);
         }
+    }
+
+    #[test]
+    fn running_patch_recovery_fails_patch_and_closes_its_open_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        create_test_running_patch(project.as_ref(), "run-recovery", &task_id).unwrap();
+        start_patch_step(
+            project.as_ref(),
+            "run-recovery",
+            "subtask",
+            10,
+            &sink,
+        )
+        .unwrap();
+        let running = patch_list(project.as_ref(), "run-recovery").unwrap();
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0].status, PatchStatus::Running);
+
+        state.close().unwrap();
+        let reopened = ProjectState::default();
+        reopened.open(dir.path(), sink.clone()).unwrap();
+        let project = reopened.services().unwrap();
+
+        let recovered = patch_get(&project, "run-recovery", &running[0].id).unwrap();
+        assert_eq!(recovered.status, PatchStatus::Failed);
+        assert_eq!(
+            recovered.result.as_ref().and_then(|result| result.reason.as_deref()),
+            Some("interrupted (app closed during run)")
+        );
+        assert_eq!(recovered.rev, 3);
+        assert!(recovered.steps[0].finished_at.is_some());
+        assert_eq!(
+            recovered.steps[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.reason.as_deref()),
+            Some("interrupted")
+        );
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == recovered.id && summary.rev == recovered.rev
+        )));
+    }
+
+    #[test]
+    fn failed_patches_require_journals_for_keep_and_discard() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        let keep = propose(
+            project.as_ref(),
+            "run-failed-keep",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "keep.txt".into(),
+                content: "kept".into(),
+            }],
+            "keep",
+            None,
+            &sink,
+        )
+        .unwrap();
+        mark_patch_failed(project.as_ref(), "run-failed-keep", &keep.id);
+        let kept = patch_apply(project.as_ref(), "run-failed-keep", &keep.id, &sink).unwrap();
+        assert_eq!(kept.status, PatchStatus::Applied);
+        assert_eq!(
+            patch_get(project.as_ref(), "run-failed-keep", &keep.id)
+                .unwrap()
+                .result
+                .unwrap()
+                .outcome,
+            PatchResultOutcome::Failed
+        );
+
+        let discard = propose(
+            project.as_ref(),
+            "run-failed-discard",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "discard.txt".into(),
+                content: "discarded".into(),
+            }],
+            "discard",
+            None,
+            &sink,
+        )
+        .unwrap();
+        mark_patch_failed(project.as_ref(), "run-failed-discard", &discard.id);
+        let discarded =
+            patch_discard(project.as_ref(), "run-failed-discard", &discard.id, false, &sink)
+                .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert!(!dir.path().join("discard.txt").exists());
+        assert_eq!(
+            patch_get(project.as_ref(), "run-failed-discard", &discard.id)
+                .unwrap()
+                .result
+                .unwrap()
+                .outcome,
+            PatchResultOutcome::Failed
+        );
+
+        let mut missing = bare_patch("run-failed-empty", "failed-empty", &task_id, "empty");
+        missing.status = PatchStatus::Failed;
+        let missing_dir = patch_directory(project.as_ref(), "run-failed-empty");
+        fs::create_dir_all(&missing_dir).unwrap();
+        atomic_json(&missing_dir.join("1.json"), &missing).unwrap();
+        assert_eq!(
+            patch_apply(
+                project.as_ref(),
+                "run-failed-empty",
+                &missing.id,
+                &sink
+            )
+            .unwrap_err()
+            .code,
+            ServiceErrorCode::InvalidTransition
+        );
+        assert_eq!(
+            patch_discard(
+                project.as_ref(),
+                "run-failed-empty",
+                &missing.id,
+                false,
+                &sink
+            )
+            .unwrap_err()
+            .code,
+            ServiceErrorCode::InvalidTransition
+        );
+    }
+
+    #[test]
+    fn consecutive_proposals_keep_first_snapshot_and_create_op() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("edit.txt"), "original").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        create_test_running_patch(project.as_ref(), "run-merge", &task_id).unwrap();
+        let mut edit_count = 0;
+        let first = propose_with_edit_count(
+            project.as_ref(),
+            "run-merge",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "edit.txt".into(),
+                content: "intermediate".into(),
+            }],
+            "first title",
+            Some("first summary".into()),
+            &sink,
+            &mut edit_count,
+        )
+        .unwrap();
+        let second = propose_with_edit_count(
+            project.as_ref(),
+            "run-merge",
+            &task_id,
+            &project.root,
+            vec![
+                PatchEdit::Write {
+                    path: "edit.txt".into(),
+                    content: "latest".into(),
+                },
+                PatchEdit::Write {
+                    path: "new.txt".into(),
+                    content: "created".into(),
+                },
+            ],
+            "overwritten title",
+            Some("overwritten summary".into()),
+            &sink,
+            &mut edit_count,
+        )
+        .unwrap();
+        assert_eq!(first.id, second.id);
+        assert_eq!(second.title, "first title");
+        assert_eq!(second.summary.as_deref(), Some("first summary"));
+        let edited = second.files.iter().find(|file| file.path == "edit.txt").unwrap();
+        assert_eq!(edited.op, PatchOp::Modify);
+        assert_eq!(edited.before.as_deref(), Some("original"));
+        assert_eq!(edited.base_sha256.as_deref(), Some(sha256(b"original").as_str()));
+        assert_eq!(edited.after, "latest");
+        let created = second.files.iter().find(|file| file.path == "new.txt").unwrap();
+        assert_eq!(created.op, PatchOp::Create);
+        assert!(created.before.is_none());
+
+        finish_running_patch(
+            project.as_ref(),
+            "run-merge",
+            crate::services::service_error::RunOutcome::NeedsReview,
+            None,
+            None,
+            &sink,
+        )
+        .unwrap();
+        let patch = patch_get(project.as_ref(), "run-merge", &first.id).unwrap();
+        assert_eq!(patch.status, PatchStatus::Pending);
+        assert_eq!(patch.files.len(), 2);
+        patch_discard(project.as_ref(), "run-merge", &patch.id, false, &sink).unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("edit.txt")).unwrap(), "original");
+        assert!(!dir.path().join("new.txt").exists());
+    }
+
+    #[test]
+    fn proposal_journal_crash_window_conflicts_until_forced_discard() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("edit.txt"), "original").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        create_test_running_patch(project.as_ref(), "run-crash-window", &task_id).unwrap();
+        let mut edit_count = 0;
+        let patch = propose_with_edit_count(
+            project.as_ref(),
+            "run-crash-window",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "edit.txt".into(),
+                content: "written by first call".into(),
+            }],
+            "first",
+            None,
+            &sink,
+            &mut edit_count,
+        )
+        .unwrap();
+        let journal_path = patch_journal_path(project.as_ref(), "run-crash-window", &patch.id);
+        let mut journal: PatchJournal =
+            serde_json::from_slice(&fs::read(&journal_path).unwrap()).unwrap();
+        journal.written_files[0].sha256 = sha256(b"second call result");
+        atomic_json(&journal_path, &journal).unwrap();
+        recover_running_patches(dir.path(), &sink);
+
+        let conflict = patch_discard(
+            project.as_ref(),
+            "run-crash-window",
+            &patch.id,
+            false,
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(conflict.code, ServiceErrorCode::PatchConflict);
+        assert!(conflict.message.contains("edit.txt"));
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-crash-window",
+            &patch.id,
+            true,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(fs::read(dir.path().join("edit.txt")).unwrap(), b"original");
+    }
+
+    #[test]
+    fn proposal_total_caps_allow_four_calls_and_reject_the_next_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+
+        create_test_running_patch(project.as_ref(), "run-total-edits", &task_id).unwrap();
+        let mut edit_count = 0;
+        for batch in 0..4 {
+            let edits = (0..MAX_PATCH_EDITS)
+                .map(|index| PatchEdit::Write {
+                    path: "same.txt".into(),
+                    content: format!("{batch}-{index}"),
+                })
+                .collect();
+            propose_with_edit_count(
+                project.as_ref(),
+                "run-total-edits",
+                &task_id,
+                &project.root,
+                edits,
+                "edits",
+                None,
+                &sink,
+                &mut edit_count,
+            )
+            .unwrap();
+        }
+        assert_eq!(edit_count, MAX_PATCH_TOTAL_EDITS);
+        assert_eq!(
+            propose_with_edit_count(
+                project.as_ref(),
+                "run-total-edits",
+                &task_id,
+                &project.root,
+                vec![PatchEdit::Write {
+                    path: "same.txt".into(),
+                    content: "too many".into(),
+                }],
+                "edits",
+                None,
+                &sink,
+                &mut edit_count,
+            )
+            .unwrap_err()
+            .code,
+            ServiceErrorCode::Validation
+        );
+
+        create_test_running_patch(project.as_ref(), "run-total-files", &task_id).unwrap();
+        let mut edit_count = 0;
+        for batch in 0..4 {
+            let edits = (0..MAX_PATCH_FILES)
+                .map(|index| PatchEdit::Write {
+                    path: format!("{batch}-{index}.txt"),
+                    content: "x".into(),
+                })
+                .collect();
+            propose_with_edit_count(
+                project.as_ref(),
+                "run-total-files",
+                &task_id,
+                &project.root,
+                edits,
+                "files",
+                None,
+                &sink,
+                &mut edit_count,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            propose_with_edit_count(
+                project.as_ref(),
+                "run-total-files",
+                &task_id,
+                &project.root,
+                vec![PatchEdit::Write {
+                    path: "extra.txt".into(),
+                    content: "x".into(),
+                }],
+                "files",
+                None,
+                &sink,
+                &mut edit_count,
+            )
+            .unwrap_err()
+            .code,
+            ServiceErrorCode::Validation
+        );
+
+        create_test_running_patch(project.as_ref(), "run-total-bytes", &task_id).unwrap();
+        let mut edit_count = 0;
+        let megabyte = "x".repeat(MAX_PATCH_AFTER_BYTES);
+        for index in 0..4 {
+            propose_with_edit_count(
+                project.as_ref(),
+                "run-total-bytes",
+                &task_id,
+                &project.root,
+                vec![PatchEdit::Write {
+                    path: format!("{index}.txt"),
+                    content: megabyte.clone(),
+                }],
+                "bytes",
+                None,
+                &sink,
+                &mut edit_count,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            propose_with_edit_count(
+                project.as_ref(),
+                "run-total-bytes",
+                &task_id,
+                &project.root,
+                vec![PatchEdit::Write {
+                    path: "extra.txt".into(),
+                    content: "x".into(),
+                }],
+                "bytes",
+                None,
+                &sink,
+                &mut edit_count,
+            )
+            .unwrap_err()
+            .code,
+            ServiceErrorCode::Validation
+        );
     }
 
     #[test]
@@ -2541,7 +3528,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(patch.status, PatchStatus::Pending);
-        assert_eq!(patch.rev, 1);
+        assert_eq!(patch.rev, 3);
         let journal_path = patch_journal_path(project.as_ref(), "run-journal", &patch.id);
         let journal: PatchJournal =
             serde_json::from_slice(&fs::read(&journal_path).unwrap()).unwrap();
@@ -2571,7 +3558,7 @@ mod tests {
         );
         let applied = patch_apply(project.as_ref(), "run-journal", &patch.id, &sink).unwrap();
         assert_eq!(applied.status, PatchStatus::Applied);
-        assert_eq!(applied.rev, 2);
+        assert_eq!(applied.rev, 4);
         assert!(!journal_path.exists());
         assert!(!snapshot_path.exists());
     }
@@ -2702,7 +3689,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(discarded.status, PatchStatus::Discarded);
-        assert_eq!(discarded.rev, 2);
+        assert_eq!(discarded.rev, 4);
         assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), b"before");
         assert!(!dir.path().join("new/child/created.txt").exists());
         assert!(!dir.path().join("new/child").exists());
@@ -3070,6 +4057,7 @@ mod tests {
             &sink,
         )
         .unwrap();
+        mark_patch_failed(project.as_ref(), "run-patch-protected", &patch.id);
         let manager = crate::services::runs::RunManager::default();
         let error = manager
             .run_delete(
@@ -3114,6 +4102,7 @@ mod tests {
             &sink,
         )
         .unwrap();
+        mark_patch_failed(project.as_ref(), "run-task-protected", &patch.id);
         let error = project.tasks.delete(&task.id).unwrap_err();
         assert_eq!(error.code, ServiceErrorCode::PatchConflict);
         assert!(error.message.contains(&patch.id));
@@ -3174,7 +4163,9 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.code, ServiceErrorCode::Validation, "{denied}");
             assert!(error.message.contains("operation 1"), "{denied}");
-            assert!(patch_list(project.as_ref(), &run_id).unwrap().is_empty());
+            let patches = patch_list(project.as_ref(), &run_id).unwrap();
+            assert_eq!(patches.len(), 1);
+            assert_eq!(patches[0].status, PatchStatus::Running);
         }
     }
 
@@ -3219,7 +4210,7 @@ mod tests {
         );
         assert_eq!(
             patch_list(project.as_ref(), "run-overlap").unwrap().len(),
-            1
+            2
         );
         assert_eq!(
             patch_get(project.as_ref(), "run-overlap", &first.id)

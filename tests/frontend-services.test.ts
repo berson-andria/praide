@@ -88,6 +88,7 @@ const patchRecord = (id: string, overrides: Partial<Patch> = {}): Patch => ({
   id,
   runId: 'run-1',
   taskId: 'task-1',
+  rev: 1,
   title: id,
   status: 'pending',
   createdAt: 1,
@@ -553,7 +554,7 @@ function patchServiceHarness(api: Partial<WorkApiService>) {
   return { store, service, errors };
 }
 
-test('patch store upserts status transitions and clears with patch cache for a new workspace', async () => {
+test('patch store applies revisions, status transitions, and stale refreshes', async () => {
   let fetches = 0;
   const { store, service } = patchServiceHarness({
     patchGet: async (_runId: string, patchId: string) => {
@@ -562,13 +563,39 @@ test('patch store upserts status transitions and clears with patch cache for a n
     },
   });
   await service.load('run-1', 'cache-me');
-  store.upsert(patchSummary('p-1', { createdAt: 2 }));
-  store.upsert(patchSummary('p-1', { createdAt: 1, title: 'stale' }));
-  assert.equal(store.summary('run-1', 'p-1')?.title, 'p-1');
 
-  store.upsert(patchSummary('p-1', { createdAt: 2, status: 'applied', appliedAt: 3 }));
-  store.upsert(patchSummary('p-1', { createdAt: 2, status: 'pending' }));
-  assert.equal(store.summary('run-1', 'p-1')?.status, 'applied');
+  store.upsert(patchSummary('p-1', { rev: 1, status: 'running', createdAt: 2 }));
+  store.upsert(patchSummary('p-1', { rev: 2, status: 'pending', createdAt: 1 }));
+  assert.equal(store.summary('run-1', 'p-1')?.status, 'pending');
+
+  store.upsert(patchSummary('p-1', { rev: 1, status: 'running', title: 'lower' }));
+  store.upsert(patchSummary('p-1', { rev: 2, status: 'failed', title: 'equal' }));
+  assert.equal(store.summary('run-1', 'p-1')?.title, 'p-1');
+  assert.equal(store.summary('run-1', 'p-1')?.status, 'pending');
+
+  store.upsert(patchSummary('p-1', { rev: 3, status: 'failed', title: 'failed' }));
+  assert.equal(store.summary('run-1', 'p-1')?.status, 'failed');
+
+  store.upsert(patchSummary('p-2', { rev: 1, status: 'running' }));
+  store.upsert(patchSummary('p-2', { rev: 2, status: 'pending' }));
+  assert.equal(store.summary('run-1', 'p-2')?.status, 'pending');
+  store.upsert(patchSummary('p-2', { rev: 3, status: 'applied', appliedAt: 3 }));
+  assert.equal(store.summary('run-1', 'p-2')?.status, 'applied');
+
+  store.upsert(patchSummary('p-3', { rev: 1, status: 'pending' }));
+  store.upsert(patchSummary('p-3', { rev: 2, status: 'discarded' }));
+  assert.equal(store.summary('run-1', 'p-3')?.status, 'discarded');
+
+  const legacy = { ...patchSummary('legacy', { status: 'pending' }), rev: undefined } as unknown as PatchSummary;
+  store.upsert(legacy);
+  assert.equal(store.summary('run-1', 'legacy')?.rev, 1);
+
+  const staleRefresh = patchServiceHarness({
+    patchList: async () => [patchSummary('p-4', { rev: 3, status: 'discarded' })],
+  });
+  staleRefresh.store.upsert(patchSummary('p-4', { rev: 4, status: 'applied' }));
+  await staleRefresh.store.refresh();
+  assert.equal(staleRefresh.store.summary('run-1', 'p-4')?.rev, 4);
 
   service.clear();
   assert.deepEqual(store.all(), []);
@@ -619,7 +646,7 @@ test('patch load evicts the oldest cache entry and refetches when summary status
   await service.load('run-1', 'p-0');
   assert.equal(fetches, 22);
 
-  store.upsert(patchSummary('p-0', { status: 'applied', appliedAt: 10 }));
+  store.upsert(patchSummary('p-0', { rev: 2, status: 'applied', appliedAt: 10 }));
   await service.load('run-1', 'p-0');
   assert.equal(fetches, 23);
 });
@@ -650,7 +677,10 @@ test('patch apply returns applied, plain-text conflict, and handled errors; refr
   });
   assert.equal(listCalls, 1);
   mode = 'error';
-  assert.equal(await service.apply('run-1', 'p-1'), undefined);
+  assert.deepEqual(await service.apply('run-1', 'p-1'), {
+    kind: 'error',
+    message: 'disk error',
+  });
   assert.deepEqual(errors, ['disk error']);
 });
 

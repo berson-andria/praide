@@ -45,7 +45,7 @@ export interface WorkflowStatus {
   activeVia: 'project' | 'chosen' | 'fallback' | null;
 }
 
-export type PatchStatus = 'pending' | 'applied' | 'discarded';
+export type PatchStatus = 'running' | 'pending' | 'applied' | 'discarded' | 'failed';
 
 export interface PatchSummary {
   id: string;

@@ -21,25 +21,13 @@ export class PatchStore {
   }
 
   upsert(patch: PatchSummary): void {
-    const key = patchKey(patch.runId, patch.id);
+    const incoming = { ...patch, rev: patch.rev ?? 1 };
+    const key = patchKey(incoming.runId, incoming.id);
     this._records.update((records) => {
       const current = records[key];
-      if (current) {
-        if (patch.createdAt < current.createdAt) return records;
-        if (
-          patch.createdAt === current.createdAt
-          && current.status !== 'pending'
-          && patch.status !== current.status
-        ) return records;
-        if (
-          patch.createdAt === current.createdAt
-          && current.status === 'pending'
-          && patch.status === 'pending'
-        ) {
-          return { ...records, [key]: patch };
-        }
-      }
-      return { ...records, [key]: patch };
+      if (!current) return { ...records, [key]: incoming };
+      if (incoming.rev <= (current.rev ?? 1)) return records;
+      return { ...records, [key]: incoming };
     });
   }
 

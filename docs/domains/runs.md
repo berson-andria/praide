@@ -41,7 +41,14 @@ returns `NotFound`; malformed ids return `Validation`.
 `[A-Za-z0-9-]{1,64}`.
 `run_delete` removes the run directory and its task-history reference; it
 returns `RunActive` while a workflow is starting or active, and emits
-`run:deleted` after removing the run.
+`run:deleted` after removing the run. A journal blocks deletion regardless of
+the patch's status, until the patch is kept or discarded.
+
+Each successful run start creates patch 1 with status `running`, attempt 1,
+and task input before the child is spawned. Its `input.text` is empty: the task
+is represented by `taskSnapshot`, with `taskHash` identifying that version.
+Spawn failure marks the patch `failed`; every new `run_start` creates a new run
+and its own first patch.
 
 ### Run record
 
@@ -57,11 +64,12 @@ loading does not migrate or rewrite them.
 An optional `conversationSummary` contains opaque `text`, `upToPatch` (the
 numbered patch index), and `updatedAt`. Its text is limited to 100,000 UTF-8
 bytes by `validate_record_text`; an over-cap value returns `Validation` rather
-than being truncated. The pure `task_hash` helper hashes the task title,
+than being truncated. The `task_hash` helper hashes the task title,
 description, acceptance criteria, anchors, linked-note ids, and subtasks in task order.
 Each subtask contributes its `id`, `title`, and `description`; subtask and task
 statuses and all timestamps are excluded. Anchors and ids are sorted into
-stable order. It is not used by `run_start`.
+stable order. `run_start` uses the helper to set `taskHash` on the initial task
+patch; the host does not serialize the task into `input.text`.
 
 Each scope is a `workflows/` directory with one entry point, exactly
 `main.py` directly inside it. The scopes are `.praide/workflows` in the project,
@@ -358,7 +366,10 @@ may start; completed subtasks cannot be restarted. Each run stores up to 200
 steps. `step.finish` must match the open step; its outcome is `needs_review`
 or `failed` (scripts cannot complete subtasks), `summary` is limited to 2000
 characters, and `reason` to 500. Both methods update the subtask through the
-task service and emit one `task:updated` event plus a `run:step` event.
+task service and emit one `task:updated` event plus a `run:step` event. They
+also record `PatchStep` entries inside the run's current patch; `patch.propose`
+adds each touched path and its first-touch operation to the open step. The
+host continues writing `RunRecord.steps` as before.
 
 For example, the request and response for a task read are each one line:
 
@@ -463,7 +474,11 @@ it is still `running`; a status changed by the user during execution is not
 overwritten. `needs_review` is applied as the script actor and `failed` as the
 system actor. Before finalizing the task, any subtask still `running` is changed
 to `failed` as the system actor, and an open step is closed as `failed` with
-reason `step not finished`. The application kills the active child on shutdown.
+reason `step not finished`; the matching `PatchStep` closes with the same
+reason. The patch follows the recorded run outcome: `needs_review` yields
+`pending` when it has files and `applied` otherwise; failure yields `failed`.
+Status changes increment patch `rev` and emit `patch:updated`. The application
+kills the active child on shutdown.
 
 ### Recovery
 
@@ -474,8 +489,10 @@ skipping `runs/proposals/`, taskless runs, active runs, and unreadable/corrupt
 `run.json` files. Each unfinished `.praide/runs/*/run.json`
 record is ended as `failed` with reason `interrupted (app closed during run)`;
 open steps are closed as `failed` with reason `interrupted`. Malformed run
-records are skipped and logged; recovery errors do not prevent the project
-from opening. Run finalization retries a task status update once after
+records are skipped and logged. A still-running patch is marked `failed` with
+reason `interrupted (app closed during run)`, and its open `PatchStep` closes
+with reason `interrupted`. Recovery errors do not prevent the project from
+opening. Run finalization retries a task status update once after
 `StaleRev`, and only if a re-read shows the task is still `running`.
 
 ### Angular services

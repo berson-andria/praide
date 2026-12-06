@@ -178,6 +178,7 @@ pub struct RpcContext {
     pub version_mismatch: Arc<AtomicBool>,
     pub trace_path: PathBuf,
     pub models: Arc<ModelBroker>,
+    pub proposed_edit_count: Mutex<usize>,
 }
 
 #[derive(Deserialize)]
@@ -217,7 +218,10 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
         "patch.propose" => serde_json::from_value::<PatchProposeParams>(request.params.clone())
             .map_err(|error| invalid_params(error.to_string()))
             .and_then(|params| {
-                let patch = files::propose(
+                let mut edit_count = ctx.proposed_edit_count.lock().map_err(|error| {
+                    domain_error(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
+                })?;
+                let patch = files::propose_with_edit_count(
                     &ctx.project,
                     &ctx.run_id,
                     &ctx.task_id,
@@ -226,6 +230,7 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
                     &params.title,
                     params.summary,
                     ctx.sink.as_ref(),
+                    &mut edit_count,
                 )
                 .map_err(domain_error)?;
                 Ok(json!({
@@ -568,6 +573,14 @@ fn start_step(ctx: &RpcContext, subtask_id: String) -> Result<Value, Value> {
     super::write_run_record(&ctx.run_directory, &record).map_err(|error| {
         domain_error(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
     })?;
+    files::start_patch_step(
+        &ctx.project,
+        &ctx.run_id,
+        &subtask_id,
+        now_ms(),
+        ctx.sink.as_ref(),
+    )
+    .map_err(domain_error)?;
     ctx.sink.emit(ChangeEvent::RunStep {
         run_id: ctx.run_id.clone(),
         task_id: ctx.task_id.clone(),
@@ -615,6 +628,21 @@ fn finish_step(
     super::write_run_record(&ctx.run_directory, &record).map_err(|error| {
         domain_error(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
     })?;
+    files::finish_patch_step(
+        &ctx.project,
+        &ctx.run_id,
+        &subtask_id,
+        if outcome == TaskStatus::NeedsReview {
+            RunOutcome::NeedsReview
+        } else {
+            RunOutcome::Failed
+        },
+        summary.clone(),
+        reason.clone(),
+        now_ms(),
+        ctx.sink.as_ref(),
+    )
+    .map_err(domain_error)?;
     ctx.sink.emit(ChangeEvent::RunStep {
         run_id: ctx.run_id.clone(),
         task_id: ctx.task_id.clone(),
@@ -1032,7 +1060,17 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 run_directory.clone(),
             )),
+            proposed_edit_count: Mutex::new(0),
         };
+        let mut task = TaskItem::new("test task");
+        task.id = "task-id".into();
+        files::create_running_patch(
+            &context.project,
+            &context.run_id,
+            &task,
+            context.sink.as_ref(),
+        )
+        .unwrap();
         (directory, context, sink)
     }
 
@@ -1500,6 +1538,19 @@ mod tests {
             TaskStatus::Running
         );
         assert_eq!(ctx.record.lock().unwrap().steps.len(), 1);
+        assert!(dispatch(
+            &ctx,
+            request(
+                30,
+                "patch.propose",
+                json!({
+                    "title":"step output",
+                    "edits":[{"op":"write","path":"step.txt","content":"step"}]
+                })
+            )
+        )["result"]["patchId"]
+            .as_str()
+            .is_some());
 
         for id in ["unknown", foreign.id.as_str()] {
             let response = dispatch(&ctx, request(2, "step.start", json!({"subtaskId":id})));
@@ -1572,6 +1623,21 @@ mod tests {
         assert_eq!(persisted.steps[0].outcome, Some(RunOutcome::NeedsReview));
         assert_eq!(persisted.steps[0].summary.as_deref(), Some("ok"));
         assert!(persisted.steps[0].ended_at.is_some());
+        let patch_summary = files::patch_list(&ctx.project, &ctx.run_id)
+            .unwrap()
+            .remove(0);
+        let patch = files::patch_get(&ctx.project, &ctx.run_id, &patch_summary.id).unwrap();
+        assert_eq!(patch.steps[0].subtask_id, first.id);
+        assert!(patch.steps[0].finished_at.is_some());
+        assert_eq!(
+            patch.steps[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.summary.as_deref()),
+            Some("ok")
+        );
+        assert_eq!(patch.steps[0].files.len(), 1);
+        assert_eq!(patch.steps[0].files[0].path, "step.txt");
         assert_eq!(
             ctx.project
                 .tasks
@@ -1905,6 +1971,7 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 project.root.join(".praide/runs/integration-run"),
             )),
+            proposed_edit_count: Mutex::new(0),
         };
         let mut line = String::new();
         loop {
@@ -2023,6 +2090,7 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 run_directory.clone(),
             )),
+            proposed_edit_count: Mutex::new(0),
         };
         let mut line = String::new();
         loop {
@@ -2124,6 +2192,7 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 retry_dir.clone(),
             )),
+            proposed_edit_count: Mutex::new(0),
         };
         let result =
             dispatch(&retry_context, request(20, "run.context", json!({})))["result"].clone();
@@ -2457,6 +2526,7 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 run_directory.clone(),
             )),
+            proposed_edit_count: Mutex::new(0),
         };
         let mut line = String::new();
         loop {

@@ -16,8 +16,11 @@ record uses camelCase and contains `id`, `runId`, `taskId`, `rev`,
 and `finishedAt`, `title`, optional `summary`, `status`, `createdAt`, optional
 `appliedAt`, `files`, and default-empty `steps`. `input` contains `kind` (`task` or `feedback`),
 `text`, `taskRev`, `taskHash`, and optional/default-empty `attachments`
-entries containing a project-relative `path`. Input objects reject unknown
-fields; attachment paths are not checked in this slice. `result` contains
+entries containing a project-relative `path`. For task input, `text` is empty;
+task content remains in `RunRecord.taskSnapshot`, identified by `taskHash`.
+Feedback input stores the user's text verbatim, which may be empty when only
+attachments are supplied. Input objects reject unknown fields; attachment
+paths are not checked in this slice. `result` contains
 `outcome` (`needs_review` or `failed`) and optional `summary` and `reason`.
 Each step contains `subtaskId`, `startedAt`, optional `finishedAt` and
 `thinking`, optional `result` with the same outcome, summary, and reason shape,
@@ -31,15 +34,17 @@ Status serializes lowercase and is `running`, `pending`, `applied`,
 `discarded`, or `failed`. Legacy records without `rev` load with revision 1,
 and `"written"` records are read as `pending`. Missing legacy `attempt`
 defaults to 1; missing `title` and `files` default to empty values. The existing
-`patch.propose` write path still supplies a title and file entries. The
+`run_start` record begins with an empty title and no files; the first
+`patch.propose` supplies the title and summary. The
 numbered filename `<n>.json` is the patch index; it is separate from the patch
 UUID and there is no second index. Journals use `schemaVersion` 1; journals
 written before that field was added are interpreted as version 1.
 Each file entry contains `path`, `op` (`create` or `modify`), optional
 `baseSha256`, optional `before`, and `after`.
 
-Patches are capped at 20 per run, 50 edits, 20 distinct files, and 1 MB of resulting
-after-text.
+Patches are capped at 20 per run, 50 edits, 20 distinct files, and 1 MiB of
+resulting text per `patch.propose` call. A patch allows four calls in total:
+200 edits, 80 distinct files, and 4 MiB of net resulting text.
 
 ## 3. Rust
 
@@ -47,31 +52,35 @@ after-text.
 
 #### RPC
 
-`patch.propose` accepts `title`, optional `summary`, and edits. Replace edits
+`run_start` creates patch 1 with status `running`, task input, and attempt 1
+before spawning the workflow. Spawn failures mark it `failed`. `patch.propose`
+accepts `title`, optional `summary`, and edits, and merges each call into the
+run's current patch rather than creating another record. The first call sets
+the title and summary. Replace edits
 require an existing file or a file created earlier in the same patch, a
 non-empty search string, and exactly one match in the evolving text. Multiple
 replace edits on one file are applied in order. A write followed by replace on
 the same new path is valid and the replace searches the staged write content.
-Write edits replace a whole file; a missing file is `create`, an existing file
-is `modify` with `baseSha256` and `before`.
+Write edits replace a whole file. A path's first touch determines its net
+`op`, `before`, and `baseSha256`; later touches use the current resulting hash
+as their base and replace only `after`. A path first created remains a create.
 
-Before saving a new record, `patch.propose` rejects paths touched by another
-pending patch in the same run, then preflights every operation. Modify entries
-must match `baseSha256`; create entries may target an absent file or an empty
-file, but non-empty files and directories conflict. Missing parent directories
-for created files count as implicit directory creation. Paths are confined to
-the project and use the same secret deny list as `files.read`.
+Before each write, `patch.propose` rejects paths touched by a different
+pending patch in the same run, then preflights every operation against the
+current workspace state. Modify entries must match the current resulting hash;
+create entries may target an absent file or an empty file, but non-empty files
+and directories conflict. Missing parent directories for created files count
+as implicit directory creation. Paths are confined to the project and use the
+same secret deny list as `files.read`.
 
-After preflight, `write_patch_files` atomically writes snapshots for existing
-edited files, then atomically writes a journal under
-`.praide/runs/<runId>/patches/`. The journal records directories in creation
-order, created files, overwritten empty files, hashes for resulting files, and
-original hashes plus snapshots for edited files. The service then creates
-directories and writes workspace targets in place with `fs::write`; after that
-succeeds, it atomically stores the patch record. The order is preflight,
-snapshots and journal, directories, workspace files, then patch record.
-([files.rs](../../src-tauri/src/services/runs/files.rs):1550-1638,
-[files.rs](../../src-tauri/src/services/runs/files.rs):704-709)
+After preflight, snapshots are written only for first-touched existing files.
+The journal is atomically replaced with the original snapshots and latest
+resulting hashes, preserving created directories in creation order without
+duplicates. The service then creates directories and writes workspace targets
+in place with `fs::write`; after that succeeds, it atomically stores the
+updated patch record. Each call follows: preflight, snapshots and journal,
+directories, workspace files, then patch record.
+([files.rs](../../src-tauri/src/services/runs/files.rs))
 
 The journal, snapshots, and patch record remain atomic because they are
 recovery metadata under `.praide/runs/<runId>/patches/`, not workspace files.
@@ -88,44 +97,43 @@ modified files then miss their live update ([watcher.rs](../../src-tauri/src/ser
 [workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):67-80).
 
 The cost is that a crash during an in-place write can leave a partly written
-target. The journal records paths and resulting hashes; snapshots let Discard
-restore edited existing files, but there are no snapshots for created files.
-Discard removes created files from the journal and restores edited files from
-snapshots. The revert path still uses `atomic_write_file` to restore edited
-files and overwritten empty files; it removes created files
-([files.rs](../../src-tauri/src/services/runs/files.rs):1239-1298). A mid-write
-I/O error leaves the journal and any file effects already made in place, stores
-no patch record, and returns an `Io` error. Rollback is not implemented.
+target. If a later call's journal is ahead of its workspace write, Discard
+without force reports the path as a `PatchConflict`; force restores the
+first-touch original state. Snapshots let Discard restore edited existing
+files, but there are no snapshots for created files. Discard removes created
+files and restores edits and overwritten empty files. A mid-write I/O error
+leaves the journal, the previous patch record, and file effects already made
+in place, then returns `Io`.
 
-`pending` means the patch has been written to the workspace and awaits Keep or
-Discard; nothing is permanent until Keep. `patch_apply` (Keep) requires a
-pending patch with a readable, valid journal. It marks the patch `applied`,
-bumps `rev`, sets `appliedAt`, removes the journal and snapshots, and emits
-`patch:updated`; it does not write workspace files. A missing, unreadable, or
-invalid journal returns `Corrupt` without changing the patch.
+Final status follows the host run outcome: `needs_review` yields `pending`
+when the patch has files and `applied` otherwise; failure yields `failed`.
+Status changes increment `rev` and emit `patch:updated`. `patch_apply` (Keep)
+accepts `pending` patches and `failed` patches with a valid journal; it marks
+the patch `applied`, sets `appliedAt`, and removes the journal and snapshots.
+For a failed patch, `result.outcome` remains `failed`. A missing, unreadable,
+or invalid journal returns `Corrupt` without changing the patch.
 
-`patch_discard(runId, patchId, force=false)` accepts only `pending` patches.
-Without a journal it retains the legacy status-only discard behavior. With a
-journal, it verifies `schemaVersion` and snapshots, then preflights every
-written path against its recorded hash. Missing or changed files return
-`PatchConflict` listing the paths, without changing anything; a created file
-already removed by the user is skipped. `force=true` bypasses hash conflicts
-and reverts anyway.
+`patch_discard(runId, patchId, force=false)` accepts `pending` patches and
+`failed` patches with a journal. A pending legacy patch without a journal
+retains status-only discard behavior; a failed patch without a journal cannot
+be kept or discarded. With a journal, it verifies `schemaVersion` and
+snapshots, then preflights every written path against its recorded hash.
+Missing or changed files return `PatchConflict` listing the paths without
+changing anything; a created file already removed by the user is skipped.
+`force=true` bypasses hash conflicts and reverts anyway.
 
 Revert restores edited files from snapshots, restores overwritten empty files,
 removes created files, then removes created directories in reverse order when
 empty. Non-empty directories are left in place and reported in the host log.
 Already-restored files and already-removed created files are no-ops, so a retry
 can resume after a partial revert. If a revert step fails, the service returns
-`Io` naming what was already reverted, leaves the patch pending, and retains
-the journal. After a successful revert, it marks the patch `discarded`, bumps
+`Io` naming what was already reverted, leaves the status unchanged, and
+retains the journal. After a successful revert, it marks the patch `discarded`, bumps
 `rev`, emits `patch:updated`, and deletes the journal and snapshots.
 
-Run deletion and task deletion refuse to remove any run containing a pending
-patch with a journal. They return `PatchConflict` and name the blocking
-patches. Keep or Discard removes that guard. Pending legacy records without a
-journal remain discardable, but Keep returns `Corrupt`; they do not need to be
-deleted.
+Run deletion and task deletion refuse to remove any run containing a patch
+journal, regardless of patch status. They return `PatchConflict` and name the
+blocking patches. Keep or Discard removes that guard.
 
 #### Secret deny list
 
@@ -141,15 +149,16 @@ keys from script reads and patch proposals.
 |---|---|---|
 | `patch_list` | `runId?` | patch summaries newest first, without file texts |
 | `patch_get` | `runId`, `patchId` | full patch record |
-| `patch_discard` | `runId`, `patchId`, `force?` | revert and discard a pending patch; `force` defaults to false |
-| `patch_apply` | `runId`, `patchId` | Keep a pending patch that was written by `patch.propose` |
+| `patch_discard` | `runId`, `patchId`, `force?` | revert and discard a pending or journaled failed patch; `force` defaults to false |
+| `patch_apply` | `runId`, `patchId` | Keep a pending patch or a failed patch with a valid journal |
 
 Run and patch ids must match `[A-Za-z0-9-]{1,64}`.
 
 ### Events
 
 `patch:created` and `patch:updated` carry patch summaries only: no file text
-or search/replace content.
+or search/replace content. Every status change increments the patch `rev` and
+emits `patch:updated` with the new revision.
 
 ## 4. Angular
 
@@ -160,7 +169,10 @@ or search/replace content.
 ### Store signals
 
 `PatchStore` caches summaries by `runId/patchId`, merges refresh results and
-events by `createdAt` and status, and clears when the workspace changes.
+events only when an incoming summary has a higher `rev` than the cached
+summary. Equal or lower revisions are ignored; legacy summaries without `rev`
+load as revision 1. Refresh and event updates use the same per-patch rule, and
+the store clears when the workspace changes.
 
 ### Store/facade methods
 
