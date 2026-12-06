@@ -52,7 +52,6 @@ export interface PatchSummary {
   runId: string;
   taskId: string;
   rev: number;
-  subtaskId?: string;
   title: string;
   summary?: string;
   status: PatchStatus;
@@ -69,6 +68,7 @@ export interface PatchFile {
 }
 
 export interface Patch extends PatchSummary {
+  subtaskId?: string;
   files: PatchFile[];
 }
 

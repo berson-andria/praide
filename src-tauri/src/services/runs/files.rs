@@ -112,6 +112,37 @@ pub struct PatchFile {
     pub after: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchStepFile {
+    pub path: String,
+    pub op: PatchOp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchStep {
+    pub subtask_id: String,
+    pub started_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<PatchStepResult>,
+    pub files: Vec<PatchStepFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchStepResult {
+    pub outcome: crate::services::service_error::RunOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Patch {
@@ -120,8 +151,6 @@ pub struct Patch {
     pub task_id: String,
     #[serde(default = "initial_patch_rev")]
     pub rev: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtask_id: Option<String>,
     #[serde(default = "initial_patch_attempt")]
     pub attempt: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +171,8 @@ pub struct Patch {
     pub applied_at: Option<u64>,
     #[serde(default)]
     pub files: Vec<PatchFile>,
+    #[serde(default)]
+    pub steps: Vec<PatchStep>,
 }
 
 impl Patch {
@@ -151,7 +182,6 @@ impl Patch {
             run_id: self.run_id.clone(),
             task_id: self.task_id.clone(),
             rev: self.rev,
-            subtask_id: self.subtask_id.clone(),
             title: self.title.clone(),
             summary: self.summary.clone(),
             status: self.status,
@@ -159,6 +189,7 @@ impl Patch {
             applied_at: self.applied_at,
         }
     }
+
 }
 
 fn initial_patch_rev() -> u64 {
@@ -208,8 +239,6 @@ pub struct PatchSummary {
     pub run_id: String,
     pub task_id: String,
     pub rev: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtask_id: Option<String>,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -735,22 +764,11 @@ pub fn propose(
     while directory.join(format!("{n}.json")).exists() {
         n += 1;
     }
-    let task = project
-        .tasks
-        .get(task_id)
-        .map_err(|error| ServiceError::new(error.code, error.message))?;
-    let subtask_id = task
-        .sub_tasks
-        .unwrap_or_default()
-        .into_iter()
-        .find(|subtask| subtask.status == crate::types::task::TaskStatus::Running)
-        .map(|subtask| subtask.id);
     let patch = Patch {
         id: uuid::Uuid::new_v4().to_string(),
         run_id: run_id.to_string(),
         task_id: task_id.to_string(),
         rev: initial_patch_rev(),
-        subtask_id,
         attempt: initial_patch_attempt(),
         input: None,
         thinking: None,
@@ -762,6 +780,7 @@ pub fn propose(
         created_at: now_ms(),
         applied_at: None,
         files: patch_files,
+        steps: Vec::new(),
     };
     super::validate_record_text(None, Some(&patch))?;
     let path = directory.join(format!("{n}.json"));
@@ -1989,7 +2008,6 @@ mod tests {
             run_id: run_id.into(),
             task_id: task_id.into(),
             rev: 1,
-            subtask_id: None,
             attempt: 1,
             input: None,
             thinking: None,
@@ -2001,7 +2019,54 @@ mod tests {
             created_at: 1,
             applied_at: None,
             files: Vec::new(),
+            steps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn patch_steps_round_trip_with_zero_one_and_three_steps() {
+        let patch = bare_patch("run-steps", "patch", "task", "steps");
+        let empty: Patch = serde_json::from_value(serde_json::to_value(&patch).unwrap()).unwrap();
+        assert!(empty.steps.is_empty());
+
+        for count in [1_usize, 3] {
+            let mut patch = patch.clone();
+            patch.steps = (0..count)
+                .map(|index| PatchStep {
+                    subtask_id: format!("subtask-{index}"),
+                    started_at: index as u64 + 1,
+                    finished_at: (index > 0).then_some(index as u64 + 2),
+                    thinking: Some(format!("thinking-{index}")),
+                    result: Some(PatchStepResult {
+                        outcome: crate::services::service_error::RunOutcome::NeedsReview,
+                        summary: Some(format!("summary-{index}")),
+                        reason: None,
+                    }),
+                    files: vec![PatchStepFile {
+                        path: format!("file-{index}.txt"),
+                        op: PatchOp::Modify,
+                    }],
+                })
+                .collect();
+            let loaded: Patch =
+                serde_json::from_value(serde_json::to_value(&patch).unwrap()).unwrap();
+            assert_eq!(loaded.steps, patch.steps);
+        }
+    }
+
+    #[test]
+    fn legacy_patch_subtask_id_loads_with_empty_steps() {
+        let patch: Patch = serde_json::from_value(serde_json::json!({
+            "id": "patch",
+            "runId": "run",
+            "taskId": "task",
+            "subtaskId": "legacy-subtask",
+            "status": "pending",
+            "createdAt": 1
+        }))
+        .unwrap();
+        assert!(patch.steps.is_empty());
+        assert_eq!(patch.id, "patch");
     }
 
     #[test]
@@ -2357,7 +2422,6 @@ mod tests {
             run_id: "run-empty-create".into(),
             task_id,
             rev: 1,
-            subtask_id: None,
             attempt: 1,
             input: None,
             thinking: None,
@@ -2375,6 +2439,7 @@ mod tests {
                 before: None,
                 after: "written".into(),
             }],
+            steps: Vec::new(),
         };
 
         write_patch_files(project.as_ref(), "run-empty-create", &patch).unwrap();
@@ -2402,7 +2467,6 @@ mod tests {
             run_id: "run-edit-hash".into(),
             task_id,
             rev: 1,
-            subtask_id: None,
             attempt: 1,
             input: None,
             thinking: None,
@@ -2420,6 +2484,7 @@ mod tests {
                 before: Some("before".into()),
                 after: "after".into(),
             }],
+            steps: Vec::new(),
         };
         assert!(preflight_patch(project.as_ref(), &patch).is_ok());
 
@@ -2505,7 +2570,6 @@ mod tests {
             run_id: "run-legacy".into(),
             task_id,
             rev: 1,
-            subtask_id: None,
             attempt: 1,
             input: None,
             thinking: None,
@@ -2523,6 +2587,7 @@ mod tests {
                 before: None,
                 after: "legacy".into(),
             }],
+            steps: Vec::new(),
         };
         let record_path = patch_directory(project.as_ref(), "run-legacy").join("1.json");
         fs::create_dir_all(record_path.parent().unwrap()).unwrap();
@@ -3225,7 +3290,6 @@ mod tests {
             run_id: "run-create-conflict".into(),
             task_id: task_id.clone(),
             rev: 1,
-            subtask_id: None,
             attempt: 1,
             input: None,
             thinking: None,
@@ -3243,6 +3307,7 @@ mod tests {
                 before: None,
                 after: "proposed".into(),
             }],
+            steps: Vec::new(),
         };
         fs::write(dir.path().join("meanwhile.txt"), "created meanwhile").unwrap();
         let error = preflight_patch(project.as_ref(), &patch).unwrap_err();
@@ -3280,7 +3345,6 @@ mod tests {
             run_id: "run-rollback".into(),
             task_id,
             rev: 1,
-            subtask_id: None,
             attempt: 1,
             input: None,
             thinking: None,
@@ -3307,6 +3371,7 @@ mod tests {
                     after: "child".into(),
                 },
             ],
+            steps: Vec::new(),
         };
         let error = write_patch_files(project.as_ref(), "run-rollback", &patch).unwrap_err();
         assert_eq!(error.code, ServiceErrorCode::PatchConflict);

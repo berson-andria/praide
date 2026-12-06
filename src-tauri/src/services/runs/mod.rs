@@ -51,6 +51,17 @@ pub struct TaskSnapshot {
     pub anchors: Vec<crate::types::task::FileAnchor>,
     #[serde(default)]
     pub linked_note_ids: Vec<String>,
+    #[serde(default)]
+    pub sub_tasks: Vec<TaskSnapshotSubTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSnapshotSubTask {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl From<&crate::types::task::TaskItem> for TaskSnapshot {
@@ -63,6 +74,17 @@ impl From<&crate::types::task::TaskItem> for TaskSnapshot {
             acceptance_criteria: task.acceptance_criteria.clone(),
             anchors: task.anchors.clone().unwrap_or_default(),
             linked_note_ids: task.linked_note_ids.clone().unwrap_or_default(),
+            sub_tasks: task
+                .sub_tasks
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|subtask| TaskSnapshotSubTask {
+                    id: subtask.id.clone(),
+                    title: subtask.title.clone(),
+                    description: subtask.description.clone(),
+                })
+                .collect(),
         }
     }
 }
@@ -108,6 +130,15 @@ struct TaskHashPayload<'a> {
     acceptance_criteria: Option<&'a str>,
     anchors: Vec<&'a crate::types::task::FileAnchor>,
     linked_note_ids: Vec<&'a str>,
+    sub_tasks: Vec<TaskHashSubTask<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskHashSubTask<'a> {
+    id: &'a str,
+    title: &'a str,
+    description: Option<&'a str>,
 }
 
 #[allow(dead_code)]
@@ -133,6 +164,17 @@ pub fn task_hash(task: &crate::types::task::TaskItem) -> Result<String, serde_js
         acceptance_criteria: task.acceptance_criteria.as_deref(),
         anchors,
         linked_note_ids,
+        sub_tasks: task
+            .sub_tasks
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|subtask| TaskHashSubTask {
+                id: &subtask.id,
+                title: &subtask.title,
+                description: subtask.description.as_deref(),
+            })
+            .collect(),
     };
     Ok(format!(
         "{:x}",
@@ -189,6 +231,27 @@ pub fn validate_record_text(
             return Err(ServiceError::validation(
                 "Patch result summary exceeds 1,000,000 bytes",
             ));
+        }
+        for step in &patch.steps {
+            if step
+                .thinking
+                .as_ref()
+                .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
+            {
+                return Err(ServiceError::validation(
+                    "Patch step thinking exceeds 1,000,000 bytes",
+                ));
+            }
+            if step
+                .result
+                .as_ref()
+                .and_then(|result| result.summary.as_ref())
+                .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
+            {
+                return Err(ServiceError::validation(
+                    "Patch step result summary exceeds 1,000,000 bytes",
+                ));
+            }
         }
     }
     Ok(())
@@ -260,13 +323,45 @@ mod conversation_record_tests {
         changed_link.linked_note_ids.as_mut().unwrap()[0].push('!');
         assert_ne!(original, task_hash(&changed_link).unwrap());
 
-        let mut changed_state = task;
+        let mut with_subtask = task.clone();
+        with_subtask.sub_tasks = Some(vec![SubTask::new("step")]);
+        let with_subtask_hash = task_hash(&with_subtask).unwrap();
+        assert_ne!(original, with_subtask_hash);
+
+        let mut changed_state = with_subtask.clone();
         changed_state.rev += 1;
         changed_state.status = TaskStatus::Running;
-        let mut subtask = SubTask::new("step");
-        subtask.status = TaskStatus::Failed;
-        changed_state.sub_tasks = Some(vec![subtask]);
-        assert_eq!(original, task_hash(&changed_state).unwrap());
+        changed_state.sub_tasks.as_mut().unwrap()[0].status = TaskStatus::Failed;
+        changed_state.sub_tasks.as_mut().unwrap()[0].updated_at = Some(42);
+        assert_eq!(with_subtask_hash, task_hash(&changed_state).unwrap());
+
+        let mut removed = with_subtask.clone();
+        removed.sub_tasks = None;
+        assert_ne!(with_subtask_hash, task_hash(&removed).unwrap());
+
+        let mut reordered = with_subtask.clone();
+        reordered
+            .sub_tasks
+            .as_mut()
+            .unwrap()
+            .push(SubTask::new("second"));
+        let reordered_hash = task_hash(&reordered).unwrap();
+        reordered.sub_tasks.as_mut().unwrap().reverse();
+        assert_ne!(reordered_hash, task_hash(&reordered).unwrap());
+
+        let mut changed_subtask_title = with_subtask.clone();
+        changed_subtask_title.sub_tasks.as_mut().unwrap()[0]
+            .title
+            .push('!');
+        assert_ne!(with_subtask_hash, task_hash(&changed_subtask_title).unwrap());
+
+        let mut changed_subtask_description = with_subtask;
+        changed_subtask_description.sub_tasks.as_mut().unwrap()[0].description =
+            Some("description".into());
+        assert_ne!(
+            with_subtask_hash,
+            task_hash(&changed_subtask_description).unwrap()
+        );
     }
 
     #[test]
@@ -312,6 +407,32 @@ mod conversation_record_tests {
         .unwrap();
 
         patch.thinking = Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1));
+        assert_eq!(
+            validate_record_text(None, Some(&patch)).unwrap_err().code,
+            ServiceErrorCode::Validation
+        );
+
+        patch.thinking = None;
+        patch.steps = vec![files::PatchStep {
+            subtask_id: "subtask".into(),
+            started_at: 1,
+            finished_at: None,
+            thinking: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1)),
+            result: None,
+            files: Vec::new(),
+        }];
+        assert_eq!(
+            validate_record_text(None, Some(&patch)).unwrap_err().code,
+            ServiceErrorCode::Validation
+        );
+
+        patch.steps[0].thinking = Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES));
+        assert!(validate_record_text(None, Some(&patch)).is_ok());
+        patch.steps[0].result = Some(files::PatchStepResult {
+            outcome: RunOutcome::NeedsReview,
+            summary: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1)),
+            reason: None,
+        });
         assert_eq!(
             validate_record_text(None, Some(&patch)).unwrap_err().code,
             ServiceErrorCode::Validation
@@ -2372,7 +2493,8 @@ mod tests {
                     "rev": 0,
                     "title": "",
                     "anchors": [],
-                    "linkedNoteIds": []
+                    "linkedNoteIds": [],
+                    "subTasks": []
                 }
             })
         );

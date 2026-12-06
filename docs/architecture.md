@@ -125,6 +125,12 @@ response needs either a failure to retry or a changed input.
   widens what is allowed. Separate toggles: auto-run, auto-retry (capped),
   auto-keep, auto-accept proposals, auto-complete. Feedback records its
   source: user or automation.
+  - A response is one patch. Steps live inside it: step.start appends a
+  PatchStep (subtask id, thinking, result, paths touched). Thinking goes to
+  the open step, otherwise to the patch. patch.propose merges into the
+  patch's net journal and records the touched path on the open step. Keep
+  and discard stay whole-patch. A workflow that uses steps only as hints has
+  no steps. patch.subtaskId is removed; the step list replaces it.
 
 Open: status of a patch that wrote no files; caps on log, trace, calls and
 patch count per conversation; fate of `task.runs`.

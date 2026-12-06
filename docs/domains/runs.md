@@ -48,7 +48,9 @@ returns `RunActive` while a workflow is starting or active, and emits
 `run.json` is camelCase JSON and has no version field. In addition to its
 existing run metadata and `steps`, it now stores a `taskSnapshot` containing
 `taskId`, `rev`, `title`, optional `description` and `acceptanceCriteria`,
-`anchors`, and `linkedNoteIds`. The host fills this snapshot from the task
+`anchors`, `linkedNoteIds`, and default-empty `subTasks`. Each snapshot
+subtask contains only `id`, `title`, and optional `description`; status and
+timestamps are excluded. The host fills this snapshot from the task
 already loaded by `run_start`. Older files load with an empty default snapshot;
 loading does not migrate or rewrite them.
 
@@ -56,8 +58,10 @@ An optional `conversationSummary` contains opaque `text`, `upToPatch` (the
 numbered patch index), and `updatedAt`. Its text is limited to 100,000 UTF-8
 bytes by `validate_record_text`; an over-cap value returns `Validation` rather
 than being truncated. The pure `task_hash` helper hashes the task title,
-description, acceptance criteria, anchors, and linked-note ids with anchors
-and ids sorted into stable order. It is not used by `run_start`.
+description, acceptance criteria, anchors, linked-note ids, and subtasks in task order.
+Each subtask contributes its `id`, `title`, and `description`; subtask and task
+statuses and all timestamps are excluded. Anchors and ids are sorted into
+stable order. It is not used by `run_start`.
 
 Each scope is a `workflows/` directory with one entry point, exactly
 `main.py` directly inside it. The scopes are `.praide/workflows` in the project,
