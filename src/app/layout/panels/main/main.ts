@@ -35,7 +35,7 @@ import { LayoutService, Toolkit } from '../../../core/services/layout.service';
 import { GitService } from '../../../feature/git/services/git.service';
 import { statusStyle } from '../../../feature/git/ui/git-ui';
 import { getFileNameFromPath } from '../../../shared/utils/node.utils';
-import { TaskView } from '../../../feature/tasks/task-view/task-view';
+import { TaskView } from '../../../feature/tasks/temp/task-view';
 import { Chat } from '../../../feature/chat/chat';
 
 /** What the tab strip draws: a file, diff, task, review, note, or chat tab. */
