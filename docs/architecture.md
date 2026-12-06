@@ -102,10 +102,12 @@ response needs either a failure to retry or a changed input.
 - The system never classifies why a result was wrong. The user chooses:
   send feedback (input right, output wrong), retry (execution failed; replaces
   only a failed patch), or edit the task (input changed).
-- Edit with an existing run offers cancel / save only / save and reset / save
-  and rerun. Save only leaves the run untouched. Reset and rerun delete the
-  run and refuse while a patch is undecided. Editing is refused while a run is
-  running.
+- Editing a task with an existing run offers cancel / save only / save and
+  reset status / save and rerun. The run is kept: the next patch is appended
+  with kind "task" and the new taskHash, so the workflow sees the conversation
+  and the changed task. A run is deleted only by the user. A new patch is
+  refused while the previous one is pending. Editing task content is refused
+  while a run is running.
 - "Output is from an earlier version" compares a hash of the task's input
   fields (`taskHash`) with the patch's, never `rev`, which changes on every
   status and step update.
@@ -132,8 +134,8 @@ response needs either a failure to retry or a changed input.
   and discard stay whole-patch. A workflow that uses steps only as hints has
   no steps. patch.subtaskId is removed; the step list replaces it.
 
-Open: status of a patch that wrote no files; caps on log, trace, calls and
-patch count per conversation; fate of `task.runs`.
+Open: caps on log, trace, calls and patch count per conversation; fate of
+task.runs. Decided: a patch that wrote no files finishes as applied.
 
 ## Output logs
 

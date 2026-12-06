@@ -15,7 +15,7 @@ The Tauri commands are:
 
 | Command | Arguments | Result |
 |---|---|---|
-| `run_start` | `taskId`, `expectedRev` | run record |
+| `run_start` | `taskId`, `expectedRev`, optional `feedback: { text?, attachments?: [{ path }] }` | run record |
 | `run_cancel` | — | `null` |
 | `run_get` | optional `runId` | with an id, that run record; without one, active run record, last run record, or `null` |
 | `run_list` | `limit` | run records, newest first |
@@ -44,11 +44,39 @@ returns `RunActive` while a workflow is starting or active, and emits
 `run:deleted` after removing the run. A journal blocks deletion regardless of
 the patch's status, until the patch is kept or discarded.
 
-Each successful run start creates patch 1 with status `running`, attempt 1,
-and task input before the child is spawned. Its `input.text` is empty: the task
-is represented by `taskSnapshot`, with `taskHash` identifying that version.
-Spawn failure marks the patch `failed`; every new `run_start` creates a new run
-and its own first patch.
+The first successful start for a task creates one run and patch 1 with status
+`running`, attempt 1, and task input before the child is spawned. Its
+`input.text` is empty, with `taskHash` identifying the task version. Later
+starts reuse the latest run id in the task's `runs` history and spawn exactly
+one process against exactly one patch. Feedback objects reject unknown fields
+and cannot have both text and attachments empty. Supplying feedback before a
+task has a run returns `Validation`.
+
+- A running patch returns `RunActive`; a pending patch returns `PatchConflict`.
+- A failed patch without a journal is reopened in place when no feedback is
+  supplied. This is a retry: its attempt increments, result and finish time
+  clear, and files, steps, thinking, and the proposed-edit count reset.
+- A failed patch with a journal is resumed in place when no feedback is
+  supplied. Its files, steps, thinking, edit count, and journal are retained.
+- Feedback on a failed patch appends a new patch only when the failed patch has
+  no journal; a journaled failure returns `PatchConflict`.
+- Feedback on an applied or discarded patch appends a patch with input kind
+  `feedback`. Without feedback, an applied or discarded patch accepts a new
+  patch only when the task hash changed; otherwise `Validation` asks the user
+  to send feedback or edit the task.
+
+An append uses the next numeric patch index and stores current task revision
+and hash. Feedback text is stored verbatim and may be empty when attachments
+are supplied. Feedback accepts at most 20 unique project-relative file paths;
+each must resolve to an existing file inside the project and pass the
+`files.read` deny list. Only paths are stored. Feedback is not yet exposed to
+workflows. Spawn failure marks only the patch being started as failed.
+
+The run record is reused too: each spawn refreshes `startedAt`, workflow,
+source, and script hash; clears `endedAt`, outcome, reason, and summary; and
+starts with empty `RunRecord.steps`. `Patch.steps` are the durable step history.
+The model registry is loaded for each `run_start` call and is not persisted in
+the run record.
 
 ### Run record
 
@@ -68,8 +96,9 @@ than being truncated. The `task_hash` helper hashes the task title,
 description, acceptance criteria, anchors, linked-note ids, and subtasks in task order.
 Each subtask contributes its `id`, `title`, and `description`; subtask and task
 statuses and all timestamps are excluded. Anchors and ids are sorted into
-stable order. `run_start` uses the helper to set `taskHash` on the initial task
-patch; the host does not serialize the task into `input.text`.
+stable order. `run_start` uses the helper to set `taskHash` on task input patches; the host
+does not serialize the task into `input.text`. The snapshot is created for the
+first start and is retained when the run record is reused.
 
 Each scope is a `workflows/` directory with one entry point, exactly
 `main.py` directly inside it. The scopes are `.praide/workflows` in the project,
@@ -350,7 +379,9 @@ IDE does not spawn a model process.
 
 `run.context.attempt` is the current run id's 1-based position in the task's
 `runs` history. It is `1` when the history is absent or does not contain that
-id. Every retry creates a new run and appends a new id.
+id. Reusing the run does not append another history id, so this value does not
+count process starts. `previous`, when present, describes the prior run id in
+that history, not the preceding patch in the same conversation.
 
 `run.context.resume` contains `total`, `done`, and `pending`. `done` counts
 subtasks in `needs_review` or `completed`; `pending` contains every other
@@ -494,6 +525,9 @@ reason `interrupted (app closed during run)`, and its open `PatchStep` closes
 with reason `interrupted`. Recovery errors do not prevent the project from
 opening. Run finalization retries a task status update once after
 `StaleRev`, and only if a re-read shows the task is still `running`.
+The next eligible `run_start` reuses that run and retries or resumes its failed
+patch according to whether the journal exists; recovery does not remove patch
+records, journals, or snapshots.
 
 ### Angular services
 
@@ -511,8 +545,9 @@ opening. Run finalization retries a task status update once after
 - Domain records and event payloads are in
   `src/app/shared/models/agent.model.ts`. Proposal `payload` is discriminated by
   `kind`; acceptance payloads are validated again by Rust.
-- `TaskItem.runs` is read-only attempt history (oldest first); it is never
-  included in task input types. Every retry creates a new run.
+- `TaskItem.runs` is read-only run-id history (oldest first); it is never
+  included in task input types. New process starts reuse the latest run id, so
+  this history and its Angular attempt count do not count process attempts.
 - All service mutation methods resolve to the command result or `undefined`
   when a handled error prevented the operation, unless noted otherwise.
 
@@ -763,13 +798,12 @@ copy errors are shown beside the template.
 
 #### Task run history
 
-Every retry creates a new run and appends its id to the task's read-only
-`runs` history. Use `runService.attemptCount(task)` for the number of recorded
-attempts and `runService.lastRunId(task)` for the newest id. To list recent
-attempts, call `await runService.loadRunsFor(task, 5)`; results are newest
-first, only the newest requested ids are considered, and ids already in
-`RunStore` are not fetched again. Missing/deleted run folders are skipped.
-To open an older attempt's log, call
+The first start appends the conversation's run id to the task's read-only
+`runs` history; later process starts reuse that id and do not append another.
+`runService.attemptCount(task)` and `lastRunId(task)` therefore describe
+recorded run ids, not process attempts. `loadRunsFor(task, 5)` returns recent
+run records newest first; ids already in `RunStore` are not fetched again and
+missing/deleted run folders are skipped. To open a recorded run's log, call
 `await runService.loadLog(record.runId, 500)` and read
 `runService.logLines(record.runId)`.
 

@@ -178,7 +178,6 @@ pub struct RpcContext {
     pub version_mismatch: Arc<AtomicBool>,
     pub trace_path: PathBuf,
     pub models: Arc<ModelBroker>,
-    pub proposed_edit_count: Mutex<usize>,
 }
 
 #[derive(Deserialize)]
@@ -218,10 +217,7 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
         "patch.propose" => serde_json::from_value::<PatchProposeParams>(request.params.clone())
             .map_err(|error| invalid_params(error.to_string()))
             .and_then(|params| {
-                let mut edit_count = ctx.proposed_edit_count.lock().map_err(|error| {
-                    domain_error(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
-                })?;
-                let patch = files::propose_with_edit_count(
+                let patch = files::propose_patch(
                     &ctx.project,
                     &ctx.run_id,
                     &ctx.task_id,
@@ -230,7 +226,6 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
                     &params.title,
                     params.summary,
                     ctx.sink.as_ref(),
-                    &mut edit_count,
                 )
                 .map_err(domain_error)?;
                 Ok(json!({
@@ -1060,14 +1055,21 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 run_directory.clone(),
             )),
-            proposed_edit_count: Mutex::new(0),
         };
         let mut task = TaskItem::new("test task");
         task.id = "task-id".into();
-        files::create_running_patch(
+        files::create_running_patch_at(
             &context.project,
             &context.run_id,
             &task,
+            1,
+            files::PatchInput {
+                kind: files::PatchInputKind::Task,
+                text: String::new(),
+                task_rev: task.rev,
+                task_hash: super::super::task_hash(&task).unwrap(),
+                attachments: Vec::new(),
+            },
             context.sink.as_ref(),
         )
         .unwrap();
@@ -1971,7 +1973,6 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 project.root.join(".praide/runs/integration-run"),
             )),
-            proposed_edit_count: Mutex::new(0),
         };
         let mut line = String::new();
         loop {
@@ -2090,7 +2091,6 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 run_directory.clone(),
             )),
-            proposed_edit_count: Mutex::new(0),
         };
         let mut line = String::new();
         loop {
@@ -2192,7 +2192,6 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 retry_dir.clone(),
             )),
-            proposed_edit_count: Mutex::new(0),
         };
         let result =
             dispatch(&retry_context, request(20, "run.context", json!({})))["result"].clone();
@@ -2526,7 +2525,6 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 run_directory.clone(),
             )),
-            proposed_edit_count: Mutex::new(0),
         };
         let mut line = String::new();
         loop {

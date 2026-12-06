@@ -68,6 +68,13 @@ pub struct PatchAttachment {
     pub path: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunFeedback {
+    pub text: Option<String>,
+    pub attachments: Option<Vec<PatchAttachment>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PatchInput {
@@ -176,6 +183,8 @@ pub struct Patch {
     pub files: Vec<PatchFile>,
     #[serde(default)]
     pub steps: Vec<PatchStep>,
+    #[serde(default)]
+    pub proposed_edit_count: usize,
 }
 
 impl Patch {
@@ -192,7 +201,6 @@ impl Patch {
             applied_at: self.applied_at,
         }
     }
-
 }
 
 fn initial_patch_rev() -> u64 {
@@ -413,6 +421,52 @@ pub fn resolve_in_project(root: &Path, rel: &str) -> Result<(PathBuf, String), S
     Ok((target_normalized, display))
 }
 
+pub fn validate_feedback(
+    root: &Path,
+    feedback: RunFeedback,
+) -> Result<(String, Vec<PatchAttachment>), ServiceError> {
+    let text = feedback.text.unwrap_or_default();
+    let attachments = feedback.attachments.unwrap_or_default();
+    if text.is_empty() && attachments.is_empty() {
+        return Err(ServiceError::validation(
+            "Feedback must contain text or attachments",
+        ));
+    }
+    if text.len() > super::MAX_PATCH_STORED_TEXT_BYTES {
+        return Err(ServiceError::validation(
+            "Feedback text exceeds 1,000,000 bytes",
+        ));
+    }
+    if attachments.len() > 20 {
+        return Err(ServiceError::validation(
+            "Feedback may contain at most 20 attachments",
+        ));
+    }
+
+    let mut paths = std::collections::BTreeSet::new();
+    let mut validated = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let (path, display) = resolve_in_project(root, &attachment.path)
+            .map_err(|_| ServiceError::validation("Feedback attachment path is invalid"))?;
+        let metadata = fs::metadata(&path).map_err(|_| {
+            ServiceError::validation("Feedback attachment must be an existing file")
+        })?;
+        if !metadata.is_file() {
+            return Err(ServiceError::validation(
+                "Feedback attachment must be an existing file",
+            ));
+        }
+        let key = patch_path_key(&path);
+        if !paths.insert(key) {
+            return Err(ServiceError::validation(
+                "Feedback attachment paths must be unique",
+            ));
+        }
+        validated.push(PatchAttachment { path: display });
+    }
+    Ok((text, validated))
+}
+
 pub fn read_file(root: &Path, rel: &str, max_bytes: Option<u64>) -> Result<FileRead, ServiceError> {
     let (path, display) = resolve_in_project(root, rel)?;
     let metadata = fs::metadata(&path).map_err(|error| {
@@ -551,10 +605,12 @@ fn patch_directory(project: &ProjectServices, run_id: &str) -> PathBuf {
         .join("patches")
 }
 
-pub fn create_running_patch(
+pub fn create_running_patch_at(
     project: &ProjectServices,
     run_id: &str,
     task: &crate::types::task::TaskItem,
+    index: usize,
+    input: PatchInput,
     sink: &dyn EventSink,
 ) -> Result<Patch, ServiceError> {
     let directory = patch_directory(project, run_id);
@@ -579,14 +635,7 @@ pub fn create_running_patch(
         task_id: task.id.clone(),
         rev: initial_patch_rev(),
         attempt: initial_patch_attempt(),
-        input: Some(PatchInput {
-            kind: PatchInputKind::Task,
-            text: String::new(),
-            task_rev: task.rev,
-            task_hash: super::task_hash(task)
-                .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?,
-            attachments: Vec::new(),
-        }),
+        input: Some(input),
         thinking: None,
         result: None,
         finished_at: None,
@@ -597,17 +646,54 @@ pub fn create_running_patch(
         applied_at: None,
         files: Vec::new(),
         steps: Vec::new(),
+        proposed_edit_count: 0,
     };
     super::validate_record_text(None, Some(&patch))?;
-    let path = directory.join("1.json");
+    let path = directory.join(format!("{index}.json"));
     if path.exists() {
         return Err(ServiceError::new(
             ServiceErrorCode::Corrupt,
-            "Run already has a first patch record",
+            "Run already has a patch record at the next index",
         ));
     }
     atomic_json(&path, &patch)?;
     sink.emit(ChangeEvent::PatchCreated(patch.summary()));
+    Ok(patch)
+}
+
+pub fn reopen_failed_patch(
+    project: &ProjectServices,
+    run_id: &str,
+    patch_id: &str,
+    input: PatchInput,
+    has_journal: bool,
+    sink: &dyn EventSink,
+) -> Result<Patch, ServiceError> {
+    let (mut patch, path) = patch_path(project, run_id, patch_id)?;
+    if patch.status != PatchStatus::Failed {
+        return Err(ServiceError::new(
+            ServiceErrorCode::InvalidTransition,
+            "Only failed patches can be reopened",
+        ));
+    }
+    patch.status = PatchStatus::Running;
+    patch.attempt = patch
+        .attempt
+        .checked_add(1)
+        .ok_or_else(|| ServiceError::validation("Patch attempt count is exhausted"))?;
+    patch.input = Some(input);
+    patch.result = None;
+    patch.finished_at = None;
+    if !has_journal {
+        patch.files.clear();
+        patch.steps.clear();
+        patch.thinking = None;
+        patch.proposed_edit_count = 0;
+    }
+    patch.rev += 1;
+    super::validate_record_text(None, Some(&patch))?;
+    atomic_json(&path, &patch)?;
+    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
     Ok(patch)
 }
 
@@ -870,8 +956,7 @@ pub fn propose(
     {
         create_test_running_patch(project, run_id, task_id)?;
     }
-    let mut edit_count = 0;
-    let patch = propose_with_edit_count(
+    let patch = propose_patch(
         project,
         run_id,
         task_id,
@@ -880,7 +965,6 @@ pub fn propose(
         title,
         summary,
         sink,
-        &mut edit_count,
     )?;
     finish_running_patch(
         project,
@@ -891,6 +975,32 @@ pub fn propose(
         sink,
     )?;
     patch_get(project, run_id, &patch.id)
+}
+
+#[cfg(test)]
+pub fn propose_with_edit_count(
+    project: &ProjectServices,
+    run_id: &str,
+    task_id: &str,
+    run_directory: &Path,
+    edits: Vec<PatchEdit>,
+    title: &str,
+    summary: Option<String>,
+    sink: &dyn EventSink,
+    edit_count: &mut usize,
+) -> Result<Patch, ServiceError> {
+    let patch = propose_patch(
+        project,
+        run_id,
+        task_id,
+        run_directory,
+        edits,
+        title,
+        summary,
+        sink,
+    )?;
+    *edit_count = patch.proposed_edit_count;
+    Ok(patch)
 }
 
 #[cfg(test)]
@@ -935,11 +1045,12 @@ fn create_test_running_patch(
         applied_at: None,
         files: Vec::new(),
         steps: Vec::new(),
+        proposed_edit_count: 0,
     };
     atomic_json(&directory.join(format!("{index}.json")), &patch)
 }
 
-pub fn propose_with_edit_count(
+pub fn propose_patch(
     project: &ProjectServices,
     run_id: &str,
     task_id: &str,
@@ -948,12 +1059,13 @@ pub fn propose_with_edit_count(
     title: &str,
     summary: Option<String>,
     sink: &dyn EventSink,
-    edit_count: &mut usize,
 ) -> Result<Patch, ServiceError> {
     if edits.is_empty() || edits.len() > MAX_PATCH_EDITS {
         return Err(ServiceError::validation("Patch must contain 1 to 50 edits"));
     }
-    let total_edits = edit_count
+    let (mut patch, path) = running_patch_path(project, run_id)?;
+    let total_edits = patch
+        .proposed_edit_count
         .checked_add(edits.len())
         .ok_or_else(|| ServiceError::validation("Patch must contain at most 200 edits"))?;
     if total_edits > MAX_PATCH_TOTAL_EDITS {
@@ -962,7 +1074,6 @@ pub fn propose_with_edit_count(
         ));
     }
 
-    let (mut patch, path) = running_patch_path(project, run_id)?;
     if patch.task_id != task_id {
         return Err(ServiceError::new(
             ServiceErrorCode::Corrupt,
@@ -1139,25 +1250,23 @@ pub fn propose_with_edit_count(
     }
     let total_patch_after: usize = merged_files.iter().map(|file| file.after.len()).sum();
     if total_patch_after > MAX_PATCH_TOTAL_AFTER_BYTES {
-        return Err(ServiceError::validation(
-            "Patch after text exceeds 4 MB",
-        ));
+        return Err(ServiceError::validation("Patch after text exceeds 4 MB"));
     }
     patch.files = merged_files;
+    patch.proposed_edit_count = total_edits;
     if first_propose {
         patch.title = title.to_owned();
         patch.summary = summary;
     }
     super::validate_record_text(None, Some(&patch))?;
     reject_pending_overlap(project, &patch)?;
-    let written = write_patch_files_incremental(
-        project,
-        run_id,
-        &patch,
-        &call_files,
-        previous_journal,
-    )?;
-    if let Some(step) = patch.steps.iter_mut().rfind(|step| step.finished_at.is_none()) {
+    let written =
+        write_patch_files_incremental(project, run_id, &patch, &call_files, previous_journal)?;
+    if let Some(step) = patch
+        .steps
+        .iter_mut()
+        .rfind(|step| step.finished_at.is_none())
+    {
         for file in &call_files {
             let net_file = patch
                 .files
@@ -1183,7 +1292,6 @@ pub fn propose_with_edit_count(
             &written.created_directories,
         ));
     }
-    *edit_count = total_edits;
     sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
     Ok(patch)
 }
@@ -1213,6 +1321,45 @@ pub fn patch_list(
             .cmp(&left.created_at)
             .then_with(|| right.id.cmp(&left.id))
     });
+    Ok(patches)
+}
+
+pub fn patch_records(
+    project: &ProjectServices,
+    run_id: &str,
+) -> Result<Vec<(usize, Patch)>, ServiceError> {
+    let directory = patch_directory(project, run_id);
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+    };
+    let mut patches = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        if !numeric_patch_record(&entry.path()) {
+            continue;
+        }
+        let index = entry
+            .path()
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.parse::<usize>().ok())
+            .ok_or_else(|| ServiceError::new(ServiceErrorCode::Corrupt, "Invalid patch index"))?;
+        let bytes = fs::read(entry.path())
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        let patch: Patch = serde_json::from_slice(&bytes)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Corrupt, error.to_string()))?;
+        if patch.run_id != run_id {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Patch record does not belong to its run",
+            ));
+        }
+        patches.push((index, patch));
+    }
+    patches.sort_by_key(|(index, _)| *index);
     Ok(patches)
 }
 
@@ -1407,9 +1554,7 @@ fn patch_journal_path(project: &ProjectServices, run_id: &str, patch_id: &str) -
     patch_directory(project, run_id).join(format!("{patch_id}.journal.json"))
 }
 
-pub(crate) fn journaled_patch_ids(
-    run_directory: &Path,
-) -> Result<Vec<String>, ServiceError> {
+pub(crate) fn journaled_patch_ids(run_directory: &Path) -> Result<Vec<String>, ServiceError> {
     let patches_directory = run_directory.join("patches");
     let entries = match fs::read_dir(&patches_directory) {
         Ok(entries) => entries,
@@ -1446,6 +1591,18 @@ pub(crate) fn journaled_patch_ids(
     }
     journaled.sort();
     Ok(journaled)
+}
+
+pub fn patch_has_journal(
+    project: &ProjectServices,
+    run_id: &str,
+    patch_id: &str,
+) -> Result<bool, ServiceError> {
+    match fs::symlink_metadata(patch_journal_path(project, run_id, patch_id)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+    }
 }
 
 pub(crate) fn recover_running_patches(root: &Path, sink: &dyn EventSink) {
@@ -1646,10 +1803,7 @@ fn read_patch_journal(
         })?;
         let key = patch_path_key(&target);
         let Some((file, _)) = expected.get(&key) else {
-            if allow_ahead_of_record
-                && is_sha256(&written.sha256)
-                && written_paths.insert(key)
-            {
+            if allow_ahead_of_record && is_sha256(&written.sha256) && written_paths.insert(key) {
                 continue;
             }
             return Err(ServiceError::new(
@@ -1723,8 +1877,7 @@ fn read_patch_journal(
             file.op == PatchOp::Modify
                 && file.base_sha256.as_deref() == Some(edited.original_sha256.as_str())
         });
-        if (!matching_modify && !allow_ahead_of_record) || !classified_paths.insert(key)
-        {
+        if (!matching_modify && !allow_ahead_of_record) || !classified_paths.insert(key) {
             return Err(ServiceError::new(
                 ServiceErrorCode::Corrupt,
                 "Journal edited-file list does not match the patch",
@@ -2218,8 +2371,7 @@ fn write_patch_files_incremental(
         .written_files
         .iter()
         .map(|file| {
-            resolve_in_project(&project.root, &file.path)
-                .map(|(target, _)| patch_path_key(&target))
+            resolve_in_project(&project.root, &file.path).map(|(target, _)| patch_path_key(&target))
         })
         .collect::<Result<std::collections::HashSet<_>, _>>()?;
     let mut snapshots = Vec::new();
@@ -2582,6 +2734,168 @@ mod tests {
         (state, project, task.id)
     }
 
+    #[test]
+    fn feedback_validation_checks_text_attachments_paths_and_unknown_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("input.txt"), "file").unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        fs::write(outside.path().join("outside.txt"), "outside").unwrap();
+
+        let (text, attachments) = validate_feedback(
+            dir.path(),
+            RunFeedback {
+                text: Some(String::new()),
+                attachments: Some(vec![PatchAttachment {
+                    path: "input.txt".into(),
+                }]),
+            },
+        )
+        .unwrap();
+        assert!(text.is_empty());
+        assert_eq!(attachments[0].path, "input.txt");
+
+        let cases = [
+            RunFeedback {
+                text: None,
+                attachments: None,
+            },
+            RunFeedback {
+                text: Some("x".repeat(super::super::MAX_PATCH_STORED_TEXT_BYTES + 1)),
+                attachments: None,
+            },
+            RunFeedback {
+                text: None,
+                attachments: Some(
+                    (0..21)
+                        .map(|_| PatchAttachment {
+                            path: "input.txt".into(),
+                        })
+                        .collect(),
+                ),
+            },
+            RunFeedback {
+                text: None,
+                attachments: Some(vec![PatchAttachment {
+                    path: ".env".into(),
+                }]),
+            },
+            RunFeedback {
+                text: None,
+                attachments: Some(vec![PatchAttachment {
+                    path: "missing.txt".into(),
+                }]),
+            },
+            RunFeedback {
+                text: None,
+                attachments: Some(vec![PatchAttachment {
+                    path: "folder".into(),
+                }]),
+            },
+            RunFeedback {
+                text: None,
+                attachments: Some(vec![
+                    PatchAttachment {
+                        path: "input.txt".into(),
+                    },
+                    PatchAttachment {
+                        path: "./input.txt".into(),
+                    },
+                ]),
+            },
+            RunFeedback {
+                text: None,
+                attachments: Some(vec![PatchAttachment {
+                    path: outside
+                        .path()
+                        .join("outside.txt")
+                        .to_string_lossy()
+                        .into_owned(),
+                }]),
+            },
+        ];
+        for feedback in cases {
+            assert_eq!(
+                validate_feedback(dir.path(), feedback).unwrap_err().code,
+                ServiceErrorCode::Validation
+            );
+        }
+
+        assert!(serde_json::from_value::<RunFeedback>(serde_json::json!({
+            "text":"feedback",
+            "unexpected":true
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<RunFeedback>(serde_json::json!({
+            "attachments":[{"path":"input.txt","unexpected":true}]
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn proposed_edit_count_is_persisted_and_enforced_across_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let task = project.tasks.get(&task_id).unwrap();
+        let input = PatchInput {
+            kind: PatchInputKind::Task,
+            text: String::new(),
+            task_rev: task.rev,
+            task_hash: super::super::task_hash(&task).unwrap(),
+            attachments: Vec::new(),
+        };
+        let sink = RecordingSink::default();
+        create_running_patch_at(project.as_ref(), "run-edit-count", &task, 1, input, &sink)
+            .unwrap();
+
+        for expected in [50, 100, 150, 200] {
+            let patch = propose_patch(
+                project.as_ref(),
+                "run-edit-count",
+                &task_id,
+                &project.root,
+                (0..50)
+                    .map(|_| PatchEdit::Write {
+                        path: "same.txt".into(),
+                        content: format!("count-{expected}"),
+                    })
+                    .collect(),
+                "edit",
+                None,
+                &sink,
+            )
+            .unwrap();
+            assert_eq!(patch.proposed_edit_count, expected);
+        }
+        let error = propose_patch(
+            project.as_ref(),
+            "run-edit-count",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "same.txt".into(),
+                content: "too many".into(),
+            }],
+            "edit",
+            None,
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert_eq!(
+            patch_get(
+                project.as_ref(),
+                "run-edit-count",
+                &patch_records(project.as_ref(), "run-edit-count").unwrap()[0]
+                    .1
+                    .id
+            )
+            .unwrap()
+            .proposed_edit_count,
+            200
+        );
+    }
+
     fn write_test_run(root: &Path, run_id: &str, task_id: &str) -> PathBuf {
         let run = crate::services::runs::RunRecord {
             run_id: run_id.into(),
@@ -2638,6 +2952,7 @@ mod tests {
             applied_at: None,
             files: Vec::new(),
             steps: Vec::new(),
+            proposed_edit_count: 0,
         }
     }
 
@@ -2678,14 +2993,7 @@ mod tests {
         let (state, project, task_id) = test_project(dir.path());
         let sink = RecordingSink::default();
         create_test_running_patch(project.as_ref(), "run-recovery", &task_id).unwrap();
-        start_patch_step(
-            project.as_ref(),
-            "run-recovery",
-            "subtask",
-            10,
-            &sink,
-        )
-        .unwrap();
+        start_patch_step(project.as_ref(), "run-recovery", "subtask", 10, &sink).unwrap();
         let running = patch_list(project.as_ref(), "run-recovery").unwrap();
         assert_eq!(running.len(), 1);
         assert_eq!(running[0].status, PatchStatus::Running);
@@ -2698,7 +3006,10 @@ mod tests {
         let recovered = patch_get(&project, "run-recovery", &running[0].id).unwrap();
         assert_eq!(recovered.status, PatchStatus::Failed);
         assert_eq!(
-            recovered.result.as_ref().and_then(|result| result.reason.as_deref()),
+            recovered
+                .result
+                .as_ref()
+                .and_then(|result| result.reason.as_deref()),
             Some("interrupted (app closed during run)")
         );
         assert_eq!(recovered.rev, 3);
@@ -2771,9 +3082,14 @@ mod tests {
         )
         .unwrap();
         mark_patch_failed(project.as_ref(), "run-failed-discard", &discard.id);
-        let discarded =
-            patch_discard(project.as_ref(), "run-failed-discard", &discard.id, false, &sink)
-                .unwrap();
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-failed-discard",
+            &discard.id,
+            false,
+            &sink,
+        )
+        .unwrap();
         assert_eq!(discarded.status, PatchStatus::Discarded);
         assert_eq!(discarded.rev, 5);
         assert!(sink.events().iter().any(|event| matches!(
@@ -2799,14 +3115,9 @@ mod tests {
         fs::create_dir_all(&missing_dir).unwrap();
         atomic_json(&missing_dir.join("1.json"), &missing).unwrap();
         assert_eq!(
-            patch_apply(
-                project.as_ref(),
-                "run-failed-empty",
-                &missing.id,
-                &sink
-            )
-            .unwrap_err()
-            .code,
+            patch_apply(project.as_ref(), "run-failed-empty", &missing.id, &sink)
+                .unwrap_err()
+                .code,
             ServiceErrorCode::InvalidTransition
         );
         assert_eq!(
@@ -2969,14 +3280,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(conflict.code, ServiceErrorCode::PatchConflict);
         assert!(conflict.message.contains("edit.txt"));
-        let discarded = patch_discard(
-            project.as_ref(),
-            "run-crash-window",
-            &patch.id,
-            true,
-            &sink,
-        )
-        .unwrap();
+        let discarded =
+            patch_discard(project.as_ref(), "run-crash-window", &patch.id, true, &sink).unwrap();
         assert_eq!(discarded.status, PatchStatus::Discarded);
         assert_eq!(fs::read(dir.path().join("edit.txt")).unwrap(), b"original");
     }
@@ -3196,6 +3501,7 @@ mod tests {
         let loaded = patch_get(project.as_ref(), run_id, patch_id).unwrap();
         assert_eq!(loaded.rev, 2);
         assert_eq!(loaded.attempt, 1);
+        assert_eq!(loaded.proposed_edit_count, 0);
         assert_eq!(loaded.title, "");
         assert!(loaded.files.is_empty());
         assert!(loaded.steps.is_empty());
@@ -3514,6 +3820,7 @@ mod tests {
                 after: "written".into(),
             }],
             steps: Vec::new(),
+            proposed_edit_count: 0,
         };
 
         write_patch_files(project.as_ref(), "run-empty-create", &patch).unwrap();
@@ -3559,6 +3866,7 @@ mod tests {
                 after: "after".into(),
             }],
             steps: Vec::new(),
+            proposed_edit_count: 0,
         };
         assert!(preflight_patch(project.as_ref(), &patch).is_ok());
 
@@ -3669,6 +3977,7 @@ mod tests {
                 after: "legacy".into(),
             }],
             steps: Vec::new(),
+            proposed_edit_count: 0,
         };
         let record_path = patch_directory(project.as_ref(), "run-legacy").join("1.json");
         fs::create_dir_all(record_path.parent().unwrap()).unwrap();
@@ -4493,6 +4802,7 @@ mod tests {
                 after: "proposed".into(),
             }],
             steps: Vec::new(),
+            proposed_edit_count: 0,
         };
         fs::write(dir.path().join("meanwhile.txt"), "created meanwhile").unwrap();
         let error = preflight_patch(project.as_ref(), &patch).unwrap_err();
@@ -4557,6 +4867,7 @@ mod tests {
                 },
             ],
             steps: Vec::new(),
+            proposed_edit_count: 0,
         };
         let error = write_patch_files(project.as_ref(), "run-rollback", &patch).unwrap_err();
         assert_eq!(error.code, ServiceErrorCode::PatchConflict);

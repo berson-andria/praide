@@ -367,6 +367,10 @@ Last updated: 2026-12-02
 │   │   │   │   │   ├── task-view.html
 │   │   │   │   │   ├── task-view.scss
 │   │   │   │   │   └── task-view.ts
+│   │   │   │   ├── temp/
+│   │   │   │   │   ├── task-view.html
+│   │   │   │   │   ├── task-view.scss
+│   │   │   │   │   └── task-view.ts
 │   │   │   │   ├── empty-task-list.ts
 │   │   │   │   └── task.service.ts
 │   │   │   └── terminal/

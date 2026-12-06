@@ -1,6 +1,7 @@
 use crate::services::{
     models::Registry,
     project::{ProjectState, TauriEventSink},
+    runs::files::RunFeedback,
     runs::workflows::{WorkflowCreated, WorkflowStatus, WorkflowTemplate, WorkflowTrustStatus},
     runs::{RunManager, RunRecord},
     service_error::ServiceError,
@@ -12,6 +13,7 @@ use tauri::{AppHandle, Manager, State};
 pub async fn run_start(
     task_id: String,
     expected_rev: u64,
+    feedback: Option<RunFeedback>,
     app: AppHandle,
     projects: State<'_, ProjectState>,
     runs: State<'_, RunManager>,
@@ -23,10 +25,11 @@ pub async fn run_start(
             Registry::default()
         }
     };
-    runs.run_start_with_registry(
+    runs.run_start_with_feedback(
         &projects,
         task_id,
         expected_rev,
+        feedback,
         Arc::new(registry),
         Arc::new(TauriEventSink(app)),
     )

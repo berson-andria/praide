@@ -12,7 +12,7 @@ Only the user can Keep or discard patches through Tauri commands.
 Patches are stored as
 `.praide/runs/<runId>/patches/<n>.json`, with numbering starting at 1. Each
 record uses camelCase and contains `id`, `runId`, `taskId`, `rev`,
-`attempt` (default 1), optional `input`, `thinking`, `result`,
+`attempt` (default 1), `proposedEditCount` (default 0), optional `input`, `thinking`, `result`,
 and `finishedAt`, `title`, optional `summary`, `status`, `createdAt`, optional
 `appliedAt`, `files`, and default-empty `steps`. `input` contains `kind` (`task` or `feedback`),
 `text`, `taskRev`, `taskHash`, and optional/default-empty `attachments`
@@ -20,7 +20,9 @@ entries containing a project-relative `path`. For task input, `text` is empty;
 task content remains in `RunRecord.taskSnapshot`, identified by `taskHash`.
 Feedback input stores the user's text verbatim, which may be empty when only
 attachments are supplied. Input objects reject unknown fields; attachment
-paths are not checked in this slice. `result` contains
+paths are validated when `run_start` receives feedback: paths must be unique,
+project-relative existing files, confined to the project, and pass the
+`files.read` deny list. Only paths are stored. `result` contains
 `outcome` (`needs_review` or `failed`) and optional `summary` and `reason`.
 Each step contains `subtaskId`, `startedAt`, optional `finishedAt` and
 `thinking`, optional `result` with the same outcome, summary, and reason shape,
@@ -44,7 +46,10 @@ Each file entry contains `path`, `op` (`create` or `modify`), optional
 
 Patches are capped at 20 per run, 50 edits, 20 distinct files, and 1 MiB of
 resulting text per `patch.propose` call. A patch allows four calls in total:
-200 edits, 80 distinct files, and 4 MiB of net resulting text.
+200 edits, 80 distinct files, and 4 MiB of net resulting text. The persisted
+`proposedEditCount` increments in the patch record write and enforces the
+200-edit per-patch limit across processes. Retrying a failed patch without a
+journal resets it; resuming a journaled failed patch preserves it.
 
 ## 3. Rust
 
@@ -52,11 +57,15 @@ resulting text per `patch.propose` call. A patch allows four calls in total:
 
 #### RPC
 
-`run_start` creates patch 1 with status `running`, task input, and attempt 1
-before spawning the workflow. Spawn failures mark it `failed`. `patch.propose`
-accepts `title`, optional `summary`, and edits, and merges each call into the
-run's current patch rather than creating another record. The first call sets
-the title and summary. Replace edits
+The first `run_start` creates patch 1 with status `running`, task input, and
+attempt 1 before spawning the workflow. Later starts reuse the latest run for
+the task: failed patches reopen in place without a journal, or resume in place
+with a journal; feedback or a changed task appends a patch after an applied or
+discarded response. Pending patches conflict, running patches are active, and
+identical input after a decided patch is rejected. Spawn failures mark only
+the patch being started as `failed`. `patch.propose` accepts `title`, optional
+`summary`, and edits, and merges each call into the current patch rather than
+creating another record. The first call sets the title and summary. Replace edits
 require an existing file or a file created earlier in the same patch, a
 non-empty search string, and exactly one match in the evolving text. Multiple
 replace edits on one file are applied in order. A write followed by replace on

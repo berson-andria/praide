@@ -376,7 +376,10 @@ mod conversation_record_tests {
         changed_subtask_title.sub_tasks.as_mut().unwrap()[0]
             .title
             .push('!');
-        assert_ne!(with_subtask_hash, task_hash(&changed_subtask_title).unwrap());
+        assert_ne!(
+            with_subtask_hash,
+            task_hash(&changed_subtask_title).unwrap()
+        );
 
         let mut changed_subtask_description = with_subtask;
         changed_subtask_description.sub_tasks.as_mut().unwrap()[0].description =
@@ -1001,6 +1004,7 @@ impl RunManager {
         Arc::new(RunManagerGuard(Arc::downgrade(&self.inner)))
     }
 
+    #[cfg(test)]
     pub fn run_start_with_registry(
         &self,
         projects: &ProjectState,
@@ -1009,10 +1013,23 @@ impl RunManager {
         registry: Arc<Registry>,
         sink: Arc<dyn EventSink>,
     ) -> Result<RunRecord, ServiceError> {
+        self.run_start_with_feedback(projects, task_id, expected_rev, None, registry, sink)
+    }
+
+    pub fn run_start_with_feedback(
+        &self,
+        projects: &ProjectState,
+        task_id: String,
+        expected_rev: u64,
+        feedback: Option<files::RunFeedback>,
+        registry: Arc<Registry>,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<RunRecord, ServiceError> {
         self.run_start_with_registry_hooks(
             projects,
             task_id,
             expected_rev,
+            feedback,
             registry,
             sink,
             || Ok(()),
@@ -1025,6 +1042,7 @@ impl RunManager {
         projects: &ProjectState,
         task_id: String,
         expected_rev: u64,
+        feedback: Option<files::RunFeedback>,
         registry: Arc<Registry>,
         sink: Arc<dyn EventSink>,
         after_spawn: impl FnOnce() -> Result<(), ServiceError>,
@@ -1051,6 +1069,7 @@ impl RunManager {
             project,
             task_id,
             expected_rev,
+            feedback,
             registry,
             sink,
             after_spawn,
@@ -1063,6 +1082,7 @@ impl RunManager {
         project: Arc<ProjectServices>,
         task_id: String,
         expected_rev: u64,
+        feedback: Option<files::RunFeedback>,
         registry: Arc<Registry>,
         sink: Arc<dyn EventSink>,
         after_spawn: impl FnOnce() -> Result<(), ServiceError>,
@@ -1078,11 +1098,144 @@ impl RunManager {
         )?;
         workflows::require_trust(&project.root, &workflow)?;
         let workflow_scope = workflow_source_label(workflow.source);
-        let run_id = uuid::Uuid::new_v4().to_string();
-        let task =
+        let current_task = project.tasks.get(&task_id)?;
+        if current_task.status != crate::types::task::TaskStatus::Ready {
+            return Err(ServiceError::new(
+                ServiceErrorCode::InvalidTransition,
+                "Task is not startable",
+            ));
+        }
+        if current_task.rev != expected_rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        if current_task
+            .depends_on
+            .as_ref()
+            .is_some_and(|dependency_id| {
+                project
+                    .tasks
+                    .get(dependency_id)
+                    .map(|dependency| {
+                        dependency.status != crate::types::task::TaskStatus::Completed
+                    })
+                    .unwrap_or(true)
+            })
+        {
+            return Err(ServiceError::new(
+                ServiceErrorCode::InvalidTransition,
+                "Task is not startable",
+            ));
+        }
+        let existing_run = task_run_record(&project, &current_task)?;
+        if existing_run.is_none() && feedback.is_some() {
+            return Err(ServiceError::validation(
+                "Feedback requires an existing run",
+            ));
+        }
+        let feedback = feedback
+            .map(|value| files::validate_feedback(&project.root, value))
+            .transpose()?;
+        let task_hash = task_hash(&current_task)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        let mut task_input = files::PatchInput {
+            kind: files::PatchInputKind::Task,
+            text: String::new(),
+            task_rev: current_task.rev,
+            task_hash: task_hash.clone(),
+            attachments: Vec::new(),
+        };
+        let (run_id, existing_patch, mut append_input, resume_journal) = if let Some(record) =
+            existing_run.as_ref()
+        {
+            let patches = files::patch_records(&project, &record.run_id)?;
+            let (last_index, last_patch) = patches.last().ok_or_else(|| {
+                ServiceError::new(
+                    ServiceErrorCode::Corrupt,
+                    "Existing run has no patch records",
+                )
+            })?;
+            let journaled = files::patch_has_journal(&project, &record.run_id, &last_patch.id)?;
+            match last_patch.status {
+                files::PatchStatus::Running => {
+                    return Err(ServiceError::new(
+                        ServiceErrorCode::RunActive,
+                        "A patch for this task is already running",
+                    ));
+                }
+                files::PatchStatus::Pending => {
+                    return Err(ServiceError::new(
+                        ServiceErrorCode::PatchConflict,
+                        format!(
+                            "Patch {} is pending; keep or discard it first",
+                            last_patch.id
+                        ),
+                    ));
+                }
+                files::PatchStatus::Failed if feedback.is_some() && journaled => {
+                    return Err(ServiceError::new(
+                            ServiceErrorCode::PatchConflict,
+                            format!(
+                                "Failed patch {} has a journal; keep or discard it before sending feedback",
+                                last_patch.id
+                            ),
+                        ));
+                }
+                files::PatchStatus::Failed if feedback.is_none() => (
+                    record.run_id.clone(),
+                    Some((last_patch.clone(), false)),
+                    None,
+                    journaled,
+                ),
+                files::PatchStatus::Failed
+                | files::PatchStatus::Applied
+                | files::PatchStatus::Discarded => {
+                    let input = if let Some((text, attachments)) = feedback.as_ref() {
+                        files::PatchInput {
+                            kind: files::PatchInputKind::Feedback,
+                            text: text.clone(),
+                            task_rev: current_task.rev,
+                            task_hash: task_hash.clone(),
+                            attachments: attachments.clone(),
+                        }
+                    } else if last_patch
+                        .input
+                        .as_ref()
+                        .map_or(true, |input| input.task_hash != task_hash)
+                    {
+                        task_input.clone()
+                    } else {
+                        return Err(ServiceError::validation(
+                                "nothing changed since the last response: send feedback or edit the task",
+                            ));
+                    };
+                    (
+                        record.run_id.clone(),
+                        Some((last_patch.clone(), true)),
+                        Some((*last_index + 1, input)),
+                        false,
+                    )
+                }
+            }
+        } else {
+            let run_id = uuid::Uuid::new_v4().to_string();
+            (run_id, None, Some((1, task_input.clone())), false)
+        };
+        let task = if existing_run.is_some() {
             project
                 .tasks
-                .start_with_run(&task_id, expected_rev, run_id.clone(), Actor::Ui)?;
+                .start_existing_run(&task_id, expected_rev, Actor::Ui)?
+        } else {
+            project
+                .tasks
+                .start_with_run(&task_id, expected_rev, run_id.clone(), Actor::Ui)?
+        };
+        task_input.task_rev = task.rev;
+        if let Some((_, input)) = append_input.as_mut() {
+            input.task_rev = task.rev;
+        }
         let run_directory = project.root.join(".praide").join("runs").join(&run_id);
         if let Err(error) =
             ensure_praide_dir(&project.root).and_then(|_| fs::create_dir_all(&run_directory))
@@ -1094,20 +1247,33 @@ impl RunManager {
             );
             return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string()));
         }
-        let record = RunRecord {
-            run_id: run_id.clone(),
-            task_id: task_id.clone(),
-            workflow: workflow_scope.clone(),
-            source: workflow.source,
-            script_hash: workflow.script_hash.clone(),
-            started_at: now_ms(),
-            ended_at: None,
-            outcome: None,
-            reason: None,
-            summary: None,
-            steps: Vec::new(),
-            task_snapshot: TaskSnapshot::from(&task),
-            conversation_summary: None,
+        let record = if let Some(mut record) = existing_run {
+            record.workflow = workflow_scope.clone();
+            record.source = workflow.source;
+            record.script_hash = workflow.script_hash.clone();
+            record.started_at = now_ms();
+            record.ended_at = None;
+            record.outcome = None;
+            record.reason = None;
+            record.summary = None;
+            record.steps.clear();
+            record
+        } else {
+            RunRecord {
+                run_id: run_id.clone(),
+                task_id: task_id.clone(),
+                workflow: workflow_scope.clone(),
+                source: workflow.source,
+                script_hash: workflow.script_hash.clone(),
+                started_at: now_ms(),
+                ended_at: None,
+                outcome: None,
+                reason: None,
+                summary: None,
+                steps: Vec::new(),
+                task_snapshot: TaskSnapshot::from(&task),
+                conversation_summary: None,
+            }
         };
         if let Err(error) = write_run_record(&run_directory, &record) {
             fail_running_task(
@@ -1117,9 +1283,36 @@ impl RunManager {
             );
             return Err(error);
         }
-        if let Err(error) =
-            files::create_running_patch(&project, &run_id, &task, sink.as_ref())
-        {
+        let patch_result = if let Some((patch, append)) = existing_patch {
+            if append {
+                let (index, input) = append_input.ok_or_else(|| {
+                    ServiceError::new(ServiceErrorCode::Corrupt, "Missing patch input")
+                })?;
+                files::create_running_patch_at(
+                    &project,
+                    &run_id,
+                    &task,
+                    index,
+                    input,
+                    sink.as_ref(),
+                )
+            } else {
+                files::reopen_failed_patch(
+                    &project,
+                    &run_id,
+                    &patch.id,
+                    task_input,
+                    resume_journal,
+                    sink.as_ref(),
+                )
+            }
+        } else {
+            let (index, input) = append_input.ok_or_else(|| {
+                ServiceError::new(ServiceErrorCode::Corrupt, "Missing patch input")
+            })?;
+            files::create_running_patch_at(&project, &run_id, &task, index, input, sink.as_ref())
+        };
+        if let Err(error) = patch_result {
             return Err(self.fail_start(
                 &project,
                 &run_directory,
@@ -1325,7 +1518,6 @@ impl RunManager {
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: run_directory.join("trace.jsonl"),
             models,
-            proposed_edit_count: Mutex::new(0),
         });
         spawn_rpc_reader(stdout, stdin, rpc_context, control.clone());
         spawn_log_reader(stderr, run_directory.join("run.log"), run_id, task_id, sink);
@@ -1595,7 +1787,11 @@ impl RunManager {
 
         {
             let mut state = self.lock_state()?;
-            if state.last.as_ref().is_some_and(|last| last.run_id == run_id) {
+            if state
+                .last
+                .as_ref()
+                .is_some_and(|last| last.run_id == run_id)
+            {
                 state.last = None;
             }
         }
@@ -1878,6 +2074,39 @@ fn validate_run_id(run_id: &str) -> Result<(), ServiceError> {
             "Run id must match [A-Za-z0-9-]{1,64}",
         ))
     }
+}
+
+fn task_run_record(
+    project: &ProjectServices,
+    task: &crate::types::task::TaskItem,
+) -> Result<Option<RunRecord>, ServiceError> {
+    let Some(run_id) = task.runs.as_ref().and_then(|runs| runs.last()) else {
+        return Ok(None);
+    };
+    validate_run_id(run_id)?;
+    let path = project
+        .root
+        .join(".praide")
+        .join("runs")
+        .join(run_id)
+        .join("run.json");
+    let bytes = fs::read(&path).map_err(|error| {
+        let code = if error.kind() == io::ErrorKind::NotFound {
+            ServiceErrorCode::NotFound
+        } else {
+            ServiceErrorCode::Io
+        };
+        ServiceError::new(code, error.to_string())
+    })?;
+    let record: RunRecord = serde_json::from_slice(&bytes)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Corrupt, error.to_string()))?;
+    if record.run_id != *run_id || record.task_id != task.id {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Task run reference does not match its run record",
+        ));
+    }
+    Ok(Some(record))
 }
 
 fn read_log_tail(path: &Path, max_lines: u32) -> io::Result<Vec<String>> {
@@ -2274,6 +2503,7 @@ impl RunManager {
             projects,
             task_id,
             expected_rev,
+            None,
             Arc::new(Registry::default()),
             sink,
             after_spawn,
@@ -2313,6 +2543,7 @@ mod tests {
 
     struct FakeState {
         exit_code: AtomicI32,
+        fail_spawn: AtomicBool,
         script: Mutex<Option<PathBuf>>,
     }
 
@@ -2340,29 +2571,44 @@ mod tests {
 
     struct FakeLauncher {
         state: Arc<FakeState>,
-        fail: bool,
     }
 
     impl ChildLauncher for FakeLauncher {
         fn spawn(&self, config: &LaunchConfig) -> io::Result<Box<dyn ChildProcess>> {
-            let patch_path = config
+            let patches_directory = config
                 .root
                 .join(".praide")
                 .join("runs")
                 .join(&config.run_id)
-                .join("patches")
-                .join("1.json");
-            let patch = fs::read(&patch_path)
-                .and_then(|bytes| serde_json::from_slice::<files::Patch>(&bytes).map_err(|error| {
-                    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
-                }))?;
-            if patch.status != files::PatchStatus::Running || patch.attempt != 1 {
+                .join("patches");
+            let mut running = Vec::new();
+            for entry in fs::read_dir(patches_directory)? {
+                let entry = entry?;
+                let path = entry.path();
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+                    && path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .is_some_and(|stem| stem.bytes().all(|byte| byte.is_ascii_digit()))
+                {
+                    let patch = fs::read(path).and_then(|bytes| {
+                        serde_json::from_slice::<files::Patch>(&bytes)
+                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+                    })?;
+                    if patch.status == files::PatchStatus::Running {
+                        running.push(patch);
+                    }
+                }
+            }
+            if running.len() != 1 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "first patch was not running before spawn",
+                    "spawn did not have exactly one running patch",
                 ));
             }
-            if self.fail {
+            if self.state.fail_spawn.load(Ordering::SeqCst) {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "uv missing"));
             }
             *self.state.script.lock().unwrap() = Some(config.script.clone());
@@ -2405,12 +2651,12 @@ mod tests {
             .unwrap();
         let fake = Arc::new(FakeState {
             exit_code: AtomicI32::new(-1),
+            fail_spawn: AtomicBool::new(fail_spawn),
             script: Mutex::new(None),
         });
         let manager = RunManager::with_options_and_grace(
             Arc::new(FakeLauncher {
                 state: fake.clone(),
-                fail: fail_spawn,
             }),
             timeout,
             finish_grace,
@@ -2446,12 +2692,12 @@ mod tests {
             .unwrap();
         let fake = Arc::new(FakeState {
             exit_code: AtomicI32::new(-1),
+            fail_spawn: AtomicBool::new(false),
             script: Mutex::new(None),
         });
         let manager = RunManager::with_options(
             Arc::new(FakeLauncher {
                 state: fake.clone(),
-                fail: false,
             }),
             Duration::from_secs(30),
             Some(data.path().to_path_buf()),
@@ -2746,9 +2992,10 @@ mod tests {
             services.tasks.get(&task.id).unwrap().runs,
             Some(vec!["other-run".into()])
         );
-        assert!(sink.events().iter().any(
-            |event| matches!(event, ChangeEvent::RunDeleted(id) if id == "finished-run")
-        ));
+        assert!(sink
+            .events()
+            .iter()
+            .any(|event| matches!(event, ChangeEvent::RunDeleted(id) if id == "finished-run")));
         assert!(manager.run_get().unwrap().is_none());
     }
 
@@ -2784,14 +3031,508 @@ mod tests {
         )
     }
 
+    fn start_with_feedback(
+        harness: &Harness,
+        feedback: Option<files::RunFeedback>,
+    ) -> Result<RunRecord, ServiceError> {
+        let task = harness
+            .project
+            .services()
+            .unwrap()
+            .tasks
+            .get(&harness.task_id)
+            .unwrap();
+        harness.manager.run_start_with_feedback(
+            &harness.project,
+            task.id,
+            task.rev,
+            feedback,
+            Arc::new(Registry::default()),
+            Arc::new(harness.sink.clone()),
+        )
+    }
+
+    fn ready_task(harness: &Harness) {
+        let tasks = &harness.project.services().unwrap().tasks;
+        let task = tasks.get(&harness.task_id).unwrap();
+        if task.status != TaskStatus::Ready {
+            tasks
+                .set_status(&task.id, TaskStatus::Ready, task.rev, Actor::Ui)
+                .unwrap();
+        }
+    }
+
+    fn finish_active(harness: &Harness, exit_code: i32) -> RunRecord {
+        harness.fake.exit_code.store(exit_code, Ordering::SeqCst);
+        wait_inactive(&harness.manager);
+        wait_outcome(&harness.manager)
+    }
+
     fn patch_for(harness: &Harness, run: &RunRecord) -> files::Patch {
         let project = harness.project.services().unwrap();
-        let summary = files::patch_list(&project, &run.run_id)
+        let (_, patch) = files::patch_records(&project, &run.run_id)
             .unwrap()
             .into_iter()
-            .next()
-            .expect("run should have its first patch");
-        files::patch_get(&project, &run.run_id, &summary.id).unwrap()
+            .last()
+            .expect("run should have a patch");
+        patch
+    }
+
+    #[test]
+    fn run_start_appends_feedback_or_changed_task_and_rejects_unchanged_input() {
+        let harness = harness(Duration::from_secs(3), false);
+        let first = start(&harness).unwrap();
+        let first_patch = patch_for(&harness, &first);
+        assert_eq!(
+            first_patch.input.as_ref().unwrap().kind,
+            files::PatchInputKind::Task
+        );
+        finish_active(&harness, 0);
+
+        ready_task(&harness);
+        let unchanged_error = start(&harness).unwrap_err();
+        assert_eq!(unchanged_error.code, ServiceErrorCode::Validation);
+        assert!(unchanged_error
+            .message
+            .contains("nothing changed since the last response"));
+        assert_eq!(
+            files::patch_records(&harness.project.services().unwrap(), &first.run_id)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        fs::write(harness._root.path().join("reference.txt"), "reference").unwrap();
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let continued = start_with_feedback(
+            &harness,
+            Some(files::RunFeedback {
+                text: Some("Please change the heading verbatim.".into()),
+                attachments: Some(vec![files::PatchAttachment {
+                    path: "reference.txt".into(),
+                }]),
+            }),
+        )
+        .unwrap();
+        assert_eq!(continued.run_id, first.run_id);
+        let feedback_patch = patch_for(&harness, &continued);
+        assert_ne!(feedback_patch.id, first_patch.id);
+        let feedback_input = feedback_patch.input.as_ref().unwrap();
+        assert_eq!(feedback_input.kind, files::PatchInputKind::Feedback);
+        assert_eq!(feedback_input.text, "Please change the heading verbatim.");
+        assert_eq!(feedback_input.attachments[0].path, "reference.txt");
+        finish_active(&harness, 0);
+
+        ready_task(&harness);
+        let services = harness.project.services().unwrap();
+        let task = services.tasks.get(&harness.task_id).unwrap();
+        let changed = services
+            .tasks
+            .set_acceptance_criteria(&task.id, Some("new criterion".into()), task.rev)
+            .unwrap();
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let task_run = start(&harness).unwrap();
+        let task_patch = patch_for(&harness, &task_run);
+        let task_input = task_patch.input.as_ref().unwrap();
+        assert_eq!(task_input.kind, files::PatchInputKind::Task);
+        assert!(task_input.text.is_empty());
+        assert_eq!(
+            task_input.task_rev,
+            services.tasks.get(&harness.task_id).unwrap().rev
+        );
+        assert_eq!(task_input.task_hash, task_hash(&changed).unwrap());
+        assert_eq!(task_run.run_id, first.run_id);
+        assert_eq!(
+            services.tasks.get(&harness.task_id).unwrap().runs,
+            Some(vec![first.run_id.clone()])
+        );
+        finish_active(&harness, 0);
+    }
+
+    #[test]
+    fn run_start_requires_an_existing_run_for_feedback_and_rejects_running_or_pending_patches() {
+        let harness = harness(Duration::from_secs(3), false);
+        let no_run_feedback = start_with_feedback(
+            &harness,
+            Some(files::RunFeedback {
+                text: Some("feedback".into()),
+                attachments: None,
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(no_run_feedback.code, ServiceErrorCode::Validation);
+        assert!(harness.manager.lock_state().unwrap().active.is_none());
+        assert!(harness
+            .project
+            .services()
+            .unwrap()
+            .tasks
+            .get(&harness.task_id)
+            .unwrap()
+            .runs
+            .is_none());
+
+        let run = start(&harness).unwrap();
+        let active_error = start(&harness).unwrap_err();
+        assert_eq!(active_error.code, ServiceErrorCode::RunActive);
+        let project = harness.project.services().unwrap();
+        files::propose_patch(
+            &project,
+            &run.run_id,
+            &harness.task_id,
+            &harness._root.path().join(".praide/runs").join(&run.run_id),
+            vec![files::PatchEdit::Write {
+                path: "pending.txt".into(),
+                content: "proposed".into(),
+            }],
+            "pending",
+            None,
+            &harness.sink,
+        )
+        .unwrap();
+        let pending = finish_active(&harness, 0);
+        assert_eq!(
+            patch_for(&harness, &pending).status,
+            files::PatchStatus::Pending
+        );
+        let pending_id = patch_for(&harness, &pending).id;
+        ready_task(&harness);
+        let pending_error = start(&harness).unwrap_err();
+        assert_eq!(pending_error.code, ServiceErrorCode::PatchConflict);
+        assert!(pending_error.message.contains(&pending_id));
+    }
+
+    #[test]
+    fn discarded_patch_accepts_feedback_as_a_new_patch() {
+        let harness = harness(Duration::from_secs(3), false);
+        let run = start(&harness).unwrap();
+        let project = harness.project.services().unwrap();
+        let original = files::propose_patch(
+            &project,
+            &run.run_id,
+            &harness.task_id,
+            &harness._root.path().join(".praide/runs").join(&run.run_id),
+            vec![files::PatchEdit::Write {
+                path: "discarded.txt".into(),
+                content: "proposed".into(),
+            }],
+            "discard",
+            None,
+            &harness.sink,
+        )
+        .unwrap();
+        finish_active(&harness, 0);
+        files::patch_discard(&project, &run.run_id, &original.id, false, &harness.sink).unwrap();
+        ready_task(&harness);
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let continued = start_with_feedback(
+            &harness,
+            Some(files::RunFeedback {
+                text: Some("new response after discard".into()),
+                attachments: None,
+            }),
+        )
+        .unwrap();
+        let appended = patch_for(&harness, &continued);
+        assert_ne!(appended.id, original.id);
+        assert_eq!(
+            appended.input.as_ref().unwrap().kind,
+            files::PatchInputKind::Feedback
+        );
+        assert_eq!(
+            files::patch_get(&project, &run.run_id, &original.id)
+                .unwrap()
+                .status,
+            files::PatchStatus::Discarded
+        );
+        assert!(harness.sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchCreated(summary) if summary.id == appended.id
+        )));
+        finish_active(&harness, 0);
+    }
+
+    #[test]
+    fn failed_patch_without_journal_accepts_feedback_without_changing_failure() {
+        let harness = harness(Duration::from_secs(3), false);
+        let run = start(&harness).unwrap();
+        finish_active(&harness, 1);
+        let project = harness.project.services().unwrap();
+        let failed = files::patch_records(&project, &run.run_id)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .1;
+        ready_task(&harness);
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let continued = start_with_feedback(
+            &harness,
+            Some(files::RunFeedback {
+                text: Some("try a different solution".into()),
+                attachments: None,
+            }),
+        )
+        .unwrap();
+        let appended = patch_for(&harness, &continued);
+        assert_ne!(appended.id, failed.id);
+        assert_eq!(
+            appended.input.as_ref().unwrap().kind,
+            files::PatchInputKind::Feedback
+        );
+        let unchanged = files::patch_get(&project, &run.run_id, &failed.id).unwrap();
+        assert_eq!(unchanged.status, files::PatchStatus::Failed);
+        assert_eq!(unchanged.rev, failed.rev);
+        assert_eq!(unchanged.result, failed.result);
+        finish_active(&harness, 0);
+    }
+
+    #[test]
+    fn failed_patch_without_journal_reopens_in_place_and_clears_retry_data() {
+        let harness = harness(Duration::from_secs(3), false);
+        let services = harness.project.services().unwrap();
+        let task = services.tasks.get(&harness.task_id).unwrap();
+        let task = services
+            .tasks
+            .add_subtask(&task.id, SubTask::new("durable step"), task.rev)
+            .unwrap();
+        let subtask = task.sub_tasks.as_ref().unwrap()[0].clone();
+        let first_run = start(&harness).unwrap();
+        let context = active_rpc_context(&harness, &first_run);
+        assert!(rpc::dispatch(
+            &context,
+            rpc_request(1, "step.start", serde_json::json!({"subtaskId":subtask.id}),),
+        )
+        .get("error")
+        .is_none());
+        assert!(rpc::dispatch(
+            &context,
+            rpc_request(
+                2,
+                "step.finish",
+                serde_json::json!({"subtaskId":subtask.id,"outcome":"needs_review"}),
+            ),
+        )
+        .get("error")
+        .is_none());
+        let before = patch_for(&harness, &first_run);
+        let failed_run = finish_active(&harness, 1);
+        assert_eq!(failed_run.steps.len(), 1);
+        let mut failed = files::patch_get(&services, &first_run.run_id, &before.id).unwrap();
+        failed.thinking = Some("old thinking".into());
+        failed.files.push(files::PatchFile {
+            path: "stale.txt".into(),
+            op: files::PatchOp::Create,
+            base_sha256: None,
+            before: None,
+            after: "stale".into(),
+        });
+        failed.steps.push(files::PatchStep {
+            subtask_id: "old-subtask".into(),
+            started_at: 1,
+            finished_at: Some(2),
+            thinking: Some("step".into()),
+            result: None,
+            files: Vec::new(),
+        });
+        failed.proposed_edit_count = 3;
+        let path = harness
+            ._root
+            .path()
+            .join(".praide/runs")
+            .join(&first_run.run_id)
+            .join("patches/1.json");
+        fs::write(&path, serde_json::to_vec_pretty(&failed).unwrap()).unwrap();
+
+        ready_task(&harness);
+        thread::sleep(Duration::from_millis(2));
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let retry = start(&harness).unwrap();
+        assert_eq!(retry.run_id, first_run.run_id);
+        assert!(retry.started_at > first_run.started_at);
+        assert!(retry.ended_at.is_none());
+        assert!(retry.outcome.is_none());
+        assert!(retry.reason.is_none());
+        assert!(retry.summary.is_none());
+        assert!(retry.steps.is_empty());
+
+        let reopened = patch_for(&harness, &retry);
+        assert_eq!(reopened.id, failed.id);
+        assert_eq!(reopened.created_at, failed.created_at);
+        assert_eq!(reopened.attempt, 2);
+        assert!(reopened.rev > failed.rev);
+        assert_eq!(reopened.status, files::PatchStatus::Running);
+        assert!(reopened.files.is_empty());
+        assert!(reopened.steps.is_empty());
+        assert!(reopened.thinking.is_none());
+        assert_eq!(reopened.proposed_edit_count, 0);
+        assert_eq!(
+            reopened.input.as_ref().unwrap().task_hash,
+            task_hash(&services.tasks.get(&harness.task_id).unwrap()).unwrap()
+        );
+        let events = harness.sink.events();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary) if summary.id == reopened.id && summary.rev == reopened.rev
+        )));
+        finish_active(&harness, 0);
+    }
+
+    #[test]
+    fn failed_patch_with_journal_resumes_and_feedback_is_blocked() {
+        let harness = harness(Duration::from_secs(3), false);
+        let services = harness.project.services().unwrap();
+        let task = services.tasks.get(&harness.task_id).unwrap();
+        let task = services
+            .tasks
+            .add_subtask(&task.id, SubTask::new("journal step"), task.rev)
+            .unwrap();
+        let subtask = task.sub_tasks.as_ref().unwrap()[0].clone();
+        let first_run = start(&harness).unwrap();
+        let context = active_rpc_context(&harness, &first_run);
+        for (request_id, method, params) in [
+            (1, "step.start", serde_json::json!({"subtaskId":subtask.id})),
+            (
+                2,
+                "step.finish",
+                serde_json::json!({"subtaskId":subtask.id,"outcome":"needs_review"}),
+            ),
+        ] {
+            assert!(
+                rpc::dispatch(&context, rpc_request(request_id, method, params))
+                    .get("error")
+                    .is_none()
+            );
+        }
+        let first_patch = files::propose_patch(
+            &services,
+            &first_run.run_id,
+            &harness.task_id,
+            &harness
+                ._root
+                .path()
+                .join(".praide/runs")
+                .join(&first_run.run_id),
+            vec![files::PatchEdit::Write {
+                path: "journaled.txt".into(),
+                content: "initial".into(),
+            }],
+            "journaled",
+            None,
+            &harness.sink,
+        )
+        .unwrap();
+        finish_active(&harness, 1);
+        ready_task(&harness);
+
+        let feedback_error = start_with_feedback(
+            &harness,
+            Some(files::RunFeedback {
+                text: Some("different response".into()),
+                attachments: None,
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(feedback_error.code, ServiceErrorCode::PatchConflict);
+        assert!(feedback_error.message.contains(&first_patch.id));
+
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let resumed = start(&harness).unwrap();
+        assert!(resumed.steps.is_empty());
+        let reopened = patch_for(&harness, &resumed);
+        assert_eq!(reopened.id, first_patch.id);
+        assert_eq!(reopened.attempt, 2);
+        assert_eq!(reopened.status, files::PatchStatus::Running);
+        assert_eq!(reopened.files[0].after, "initial");
+        assert_eq!(reopened.steps.len(), 1);
+        assert_eq!(
+            fs::read_to_string(harness._root.path().join("journaled.txt")).unwrap(),
+            "initial"
+        );
+        assert!(files::patch_has_journal(&services, &resumed.run_id, &reopened.id).unwrap());
+        assert_eq!(reopened.proposed_edit_count, 1);
+        assert_eq!(
+            reopened.input.as_ref().unwrap().task_hash,
+            task_hash(&services.tasks.get(&harness.task_id).unwrap()).unwrap()
+        );
+
+        let later = files::propose_patch(
+            &services,
+            &resumed.run_id,
+            &harness.task_id,
+            &harness
+                ._root
+                .path()
+                .join(".praide/runs")
+                .join(&resumed.run_id),
+            vec![files::PatchEdit::Write {
+                path: "journaled.txt".into(),
+                content: "merged".into(),
+            }],
+            "later",
+            None,
+            &harness.sink,
+        )
+        .unwrap();
+        assert_eq!(later.proposed_edit_count, 2);
+        assert_eq!(later.files[0].before.as_deref(), None);
+        assert_eq!(later.files[0].after, "merged");
+        assert!(files::patch_has_journal(&services, &resumed.run_id, &later.id).unwrap());
+        finish_active(&harness, 0);
+    }
+
+    #[test]
+    fn spawn_failures_fail_only_the_appended_or_reopened_patch() {
+        let appended = harness(Duration::from_secs(3), false);
+        let initial = start(&appended).unwrap();
+        let initial_patch = patch_for(&appended, &initial);
+        finish_active(&appended, 0);
+        ready_task(&appended);
+        appended.fake.fail_spawn.store(true, Ordering::SeqCst);
+        let error = start_with_feedback(
+            &appended,
+            Some(files::RunFeedback {
+                text: Some("append".into()),
+                attachments: None,
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::RuntimeUnavailable);
+        let patches =
+            files::patch_records(&appended.project.services().unwrap(), &initial.run_id).unwrap();
+        assert_eq!(patches.len(), 2);
+        assert_eq!(patches[0].1.id, initial_patch.id);
+        assert_eq!(patches[0].1.status, files::PatchStatus::Applied);
+        assert_eq!(patches[1].1.status, files::PatchStatus::Failed);
+        assert!(patches[1]
+            .1
+            .result
+            .as_ref()
+            .unwrap()
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("Could not start uv"));
+
+        let reopened = harness(Duration::from_secs(3), false);
+        let first = start(&reopened).unwrap();
+        let failed_patch = patch_for(&reopened, &first);
+        finish_active(&reopened, 1);
+        ready_task(&reopened);
+        reopened.fake.fail_spawn.store(true, Ordering::SeqCst);
+        let error = start(&reopened).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::RuntimeUnavailable);
+        let retry_patch = patch_for(&reopened, &reopened.manager.run_get().unwrap().unwrap());
+        assert_eq!(retry_patch.id, failed_patch.id);
+        assert_eq!(retry_patch.attempt, 2);
+        assert_eq!(retry_patch.status, files::PatchStatus::Failed);
+        assert!(retry_patch
+            .result
+            .as_ref()
+            .unwrap()
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("Could not start uv"));
     }
 
     fn wait_outcome(manager: &RunManager) -> RunRecord {
@@ -2845,7 +3586,6 @@ mod tests {
                     .join("runs")
                     .join(&run.run_id),
             )),
-            proposed_edit_count: Mutex::new(0),
         };
         rpc::dispatch(
             &context,
@@ -2859,37 +3599,23 @@ mod tests {
     }
 
     #[test]
-    fn fake_launcher_run_context_reports_first_and_retry_attempts() {
+    fn run_context_attempt_is_stable_when_a_task_run_is_reused() {
         let harness = harness(Duration::from_secs(3), false);
         let first = start(&harness).unwrap();
         assert_eq!(context_attempt(&harness, &first), 1);
-        harness.fake.exit_code.store(0, Ordering::SeqCst);
-        wait_outcome(&harness.manager);
-        wait_inactive(&harness.manager);
-
-        let task = harness
-            .project
-            .services()
-            .unwrap()
+        finish_active(&harness, 0);
+        ready_task(&harness);
+        let services = harness.project.services().unwrap();
+        let task = services.tasks.get(&harness.task_id).unwrap();
+        services
             .tasks
-            .get(&harness.task_id)
-            .unwrap();
-        harness
-            .project
-            .services()
-            .unwrap()
-            .tasks
-            .set_status(
-                &task.id,
-                crate::types::task::TaskStatus::Ready,
-                task.rev,
-                Actor::Ui,
-            )
+            .set_acceptance_criteria(&task.id, Some("changed input".into()), task.rev)
             .unwrap();
         harness.fake.exit_code.store(-1, Ordering::SeqCst);
 
-        let retry = start(&harness).unwrap();
-        assert_eq!(context_attempt(&harness, &retry), 2);
+        let continued = start(&harness).unwrap();
+        assert_eq!(continued.run_id, first.run_id);
+        assert_eq!(context_attempt(&harness, &continued), 1);
         harness.manager.run_cancel().unwrap();
         wait_inactive(&harness.manager);
     }
@@ -3011,6 +3737,17 @@ mod tests {
                 Actor::Ui,
             )
             .unwrap();
+        let task = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        h.project
+            .services()
+            .unwrap()
+            .tasks
+            .set_acceptance_criteria(
+                &task.id,
+                Some("changed before continuation".into()),
+                task.rev,
+            )
+            .unwrap();
         start(&h).unwrap();
         h.manager.run_cancel().unwrap();
         wait_inactive(&h.manager);
@@ -3040,6 +3777,15 @@ mod tests {
                     crate::types::task::TaskStatus::Ready,
                     task.rev,
                     Actor::Ui,
+                )
+                .unwrap();
+            let task = project_services.tasks.get(&task_id).unwrap();
+            project_services
+                .tasks
+                .set_acceptance_criteria(
+                    &task_id,
+                    Some("changed before continuation".into()),
+                    task.rev,
                 )
                 .unwrap();
             let task = project_services.tasks.get(&task_id).unwrap();
@@ -3078,7 +3824,6 @@ mod tests {
                 Arc::new(ModelCallControl::default()),
                 control.run_directory.clone(),
             )),
-            proposed_edit_count: Mutex::new(0),
         }
     }
 
@@ -3199,13 +3944,12 @@ mod tests {
                 {"id":subtasks[2].id,"title":"third","status":"ready"}
             ])
         );
-        assert_eq!(
-            rpc::dispatch(
-                &retry_context,
-                rpc_request(7, "run.context", serde_json::json!({})),
-            )["result"]["previous"]["outcome"],
-            "failed"
-        );
+        assert!(rpc::dispatch(
+            &retry_context,
+            rpc_request(7, "run.context", serde_json::json!({})),
+        )["result"]
+            .get("previous")
+            .is_none());
         harness.fake.exit_code.store(0, Ordering::SeqCst);
         wait_outcome(&harness.manager);
         wait_inactive(&harness.manager);
@@ -3458,10 +4202,7 @@ mod tests {
                 .status,
             crate::types::task::TaskStatus::NeedsReview
         );
-        assert_eq!(
-            patch_for(&h, &record).status,
-            files::PatchStatus::Applied
-        );
+        assert_eq!(patch_for(&h, &record).status, files::PatchStatus::Applied);
     }
 
     #[test]
@@ -3486,7 +4227,10 @@ mod tests {
         wait_inactive(&failed.manager);
         assert_eq!(record.outcome, Some(RunOutcome::Failed));
         assert_eq!(record.reason.as_deref(), Some("exit code 1"));
-        assert_eq!(patch_for(&failed, &record).status, files::PatchStatus::Failed);
+        assert_eq!(
+            patch_for(&failed, &record).status,
+            files::PatchStatus::Failed
+        );
     }
 
     #[test]
@@ -3734,7 +4478,10 @@ mod tests {
         assert_eq!(patch.status, files::PatchStatus::Failed);
         assert_eq!(patch.rev, 2);
         assert_eq!(
-            patch.result.as_ref().and_then(|result| result.reason.as_deref()),
+            patch
+                .result
+                .as_ref()
+                .and_then(|result| result.reason.as_deref()),
             Some("Could not start uv: uv missing")
         );
         assert!(h.sink.events().iter().any(|event| matches!(
@@ -3826,13 +4573,11 @@ mod tests {
                 .unwrap();
             let fake = Arc::new(FakeState {
                 exit_code: AtomicI32::new(-1),
+                fail_spawn: AtomicBool::new(false),
                 script: Mutex::new(None),
             });
             let mut manager = RunManager::with_options(
-                Arc::new(FakeLauncher {
-                    state: fake,
-                    fail: false,
-                }),
+                Arc::new(FakeLauncher { state: fake }),
                 Duration::from_secs(3),
                 Some(data.path().to_path_buf()),
                 manifest_dir.clone(),

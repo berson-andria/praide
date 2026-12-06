@@ -791,6 +791,25 @@ impl TaskService {
         run_id: String,
         actor: Actor,
     ) -> Result<TaskItem, ServiceError> {
+        self.start_with_run_reference(id, expected_rev, Some(run_id), actor)
+    }
+
+    pub fn start_existing_run(
+        &self,
+        id: &str,
+        expected_rev: u64,
+        actor: Actor,
+    ) -> Result<TaskItem, ServiceError> {
+        self.start_with_run_reference(id, expected_rev, None, actor)
+    }
+
+    fn start_with_run_reference(
+        &self,
+        id: &str,
+        expected_rev: u64,
+        run_id: Option<String>,
+        actor: Actor,
+    ) -> Result<TaskItem, ServiceError> {
         let _g = self.lock()?;
         let mut task = self.tasks.get(id)?;
         if task.status != TaskStatus::Ready
@@ -813,12 +832,14 @@ impl TaskService {
             ));
         }
         Self::check_transition(task.status, TaskStatus::Running, actor, false)?;
-        let mut runs = task.runs.take().unwrap_or_default();
-        runs.push(run_id);
-        if runs.len() > 50 {
-            runs.drain(..runs.len() - 50);
+        if let Some(run_id) = run_id {
+            let mut runs = task.runs.take().unwrap_or_default();
+            runs.push(run_id);
+            if runs.len() > 50 {
+                runs.drain(..runs.len() - 50);
+            }
+            task.runs = Some(runs);
         }
-        task.runs = Some(runs);
         task.status = TaskStatus::Running;
         task.updated_at = Some(now_ms());
         let updated = self.tasks.update(task, expected_rev)?;
@@ -830,9 +851,7 @@ impl TaskService {
         let _g = self.lock()?;
         let mut task = match self.tasks.get(id) {
             Ok(task) => task,
-            Err(error)
-                if error.code == crate::services::storage::StorageErrorCode::NotFound =>
-            {
+            Err(error) if error.code == crate::services::storage::StorageErrorCode::NotFound => {
                 return Ok(())
             }
             Err(error) => return Err(error.into()),
