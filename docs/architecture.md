@@ -134,8 +134,10 @@ response needs either a failure to retry or a changed input.
   and discard stay whole-patch. A workflow that uses steps only as hints has
   no steps. patch.subtaskId is removed; the step list replaces it.
 
-Open: caps on log, trace, calls and patch count per conversation; fate of
-task.runs. Decided: a patch that wrote no files finishes as applied.
+Decided: each process has fresh log, trace, and model-call byte allowances
+while retaining earlier output and continuing call numbering; a conversation
+allows 100 patches. Open: fate of task.runs. A patch that wrote no files
+finishes as applied.
 
 ## Output logs
 

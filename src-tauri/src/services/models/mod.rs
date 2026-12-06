@@ -6,7 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -635,6 +635,7 @@ pub struct ModelBroker {
     control: Arc<ModelCallControl>,
     run_directory: PathBuf,
     call_index: std::sync::atomic::AtomicU64,
+    call_bytes: AtomicU64,
     serial: Mutex<()>,
 }
 
@@ -651,6 +652,7 @@ impl ModelBroker {
             control,
             run_directory,
             call_index: std::sync::atomic::AtomicU64::new(0),
+            call_bytes: AtomicU64::new(0),
             serial: Mutex::new(()),
         }
     }
@@ -821,36 +823,10 @@ impl ModelBroker {
             tauri_plugin_log::log::error!("Model call record exceeds its 1 MB file limit");
             return;
         }
-        let entries = match fs::read_dir(&calls_dir) {
-            Ok(entries) => entries,
-            Err(error) => {
-                tauri_plugin_log::log::error!("Could not inspect model call directory: {error}");
-                return;
-            }
-        };
-        let mut used_bytes = 0u64;
-        for item in entries {
-            let entry = match item {
-                Ok(entry) => entry,
-                Err(error) => {
-                    tauri_plugin_log::log::error!("Could not inspect model call file: {error}");
-                    return;
-                }
-            };
-            let metadata = match entry.metadata() {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    tauri_plugin_log::log::error!("Could not inspect model call file: {error}");
-                    return;
-                }
-            };
-            if metadata.is_file() {
-                used_bytes = used_bytes.saturating_add(metadata.len());
-            }
-        }
+        let used_bytes = self.call_bytes.load(Ordering::SeqCst);
         if used_bytes.saturating_add(encoded.len() as u64) > MAX_CALLS_PER_RUN_BYTES {
             tauri_plugin_log::log::warn!(
-                "Model call records reached the 20 MB limit for run {}",
+                "Model call records reached the 20 MB limit for this process in run {}",
                 self.run_directory.display()
             );
             return;
@@ -865,7 +841,18 @@ impl ModelBroker {
                 .open(&path)
             {
                 Ok(mut file) => {
-                    if let Err(error) = std::io::Write::write_all(&mut file, &encoded) {
+                    let write_result = std::io::Write::write_all(&mut file, &encoded);
+                    let written_bytes = match file.metadata() {
+                        Ok(metadata) => metadata.len(),
+                        Err(error) => {
+                            tauri_plugin_log::log::error!(
+                                "Could not inspect written model call file: {error}"
+                            );
+                            encoded.len() as u64
+                        }
+                    };
+                    self.call_bytes.fetch_add(written_bytes, Ordering::SeqCst);
+                    if let Err(error) = write_result {
                         tauri_plugin_log::log::error!("Could not write model call record: {error}");
                     }
                     return;
@@ -958,6 +945,29 @@ mod tests {
             model_name: Some("remote-name".into()),
             api_key_ref: key_ref.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn reused_call_directory_keeps_prior_files_and_resets_the_process_allowance() {
+        let directory = tempdir().unwrap();
+        let calls = directory.path().join("calls");
+        fs::create_dir_all(&calls).unwrap();
+        let previous = vec![b'x'; MAX_CALLS_PER_RUN_BYTES as usize];
+        fs::write(calls.join("1.json"), &previous).unwrap();
+
+        for expected_index in [2, 3] {
+            let broker = ModelBroker::with_default_client(
+                Arc::new(Registry::default()),
+                Arc::new(ModelCallControl::default()),
+                directory.path().to_path_buf(),
+            );
+            broker.write_call_file(json!({"ok":true}));
+            assert!(calls.join(format!("{expected_index}.json")).is_file());
+        }
+        assert_eq!(
+            fs::metadata(calls.join("1.json")).unwrap().len(),
+            MAX_CALLS_PER_RUN_BYTES
+        );
     }
 
     fn read_request(stream: &mut TcpStream) -> String {

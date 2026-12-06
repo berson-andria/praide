@@ -44,7 +44,7 @@ written before that field was added are interpreted as version 1.
 Each file entry contains `path`, `op` (`create` or `modify`), optional
 `baseSha256`, optional `before`, and `after`.
 
-Patches are capped at 20 per run, 50 edits, 20 distinct files, and 1 MiB of
+Patches are capped at 100 per run, 50 edits, 20 distinct files, and 1 MiB of
 resulting text per `patch.propose` call. A patch allows four calls in total:
 200 edits, 80 distinct files, and 4 MiB of net resulting text. The persisted
 `proposedEditCount` increments in the patch record write and enforces the

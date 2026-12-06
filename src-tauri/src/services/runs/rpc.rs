@@ -24,7 +24,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::Instant,
@@ -177,6 +177,7 @@ pub struct RpcContext {
     pub sink: Arc<dyn EventSink>,
     pub version_mismatch: Arc<AtomicBool>,
     pub trace_path: PathBuf,
+    pub trace_bytes: AtomicU64,
     pub models: Arc<ModelBroker>,
 }
 
@@ -862,6 +863,7 @@ pub fn handle_line(ctx: &RpcContext, line: &str) -> Value {
         model.as_deref(),
         &response,
         started.elapsed().as_millis() as u64,
+        &ctx.trace_bytes,
     );
     response
 }
@@ -872,6 +874,7 @@ pub fn append_trace(
     model: Option<&str>,
     response: &Value,
     ms: u64,
+    written_bytes: &AtomicU64,
 ) {
     if let Some(parent) = path.parent() {
         if let Err(error) = fs::create_dir_all(parent) {
@@ -943,13 +946,7 @@ pub fn append_trace(
     options.create(true).append(true);
     match options.open(path) {
         Ok(mut file) => {
-            let size = match file.metadata() {
-                Ok(metadata) => metadata.len(),
-                Err(error) => {
-                    tauri_plugin_log::log::error!("Could not inspect run trace size: {error}");
-                    return;
-                }
-            };
+            let size = written_bytes.load(Ordering::SeqCst);
             if size >= MAX_TRACE_BYTES {
                 return;
             }
@@ -964,8 +961,34 @@ pub fn append_trace(
             if line.len() as u64 > MAX_TRACE_BYTES - size {
                 return;
             }
-            if let Err(error) = file.write_all(&line) {
-                tauri_plugin_log::log::error!("Could not append run trace: {error}");
+            let file_size_before = match file.metadata() {
+                Ok(metadata) => metadata.len(),
+                Err(error) => {
+                    tauri_plugin_log::log::error!("Could not inspect run trace size: {error}");
+                    return;
+                }
+            };
+            match file.write_all(&line) {
+                Ok(()) => {
+                    written_bytes.fetch_add(line.len() as u64, Ordering::SeqCst);
+                }
+                Err(error) => {
+                    tauri_plugin_log::log::error!("Could not append run trace: {error}");
+                    match file.metadata() {
+                        Ok(metadata) => {
+                            written_bytes.fetch_add(
+                                metadata.len().saturating_sub(file_size_before),
+                                Ordering::SeqCst,
+                            );
+                        }
+                        Err(error) => {
+                            tauri_plugin_log::log::error!(
+                                "Could not inspect partially written run trace: {error}"
+                            );
+                            written_bytes.store(MAX_TRACE_BYTES, Ordering::SeqCst);
+                        }
+                    };
+                }
             }
         }
         Err(error) => tauri_plugin_log::log::error!("Could not open run trace: {error}"),
@@ -1050,6 +1073,7 @@ mod tests {
             sink: Arc::new(sink.clone()),
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: run_directory.join("trace.jsonl"),
+            trace_bytes: AtomicU64::new(0),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry::default()),
                 Arc::new(ModelCallControl::default()),
@@ -1125,6 +1149,32 @@ mod tests {
     }
 
     #[test]
+    fn trace_append_uses_this_process_allowance_not_existing_file_size() {
+        let directory = tempdir().unwrap();
+        let trace = directory.path().join("trace.jsonl");
+        fs::write(&trace, vec![b'x'; MAX_TRACE_BYTES as usize]).unwrap();
+        let written_bytes = AtomicU64::new(0);
+        let response = json!({"jsonrpc":"2.0","id":1,"result":null});
+
+        append_trace(
+            &trace,
+            Some("run.finish"),
+            None,
+            &response,
+            1,
+            &written_bytes,
+        );
+
+        let contents = fs::read(&trace).unwrap();
+        assert_eq!(
+            contents.len(),
+            MAX_TRACE_BYTES as usize + written_bytes.load(Ordering::SeqCst) as usize
+        );
+        assert!(contents.ends_with(b"\n"));
+        assert!(written_bytes.load(Ordering::SeqCst) > 0);
+    }
+
+    #[test]
     fn patch_proposal_trace_contains_paths_and_sizes_without_text() {
         let directory = tempdir().unwrap();
         let trace = directory.path().join("trace.jsonl");
@@ -1141,7 +1191,14 @@ mod tests {
                 }]
             }
         });
-        append_trace(&trace, Some("patch.propose"), None, &response, 2);
+        append_trace(
+            &trace,
+            Some("patch.propose"),
+            None,
+            &response,
+            2,
+            &AtomicU64::new(0),
+        );
         let trace_text = fs::read_to_string(&trace).unwrap();
         assert!(trace_text.contains("\"path\":\"src/main.rs\""));
         assert!(trace_text.contains("\"bytes\":16"));
@@ -1968,6 +2025,7 @@ mod tests {
             trace_path: project
                 .root
                 .join(".praide/runs/integration-run/trace.jsonl"),
+            trace_bytes: AtomicU64::new(0),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry::default()),
                 Arc::new(ModelCallControl::default()),
@@ -2086,6 +2144,7 @@ mod tests {
             sink: Arc::new(sink),
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: run_directory.join("trace.jsonl"),
+            trace_bytes: AtomicU64::new(0),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry::default()),
                 Arc::new(ModelCallControl::default()),
@@ -2187,6 +2246,7 @@ mod tests {
             trace_path: project
                 .root
                 .join(".praide/runs/integration-retry/trace.jsonl"),
+            trace_bytes: AtomicU64::new(0),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry::default()),
                 Arc::new(ModelCallControl::default()),
@@ -2509,6 +2569,7 @@ mod tests {
             sink: Arc::new(NoopSink),
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: run_directory.join("trace.jsonl"),
+            trace_bytes: AtomicU64::new(0),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry {
                     models: vec![ModelEntry {

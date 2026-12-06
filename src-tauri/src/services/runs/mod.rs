@@ -1229,6 +1229,11 @@ impl RunManager {
             let run_id = uuid::Uuid::new_v4().to_string();
             (run_id, None, Some((1, task_input.clone())), false)
         };
+        let patch_index = append_input
+            .as_ref()
+            .map(|(index, _)| *index)
+            .or_else(|| existing_patches.last().map(|(index, _)| *index))
+            .unwrap_or(1);
         let task = if existing_run.is_some() {
             project
                 .tasks
@@ -1329,16 +1334,19 @@ impl RunManager {
             })?;
             files::create_running_patch_at(&project, &run_id, &task, index, input, sink.as_ref())
         };
-        if let Err(error) = patch_result {
-            return Err(self.fail_start(
-                &project,
-                &run_directory,
-                record,
-                error.message,
-                error.code,
-                sink,
-            ));
-        }
+        let patch = match patch_result {
+            Ok(patch) => patch,
+            Err(error) => {
+                return Err(self.fail_start(
+                    &project,
+                    &run_directory,
+                    record,
+                    error.message,
+                    error.code,
+                    sink,
+                ));
+            }
+        };
         let Some(sdk_dir) = sdk_dir(
             cfg!(debug_assertions),
             &self.inner.manifest_dir,
@@ -1436,6 +1444,8 @@ impl RunManager {
                 ));
             }
         };
+        let spawn_log_bytes =
+            append_spawn_log_line(&run_directory.join("run.log"), patch_index, patch.attempt);
         if let Err(error) = after_spawn() {
             return Err(self.fail_spawned_child(
                 child.as_mut(),
@@ -1534,10 +1544,18 @@ impl RunManager {
             sink: sink.clone(),
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: run_directory.join("trace.jsonl"),
+            trace_bytes: std::sync::atomic::AtomicU64::new(0),
             models,
         });
         spawn_rpc_reader(stdout, stdin, rpc_context, control.clone());
-        spawn_log_reader(stderr, run_directory.join("run.log"), run_id, task_id, sink);
+        spawn_log_reader(
+            stderr,
+            run_directory.join("run.log"),
+            run_id,
+            task_id,
+            sink,
+            spawn_log_bytes,
+        );
         spawn_waiter(
             self.inner.clone(),
             control,
@@ -2268,7 +2286,14 @@ fn spawn_rpc_reader(
                 let response = match line {
                     Ok(line) => rpc::handle_line(&context, &line),
                     Err(response) => {
-                        rpc::append_trace(&context.trace_path, None, None, &response, 0);
+                        rpc::append_trace(
+                            &context.trace_path,
+                            None,
+                            None,
+                            &response,
+                            0,
+                            &context.trace_bytes,
+                        );
                         response
                     }
                 };
@@ -2309,6 +2334,7 @@ fn spawn_log_reader(
     run_id: String,
     _task_id: String,
     sink: Arc<dyn EventSink>,
+    mut logged_bytes: u64,
 ) {
     thread::spawn(move || {
         let mut log = match OpenOptions::new().create(true).append(true).open(&log_path) {
@@ -2318,16 +2344,6 @@ fn spawn_log_reader(
                 None
             }
         };
-        let mut logged_bytes = 0;
-        if let Some(file) = log.as_ref() {
-            match file.metadata() {
-                Ok(metadata) => logged_bytes = metadata.len(),
-                Err(error) => {
-                    tauri_plugin_log::log::error!("Could not inspect workflow log size: {error}");
-                    log = None;
-                }
-            }
-        }
         let mut pending = Vec::new();
         let mut batch_started = Instant::now();
         let mut partial = Vec::new();
@@ -2389,6 +2405,37 @@ fn spawn_log_reader(
             });
         }
     });
+}
+
+fn append_spawn_log_line(log_path: &Path, patch_index: usize, attempt: u32) -> u64 {
+    let line = format!("spawn patch {patch_index} attempt {attempt}\n");
+    let mut file = match OpenOptions::new().create(true).append(true).open(log_path) {
+        Ok(file) => file,
+        Err(error) => {
+            tauri_plugin_log::log::error!("Could not write workflow spawn log line: {error}");
+            return 0;
+        }
+    };
+    let size_before = match file.metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) => {
+            tauri_plugin_log::log::error!("Could not inspect workflow log size: {error}");
+            return 0;
+        }
+    };
+    let write_result = file.write_all(line.as_bytes());
+    if let Err(error) = write_result {
+        tauri_plugin_log::log::error!("Could not write workflow spawn log line: {error}");
+    }
+    match file.metadata() {
+        Ok(metadata) => metadata.len().saturating_sub(size_before),
+        Err(error) => {
+            tauri_plugin_log::log::error!(
+                "Could not inspect workflow log after spawn line: {error}"
+            );
+            line.len() as u64
+        }
+    }
 }
 
 fn spawn_waiter(
@@ -2553,6 +2600,7 @@ mod tests {
     use crate::services::{
         project::ProjectState,
         service_error::{NoopSink, RecordingSink, ServiceErrorCode},
+        task_service::NewSubTask,
     };
     use crate::types::task::{SubTask, TaskStatus};
     use std::{io::Cursor, sync::atomic::AtomicI32};
@@ -2920,6 +2968,34 @@ mod tests {
     }
 
     #[test]
+    fn reused_run_log_gets_fresh_process_allowance_and_one_spawn_line_per_spawn() {
+        let directory = tempdir().unwrap();
+        let log_path = directory.path().join("run.log");
+        fs::write(&log_path, vec![b'x'; MAX_LOG_BYTES as usize]).unwrap();
+        append_spawn_log_line(&log_path, 100, 1);
+        let second_spawn_bytes = append_spawn_log_line(&log_path, 100, 2);
+        let output = b"second process output\n";
+        let expected_len = fs::metadata(&log_path).unwrap().len() + output.len() as u64;
+        spawn_log_reader(
+            Box::new(Cursor::new(output)),
+            log_path.clone(),
+            "run-1".into(),
+            "task-1".into(),
+            Arc::new(NoopSink),
+            second_spawn_bytes,
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while fs::metadata(&log_path).unwrap().len() < expected_len && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let log = fs::read_to_string(&log_path).unwrap();
+        assert!(log.ends_with("spawn patch 100 attempt 2\nsecond process output\n"));
+        assert_eq!(log.matches("spawn patch 100 attempt 1\n").count(), 1);
+        assert_eq!(log.matches("spawn patch 100 attempt 2\n").count(), 1);
+    }
+
+    #[test]
     fn run_get_by_id_reads_finished_records_and_reports_invalid_or_missing_ids() {
         let root = tempdir().unwrap();
         let project = ProjectState::default();
@@ -3203,6 +3279,23 @@ mod tests {
             Some(vec![first.run_id.clone()])
         );
         finish_active(&harness, 0);
+
+        let run_log = fs::read_to_string(
+            harness
+                ._root
+                .path()
+                .join(".praide/runs")
+                .join(&first.run_id)
+                .join("run.log"),
+        )
+        .unwrap();
+        for line in [
+            "spawn patch 1 attempt 1",
+            "spawn patch 2 attempt 1",
+            "spawn patch 3 attempt 1",
+        ] {
+            assert_eq!(run_log.matches(line).count(), 1);
+        }
     }
 
     #[test]
@@ -3794,6 +3887,7 @@ mod tests {
             sink: Arc::new(NoopSink),
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: harness._root.path().join("trace.jsonl"),
+            trace_bytes: std::sync::atomic::AtomicU64::new(0),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry::default()),
                 Arc::new(ModelCallControl::default()),
@@ -3841,6 +3935,20 @@ mod tests {
     #[test]
     fn stale_revision_during_finalization_retries_once() {
         let h = harness(Duration::from_secs(3), false);
+        let services = h.project.services().unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+        let task = services
+            .tasks
+            .add_new_subtask(
+                &h.task_id,
+                NewSubTask {
+                    title: "revision bump".into(),
+                    description: None,
+                },
+                task.rev,
+            )
+            .unwrap();
+        let subtask_id = task.sub_tasks.unwrap()[0].id.clone();
         start(&h).unwrap();
         let control = h.manager.lock_state().unwrap().active.clone().unwrap();
         let tasks = h.project.services().unwrap().tasks.clone();
@@ -3848,9 +3956,13 @@ mod tests {
         let mut bumped = false;
         finalize_after_guard_with_hook(&h.manager.inner, &control, 0, || {
             if !bumped {
-                let task = tasks.get(&task_id).unwrap();
                 tasks
-                    .set_acceptance_criteria(&task_id, Some("concurrent update".into()), task.rev)
+                    .set_subtask_status(
+                        &task_id,
+                        &subtask_id,
+                        TaskStatus::NeedsReview,
+                        Actor::System,
+                    )
                     .unwrap();
                 bumped = true;
             }
@@ -3877,6 +3989,20 @@ mod tests {
     #[test]
     fn repeated_stale_revision_persists_task_update_failure_without_panicking() {
         let h = harness(Duration::from_secs(3), false);
+        let services = h.project.services().unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+        let task = services
+            .tasks
+            .add_new_subtask(
+                &h.task_id,
+                NewSubTask {
+                    title: "revision bump".into(),
+                    description: None,
+                },
+                task.rev,
+            )
+            .unwrap();
+        let subtask_id = task.sub_tasks.unwrap()[0].id.clone();
         start(&h).unwrap();
         let control = h.manager.lock_state().unwrap().active.clone().unwrap();
         let tasks = h.project.services().unwrap().tasks.clone();
@@ -3884,12 +4010,16 @@ mod tests {
         let mut updates = 0;
         finalize_after_guard_with_hook(&h.manager.inner, &control, 0, || {
             updates += 1;
-            let task = tasks.get(&task_id).unwrap();
             tasks
-                .set_acceptance_criteria(
+                .set_subtask_status(
                     &task_id,
-                    Some(format!("concurrent update {updates}")),
-                    task.rev,
+                    &subtask_id,
+                    if updates == 1 {
+                        TaskStatus::NeedsReview
+                    } else {
+                        TaskStatus::Failed
+                    },
+                    Actor::System,
                 )
                 .unwrap();
         });
@@ -4037,6 +4167,7 @@ mod tests {
             sink: control.sink.clone(),
             version_mismatch: Arc::new(AtomicBool::new(false)),
             trace_path: harness._root.path().join("trace.jsonl"),
+            trace_bytes: std::sync::atomic::AtomicU64::new(0),
             models: Arc::new(ModelBroker::with_default_client(
                 Arc::new(Registry::default()),
                 Arc::new(ModelCallControl::default()),

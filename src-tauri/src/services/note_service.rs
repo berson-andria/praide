@@ -5,7 +5,7 @@ use crate::{
     },
     types::{
         note::{NoteAnchor, NoteItem, NoteStatus},
-        task::TaskItem,
+        task::{TaskItem, TaskStatus},
     },
 };
 use serde::Deserialize;
@@ -126,9 +126,22 @@ impl NoteService {
     }
     pub fn delete(&self, id: &str) -> Result<(), ServiceError> {
         let _g = self.lock()?;
+        let tasks = self.tasks.list()?.records;
+        if tasks.iter().any(|task| {
+            task.status == TaskStatus::Running
+                && task
+                    .linked_note_ids
+                    .as_ref()
+                    .is_some_and(|ids| ids.iter().any(|linked_id| linked_id == id))
+        }) {
+            return Err(ServiceError::new(
+                ServiceErrorCode::RunActive,
+                "Cannot delete a linked note while a workflow run is active",
+            ));
+        }
         self.notes.delete(id)?;
         let mut events = Vec::new();
-        for mut t in self.tasks.list()?.records {
+        for mut t in tasks {
             if t.linked_note_ids
                 .as_ref()
                 .is_some_and(|ids| ids.iter().any(|x| x == id))
@@ -227,9 +240,10 @@ impl NoteService {
 mod tests {
     use super::*;
     use crate::services::{
-        service_error::{RecordingSink, ServiceErrorCode},
+        service_error::{Actor, RecordingSink, ServiceErrorCode},
         task_service::TaskService,
     };
+    use crate::types::task::TaskStatus;
     use std::sync::Arc;
     use tempfile::tempdir;
     #[test]
@@ -291,5 +305,32 @@ mod tests {
             1
         );
         assert_eq!(tasks.get(&t.id).unwrap().linked_note_ids, None);
+    }
+    #[test]
+    fn deleting_linked_note_is_blocked_while_task_is_running() {
+        let d = tempdir().unwrap();
+        let lock = Arc::new(Mutex::new(()));
+        let sink = RecordingSink::default();
+        let notes = NoteService::new(d.path(), lock.clone(), sink.clone());
+        let tasks = TaskService::new(d.path(), lock, sink);
+        let note = notes.create(NoteItem::new("n")).unwrap();
+        let mut item = TaskItem::new("running");
+        item.linked_note_ids = Some(vec![note.id.clone()]);
+        let task = tasks.create(item).unwrap();
+        tasks
+            .set_status(&task.id, TaskStatus::Running, task.rev, Actor::Ui)
+            .unwrap();
+
+        assert_eq!(
+            notes.delete(&note.id).unwrap_err().code,
+            ServiceErrorCode::RunActive
+        );
+        assert!(notes.get(&note.id).is_ok());
+        assert!(tasks
+            .get(&task.id)
+            .unwrap()
+            .linked_note_ids
+            .unwrap()
+            .contains(&note.id));
     }
 }

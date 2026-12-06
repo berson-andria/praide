@@ -154,6 +154,15 @@ impl TaskService {
     fn emit_changed(&self, t: TaskItem) {
         self.sink.emit(ChangeEvent::TaskUpdated(t));
     }
+    fn ensure_content_editable(task: &TaskItem) -> Result<(), ServiceError> {
+        if task.status == TaskStatus::Running {
+            return Err(ServiceError::new(
+                ServiceErrorCode::RunActive,
+                "Cannot edit task content while a workflow run is active",
+            ));
+        }
+        Ok(())
+    }
     fn reconcile_locked(&self) -> Result<Vec<TaskItem>, ServiceError> {
         let tasks = self.all()?;
         let note_ids: HashSet<String> = self
@@ -179,13 +188,15 @@ impl TaskService {
                 }
             }
             if let Some(ids) = t.linked_note_ids.as_mut() {
-                let before = ids.len();
-                ids.retain(|id| note_ids.contains(id));
-                if before != ids.len() {
-                    dirty = true;
-                }
-                if ids.is_empty() {
-                    t.linked_note_ids = None;
+                if t.status != TaskStatus::Running {
+                    let before = ids.len();
+                    ids.retain(|id| note_ids.contains(id));
+                    if before != ids.len() {
+                        dirty = true;
+                    }
+                    if ids.is_empty() {
+                        t.linked_note_ids = None;
+                    }
                 }
             }
             if dirty {
@@ -626,6 +637,7 @@ impl TaskService {
                 "Stale revision",
             ));
         }
+        Self::ensure_content_editable(&task)?;
         if let Some(title) = patch.title {
             task.title = title;
         }
@@ -885,6 +897,13 @@ impl TaskService {
         let _g = self.lock()?;
         self.validate_dependency(id, dep.as_deref())?;
         let mut t = self.tasks.get(id)?;
+        if t.rev != expected_rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        Self::ensure_content_editable(&t)?;
         t.depends_on = dep;
         t.updated_at = Some(now_ms());
         let t = self.tasks.update(t, expected_rev)?;
@@ -904,6 +923,13 @@ impl TaskService {
         let anchors = Self::normalize_and_validate_anchors(anchors)?;
         let _g = self.lock()?;
         let mut t = self.tasks.get(id)?;
+        if t.rev != expected_rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        Self::ensure_content_editable(&t)?;
         t.anchors = anchors;
         t.schema_version = t.schema_version.max(TASK_SCHEMA_VERSION);
         t.updated_at = Some(now_ms());
@@ -921,6 +947,13 @@ impl TaskService {
         let _g = self.lock()?;
         self.notes.get(note_id)?;
         let mut t = self.tasks.get(id)?;
+        if t.rev != expected_rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        Self::ensure_content_editable(&t)?;
         if !t
             .linked_note_ids
             .as_ref()
@@ -950,6 +983,7 @@ impl TaskService {
                 "Stale revision",
             ));
         }
+        Self::ensure_content_editable(&t)?;
         if let Some(v) = t.linked_note_ids.as_mut() {
             v.retain(|n| n != note_id);
         }
@@ -1014,9 +1048,16 @@ impl TaskService {
         v: Option<String>,
         rev: u64,
     ) -> Result<TaskItem, ServiceError> {
-        let mut t = self.get(id)?;
-        t.acceptance_criteria = v;
         let _g = self.lock()?;
+        let mut t = self.tasks.get(id)?;
+        if t.rev != rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        Self::ensure_content_editable(&t)?;
+        t.acceptance_criteria = v;
         t.updated_at = Some(now_ms());
         let t = self.tasks.update(t, rev)?;
         drop(_g);
@@ -1046,6 +1087,13 @@ impl TaskService {
     ) -> Result<TaskItem, ServiceError> {
         let _g = self.lock()?;
         let mut t = self.get(id)?;
+        if t.rev != rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        Self::ensure_content_editable(&t)?;
         st.id = uuid::Uuid::new_v4().to_string();
         st.status = TaskStatus::Ready;
         st.updated_at = None;
@@ -1076,6 +1124,13 @@ impl TaskService {
     ) -> Result<TaskItem, ServiceError> {
         let _g = self.lock()?;
         let mut t = self.get(id)?;
+        if t.rev != rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        let task_status = t.status;
         let list = t
             .sub_tasks
             .as_mut()
@@ -1084,7 +1139,15 @@ impl TaskService {
             .iter()
             .find(|x| x.id == sub_id)
             .ok_or_else(|| ServiceError::new(ServiceErrorCode::NotFound, "Subtask not found"))?;
-        Self::check_transition(old.status, st.status, actor, true)?;
+        let content_changed = old.title != st.title || old.description != st.description;
+        let old_status = old.status;
+        if actor == Actor::Ui && content_changed && task_status == TaskStatus::Running {
+            return Err(ServiceError::new(
+                ServiceErrorCode::RunActive,
+                "Cannot edit task content while a workflow run is active",
+            ));
+        }
+        Self::check_transition(old_status, st.status, actor, true)?;
         *list.iter_mut().find(|x| x.id == sub_id).unwrap() = st;
         t.updated_at = Some(now_ms());
         let t = self.tasks.update(t, rev)?;
@@ -1133,6 +1196,16 @@ impl TaskService {
         actor: Actor,
     ) -> Result<TaskItem, ServiceError> {
         let mut task = self.get(id)?;
+        if task.rev != rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        let content_edit_requested = patch.title.is_some() || patch.description.is_some();
+        if actor == Actor::Ui && content_edit_requested {
+            Self::ensure_content_editable(&task)?;
+        }
         let subtask = task
             .sub_tasks
             .as_mut()
@@ -1157,6 +1230,13 @@ impl TaskService {
     ) -> Result<TaskItem, ServiceError> {
         let _g = self.lock()?;
         let mut t = self.get(id)?;
+        if t.rev != rev {
+            return Err(ServiceError::new(
+                ServiceErrorCode::StaleRev,
+                "Stale revision",
+            ));
+        }
+        Self::ensure_content_editable(&t)?;
         if let Some(v) = t.sub_tasks.as_mut() {
             v.retain(|x| x.id != sub_id);
         }
@@ -1175,7 +1255,7 @@ mod tests {
         services::{note_service::NoteService, service_error::RecordingSink},
         types::{
             note::NoteItem,
-            task::{TaskItem, TaskStatus},
+            task::{SubTask, TaskItem, TaskStatus},
         },
     };
     use tempfile::tempdir;
@@ -1187,6 +1267,135 @@ mod tests {
             NoteService::new(root, lock, sink.clone()),
             sink,
         )
+    }
+    #[test]
+    fn task_content_edits_are_blocked_while_running_but_status_updates_continue() {
+        let d = tempdir().unwrap();
+        let (s, notes, _) = services(d.path());
+        let note = notes.create(NoteItem::new("linked")).unwrap();
+        let mut item = TaskItem::new("task");
+        item.linked_note_ids = Some(vec![note.id.clone()]);
+        item.sub_tasks = Some(vec![SubTask::new("step")]);
+        let task = s.create(item).unwrap();
+        let running = s
+            .set_status(&task.id, TaskStatus::Running, task.rev, Actor::Ui)
+            .unwrap();
+        let subtask_id = running.sub_tasks.as_ref().unwrap()[0].id.clone();
+        let blocked = |result: Result<TaskItem, ServiceError>| {
+            assert_eq!(result.unwrap_err().code, ServiceErrorCode::RunActive);
+        };
+
+        blocked(s.update(
+            &task.id,
+            TaskPatch {
+                title: Some("changed".into()),
+                description: None,
+            },
+            running.rev,
+        ));
+        blocked(s.set_dependency(&task.id, None, running.rev));
+        blocked(s.set_anchors(&task.id, None, running.rev));
+        blocked(s.link_note(&task.id, &note.id, running.rev));
+        blocked(s.unlink_note(&task.id, &note.id, running.rev));
+        blocked(s.set_acceptance_criteria(&task.id, Some("criteria".into()), running.rev));
+        blocked(s.add_new_subtask(
+            &task.id,
+            NewSubTask {
+                title: "another".into(),
+                description: None,
+            },
+            running.rev,
+        ));
+        blocked(s.patch_subtask(
+            &task.id,
+            &subtask_id,
+            SubTaskPatch {
+                title: Some("renamed".into()),
+                ..SubTaskPatch::default()
+            },
+            running.rev,
+            Actor::Ui,
+        ));
+        blocked(s.delete_subtask(&task.id, &subtask_id, running.rev));
+
+        let ui_status = s
+            .patch_subtask(
+                &task.id,
+                &subtask_id,
+                SubTaskPatch {
+                    status: Some(TaskStatus::Failed),
+                    ..SubTaskPatch::default()
+                },
+                running.rev,
+                Actor::Ui,
+            )
+            .unwrap();
+        assert_eq!(ui_status.sub_tasks.unwrap()[0].status, TaskStatus::Failed);
+        let stepped = s
+            .set_subtask_status(
+                &task.id,
+                &subtask_id,
+                TaskStatus::NeedsReview,
+                Actor::Script,
+            )
+            .unwrap();
+        let finalized = s
+            .set_status(
+                &task.id,
+                TaskStatus::NeedsReview,
+                stepped.rev,
+                Actor::System,
+            )
+            .unwrap();
+        assert_eq!(finalized.status, TaskStatus::NeedsReview);
+
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::Blocked,
+            TaskStatus::NeedsReview,
+            TaskStatus::Failed,
+            TaskStatus::Completed,
+        ] {
+            let task = if status == TaskStatus::Blocked {
+                let dependency = s.create(TaskItem::new("dependency")).unwrap();
+                let mut dependent = TaskItem::new("editable");
+                dependent.depends_on = Some(dependency.id);
+                s.create(dependent).unwrap()
+            } else {
+                s.create(TaskItem::new("editable")).unwrap()
+            };
+            let task = match status {
+                TaskStatus::Ready | TaskStatus::Blocked => task,
+                _ => {
+                    let running = s
+                        .set_status(&task.id, TaskStatus::Running, task.rev, Actor::Ui)
+                        .unwrap();
+                    s.set_status(
+                        &running.id,
+                        status,
+                        running.rev,
+                        match status {
+                            TaskStatus::NeedsReview => Actor::Script,
+                            TaskStatus::Failed => Actor::System,
+                            TaskStatus::Completed => Actor::Ui,
+                            _ => unreachable!(),
+                        },
+                    )
+                    .unwrap()
+                }
+            };
+            assert_eq!(task.status, status);
+            assert!(s
+                .update(
+                    &task.id,
+                    TaskPatch {
+                        title: Some("edited".into()),
+                        description: None,
+                    },
+                    task.rev,
+                )
+                .is_ok());
+        }
     }
     #[test]
     fn own_task_write_is_suppressed_and_same_rev_external_edit_reloads() {

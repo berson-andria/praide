@@ -22,7 +22,7 @@ const MAX_PATCH_AFTER_BYTES: usize = 1_024 * 1_024;
 const MAX_PATCH_TOTAL_EDITS: usize = MAX_PATCH_EDITS * 4;
 const MAX_PATCH_TOTAL_FILES: usize = MAX_PATCH_FILES * 4;
 const MAX_PATCH_TOTAL_AFTER_BYTES: usize = MAX_PATCH_AFTER_BYTES * 4;
-const MAX_PATCHES_PER_RUN: usize = 20;
+const MAX_PATCHES_PER_RUN: usize = 100;
 const PATCH_JOURNAL_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -625,7 +625,7 @@ pub fn create_running_patch_at(
         .count();
     if existing >= MAX_PATCHES_PER_RUN {
         return Err(ServiceError::validation(
-            "Run has reached the 20 patch limit",
+            "Run has reached the 100 patch limit",
         ));
     }
 
@@ -1021,7 +1021,7 @@ fn create_test_running_patch(
         .count();
     if existing >= MAX_PATCHES_PER_RUN {
         return Err(ServiceError::validation(
-            "Run has reached the 20 patch limit",
+            "Run has reached the 100 patch limit",
         ));
     }
     let mut index = 1usize;
@@ -2732,6 +2732,51 @@ mod tests {
         task.id = "patch-task".into();
         let task = project.tasks.create(task).unwrap();
         (state, project, task.id)
+    }
+
+    #[test]
+    fn run_patch_limit_allows_one_hundred_and_rejects_the_next_patch() {
+        let directory = tempfile::tempdir().unwrap();
+        let (state, project, task_id) = test_project(directory.path());
+        let task = project.tasks.get(&task_id).unwrap();
+        let sink = RecordingSink::default();
+
+        for index in 1..=MAX_PATCHES_PER_RUN {
+            let input = PatchInput {
+                kind: PatchInputKind::Task,
+                text: String::new(),
+                task_rev: task.rev,
+                task_hash: super::super::task_hash(&task).unwrap(),
+                attachments: Vec::new(),
+            };
+            create_running_patch_at(project.as_ref(), "patch-limit", &task, index, input, &sink)
+                .unwrap();
+        }
+
+        let error = create_running_patch_at(
+            project.as_ref(),
+            "patch-limit",
+            &task,
+            MAX_PATCHES_PER_RUN + 1,
+            PatchInput {
+                kind: PatchInputKind::Task,
+                text: String::new(),
+                task_rev: task.rev,
+                task_hash: super::super::task_hash(&task).unwrap(),
+                attachments: Vec::new(),
+            },
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert_eq!(error.message, "Run has reached the 100 patch limit");
+        assert_eq!(
+            patch_records(project.as_ref(), "patch-limit")
+                .unwrap()
+                .len(),
+            100
+        );
+        state.close().unwrap();
     }
 
     #[test]
@@ -4787,14 +4832,14 @@ mod tests {
     }
 
     #[test]
-    fn propose_enforces_twenty_patch_limit_per_run() {
+    fn propose_enforces_one_hundred_patch_limit_per_run() {
         let dir = tempfile::tempdir().unwrap();
         let (_state, project, task_id) = test_project(dir.path());
         let sink = RecordingSink::default();
-        for index in 0..20 {
+        for index in 0..100 {
             propose(
                 project.as_ref(),
-                "run-20",
+                "run-100",
                 &task_id,
                 &project.root,
                 vec![PatchEdit::Write {
@@ -4809,11 +4854,11 @@ mod tests {
         }
         let error = propose(
             project.as_ref(),
-            "run-20",
+            "run-100",
             &task_id,
             &project.root,
             vec![PatchEdit::Write {
-                path: "patch-21.txt".into(),
+                path: "patch-101.txt".into(),
                 content: "x".into(),
             }],
             "limited",
@@ -4822,7 +4867,8 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, ServiceErrorCode::Validation);
-        assert!(!dir.path().join("patch-21.txt").exists());
+        assert_eq!(error.message, "Run has reached the 100 patch limit");
+        assert!(!dir.path().join("patch-101.txt").exists());
     }
 
     #[test]

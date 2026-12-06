@@ -83,8 +83,18 @@ workflows. Spawn failure marks only the patch being started as failed.
 The run record is reused too: each spawn refreshes `startedAt`, workflow,
 source, and script hash; clears `endedAt`, outcome, reason, and summary; and
 starts with empty `RunRecord.steps`. `Patch.steps` are the durable step history.
-`run.log` and `trace.jsonl` append across reuse. Model-call files append under
-the next unused numeric filename, continuing after existing calls.
+Task content edits are refused with `RunActive` while the task is `running`;
+task and subtask status updates used by starts, steps, recovery, and
+finalization remain available. A linked note cannot be deleted while doing so
+would change a running task's `linkedNoteIds`.
+
+Each successful child spawn appends one plain-text line to `run.log` in the
+form `spawn patch <index> attempt <n>`; it contains no task content.
+`run.log` and `trace.jsonl` append across reuse, and each spawned process gets
+its own 5 MB allowance for each file. Model-call files append under the next
+unused numeric filename, continuing after existing calls; each process gets a
+fresh 20 MB total allowance, with the existing 1 MB per-file cap. Earlier
+output remains in place and does not consume the next process's allowance.
 The model registry is loaded for each `run_start` call and is not persisted in
 the run record.
 
@@ -495,9 +505,9 @@ Run data is stored under `.praide/runs/<runId>/`:
 | File | Contents |
 |---|---|
 | `run.json` | run id, task id, workflow, source, hash (project workflows folder hash; global workflow file hash), start/end timestamps, outcome, reason, summary, ordered `steps`, `taskSnapshot`, and optional `conversationSummary` |
-| `run.log` | workflow stderr and redirected `print()` output, capped at 5 MB |
-| `trace.jsonl` | per-RPC timing/success/error; model calls also include model id and token usage; capped at 5 MB |
-| `calls/<n>.json` | model messages and response text, capped at 1 MB per file and 20 MB per run; no headers or keys |
+| `run.log` | one host spawn line plus workflow stderr and redirected `print()` output; capped at 5 MB written by each process |
+| `trace.jsonl` | per-RPC timing/success/error; model calls also include model id and token usage; capped at 5 MB written by each process |
+| `calls/<n>.json` | model messages and response text, capped at 1 MB per file and 20 MB written by each process; numbering continues across reuse; no headers or keys |
 
 ### Exit and status rules
 
