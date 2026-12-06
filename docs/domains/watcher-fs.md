@@ -78,24 +78,34 @@ One notify event passes these drop points, in order:
    ([service.rs](../../src-tauri/src/services/codemap/service.rs):88-108,
    [service.rs](../../src-tauri/src/services/codemap/service.rs):352-381).
 
+### Atomic temp writes and renames
+
+`is_atomic_temporary` drops paths whose basename ends in `.tmp` and starts
+with `.praide-write-` or `.patch.`. `event_kind` maps notify rename modes
+`Both`, `Any`, `From`, and `To` to the same `Rename` kind. `build_batch`
+filters temporary paths, deduplicates paths, then groups all paths of each kind
+in a watcher batch together. The batch window is 100 ms
+([watcher.rs](../../src-tauri/src/services/watcher.rs):19, 56-61, 263-273,
+344-367).
+
+Angular's `fs:changed` listener maps a rename with more than one path to
+`mode: 'both'`, and a single path to `mode: 'any'`. Its handler then treats the
+first two paths as one from-to pair
+([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):67-80,
+135-157).
+
 ### Own-write filtering
 
-Rust code that calls `register_own_write(path, bytes)` registers an exact
-normalized path and expected BLAKE3 content hash. The watcher suppresses a
-matching path event only when it can read the path and the bytes still match;
-changed or unreadable files are reported normally. Entries expire after five
-seconds. After excluding patch writes and reverts, there are no production
-callers of this helper; its watcher test verifies the hash-match behavior.
-Angular saves do not register with this Rust helper: Angular's
-`WorkspaceWatcherService` leaves a modify alone when disk content already
-matches the current node content
+No production code currently calls `register_own_write`; the only caller is
+the watcher unit test
+([watcher.rs](../../src-tauri/src/services/watcher.rs):580). The unused helper
+registers an exact normalized path and expected BLAKE3 hash; `build_batch`
+suppresses its event only when the current bytes match. Changed or unreadable
+files are reported normally, and entries expire after five seconds
+([watcher.rs](../../src-tauri/src/services/watcher.rs):22, 25-53, 351-354).
+Angular saves do not register with this helper; its `onModify` handler leaves a
+modify alone when disk content already matches the current node content
 ([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):167-180).
-
-Patch proposal writes and patch reverts intentionally do not register as own
-writes. Their final workspace paths are reported as ordinary filesystem events
-so the explorer, open editors, Git refresh, and codemap can observe them. The
-atomic-write temporary filename is filtered separately and does not appear as
-a workspace entry.
 
 ### Ignore and hidden name lists
 
@@ -150,7 +160,17 @@ None.
 
 ## 6. Gaps
 
-None.
+An atomic replace by a tool whose temporary filename is dropped can reach
+Angular as a lone destination rename without a modify event. Angular maps that
+single path to an `any` rename and calls `applyCreated`: a missing node is added
+with empty content, while a path already in the node tree is skipped. Thus live
+content updates for created or modified files can be lost
+([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):79,
+151-156; [node.store.ts](../../src/app/core/store/node.store.ts):765-795).
+Several renames in one 100 ms watcher batch are grouped as one rename event;
+Angular reads only the first two paths as one from-to pair
+([watcher.rs](../../src-tauri/src/services/watcher.rs):19, 344-367;
+[workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):135-157).
 
 ## 7. Logic in the wrong layer
 

@@ -45,18 +45,40 @@ file, but non-empty files and directories conflict. Missing parent directories
 for created files count as implicit directory creation. Paths are confined to
 the project and use the same secret deny list as `files.read`.
 
-Before writing workspace files, the service atomically records a journal under
-`.praide/runs/<runId>/patches/`, including created directories in creation
-order, created files, overwritten empty files, hashes for all resulting files,
-and snapshots plus original hashes for edited files. Files are then written
-atomically and the pending patch record is stored. Patch writes are not
-registered as watcher own-writes: final workspace paths are reported as
-ordinary filesystem events so the frontend can refresh. The atomic temp file
-uses a watcher-filtered name and is not reported as a workspace entry. Reverts
-are reported the same way. A mid-write I/O error leaves
-the journal and any completed writes in place, stores no patch record, and
-returns an `Io` error naming the files and directories already written.
-Rollback is not implemented.
+After preflight, `write_patch_files` atomically writes snapshots for existing
+edited files, then atomically writes a journal under
+`.praide/runs/<runId>/patches/`. The journal records directories in creation
+order, created files, overwritten empty files, hashes for resulting files, and
+original hashes plus snapshots for edited files. The service then creates
+directories and writes workspace targets in place with `fs::write`; after that
+succeeds, it atomically stores the patch record. The order is preflight,
+snapshots and journal, directories, workspace files, then patch record.
+([files.rs](../../src-tauri/src/services/runs/files.rs):1550-1638,
+[files.rs](../../src-tauri/src/services/runs/files.rs):704-709)
+
+The journal, snapshots, and patch record remain atomic because they are
+recovery metadata under `.praide/runs/<runId>/patches/`, not workspace files.
+The watcher hides `.praide/runs` before building events, so these paths never
+reach Angular ([files.rs](../../src-tauri/src/services/runs/files.rs):454-460,
+[files.rs](../../src-tauri/src/services/runs/files.rs):905-958,
+[watcher.rs](../../src-tauri/src/services/watcher.rs):292-325).
+
+**Do not change back:** workspace targets must stay in-place writes. The watcher
+drops the atomic temp path, while the paired rename is collapsed into a rename
+event; Angular sees a lone destination path as an `any` rename. Created and
+modified files then miss their live update ([watcher.rs](../../src-tauri/src/services/watcher.rs):56-61,
+[watcher.rs](../../src-tauri/src/services/watcher.rs):263-273,
+[workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):67-80).
+
+The cost is that a crash during an in-place write can leave a partly written
+target. The journal records paths and resulting hashes; snapshots let Discard
+restore edited existing files, but there are no snapshots for created files.
+Discard removes created files from the journal and restores edited files from
+snapshots. The revert path still uses `atomic_write_file` to restore edited
+files and overwritten empty files; it removes created files
+([files.rs](../../src-tauri/src/services/runs/files.rs):1239-1298). A mid-write
+I/O error leaves the journal and any file effects already made in place, stores
+no patch record, and returns an `Io` error. Rollback is not implemented.
 
 `pending` means the patch has been written to the workspace and awaits Keep or
 Discard; nothing is permanent until Keep. `patch_apply` (Keep) requires a
