@@ -3359,6 +3359,13 @@ mod tests {
             patch.result.as_ref().map(|result| result.outcome),
             Some(files::PatchResultOutcome::NeedsReview)
         );
+        assert!(h.sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == patch.id
+                    && summary.rev == patch.rev
+                    && summary.status == files::PatchStatus::Applied
+        )));
     }
 
     #[test]
@@ -3723,11 +3730,20 @@ mod tests {
             crate::types::task::TaskStatus::Failed
         );
         let run = h.manager.run_get().unwrap().unwrap();
-        let patch = files::patch_list(&h.project.services().unwrap(), &run.run_id)
-            .unwrap()
-            .remove(0);
+        let patch = patch_for(&h, &run);
         assert_eq!(patch.status, files::PatchStatus::Failed);
         assert_eq!(patch.rev, 2);
+        assert_eq!(
+            patch.result.as_ref().and_then(|result| result.reason.as_deref()),
+            Some("Could not start uv: uv missing")
+        );
+        assert!(h.sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == patch.id
+                    && summary.rev == patch.rev
+                    && summary.status == files::PatchStatus::Failed
+        )));
     }
 
     #[test]

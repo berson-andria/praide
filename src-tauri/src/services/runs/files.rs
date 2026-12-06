@@ -2716,6 +2716,14 @@ mod tests {
         mark_patch_failed(project.as_ref(), "run-failed-keep", &keep.id);
         let kept = patch_apply(project.as_ref(), "run-failed-keep", &keep.id, &sink).unwrap();
         assert_eq!(kept.status, PatchStatus::Applied);
+        assert_eq!(kept.rev, 5);
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == kept.id
+                    && summary.rev == kept.rev
+                    && summary.status == PatchStatus::Applied
+        )));
         assert_eq!(
             patch_get(project.as_ref(), "run-failed-keep", &keep.id)
                 .unwrap()
@@ -2744,6 +2752,14 @@ mod tests {
             patch_discard(project.as_ref(), "run-failed-discard", &discard.id, false, &sink)
                 .unwrap();
         assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(discarded.rev, 5);
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == discarded.id
+                    && summary.rev == discarded.rev
+                    && summary.status == PatchStatus::Discarded
+        )));
         assert!(!dir.path().join("discard.txt").exists());
         assert_eq!(
             patch_get(project.as_ref(), "run-failed-discard", &discard.id)
@@ -2797,10 +2813,16 @@ mod tests {
             "run-merge",
             &task_id,
             &project.root,
-            vec![PatchEdit::Write {
-                path: "edit.txt".into(),
-                content: "intermediate".into(),
-            }],
+            vec![
+                PatchEdit::Write {
+                    path: "edit.txt".into(),
+                    content: "intermediate".into(),
+                },
+                PatchEdit::Write {
+                    path: "new.txt".into(),
+                    content: "created intermediate".into(),
+                },
+            ],
             "first title",
             Some("first summary".into()),
             &sink,
@@ -2819,7 +2841,7 @@ mod tests {
                 },
                 PatchEdit::Write {
                     path: "new.txt".into(),
-                    content: "created".into(),
+                    content: "created latest".into(),
                 },
             ],
             "overwritten title",
@@ -2831,14 +2853,26 @@ mod tests {
         assert_eq!(first.id, second.id);
         assert_eq!(second.title, "first title");
         assert_eq!(second.summary.as_deref(), Some("first summary"));
-        let edited = second.files.iter().find(|file| file.path == "edit.txt").unwrap();
+        let edited = second
+            .files
+            .iter()
+            .find(|file| file.path == "edit.txt")
+            .unwrap();
         assert_eq!(edited.op, PatchOp::Modify);
         assert_eq!(edited.before.as_deref(), Some("original"));
-        assert_eq!(edited.base_sha256.as_deref(), Some(sha256(b"original").as_str()));
+        assert_eq!(
+            edited.base_sha256.as_deref(),
+            Some(sha256(b"original").as_str())
+        );
         assert_eq!(edited.after, "latest");
-        let created = second.files.iter().find(|file| file.path == "new.txt").unwrap();
+        let created = second
+            .files
+            .iter()
+            .find(|file| file.path == "new.txt")
+            .unwrap();
         assert_eq!(created.op, PatchOp::Create);
         assert!(created.before.is_none());
+        assert_eq!(created.after, "created latest");
 
         finish_running_patch(
             project.as_ref(),
@@ -2851,10 +2885,25 @@ mod tests {
         .unwrap();
         let patch = patch_get(project.as_ref(), "run-merge", &first.id).unwrap();
         assert_eq!(patch.status, PatchStatus::Pending);
+        assert_eq!(patch.rev, 4);
         assert_eq!(patch.files.len(), 2);
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == patch.id
+                    && summary.rev == patch.rev
+                    && summary.status == PatchStatus::Pending
+        )));
         patch_discard(project.as_ref(), "run-merge", &patch.id, false, &sink).unwrap();
-        assert_eq!(fs::read_to_string(dir.path().join("edit.txt")).unwrap(), "original");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("edit.txt")).unwrap(),
+            "original"
+        );
         assert!(!dir.path().join("new.txt").exists());
+        assert!(patch
+            .files
+            .iter()
+            .any(|file| file.path == "new.txt" && file.op == PatchOp::Create));
     }
 
     #[test]
@@ -3559,6 +3608,13 @@ mod tests {
         let applied = patch_apply(project.as_ref(), "run-journal", &patch.id, &sink).unwrap();
         assert_eq!(applied.status, PatchStatus::Applied);
         assert_eq!(applied.rev, 4);
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == applied.id
+                    && summary.rev == applied.rev
+                    && summary.status == PatchStatus::Applied
+        )));
         assert!(!journal_path.exists());
         assert!(!snapshot_path.exists());
     }
@@ -3690,6 +3746,13 @@ mod tests {
         .unwrap();
         assert_eq!(discarded.status, PatchStatus::Discarded);
         assert_eq!(discarded.rev, 4);
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == discarded.id
+                    && summary.rev == discarded.rev
+                    && summary.status == PatchStatus::Discarded
+        )));
         assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), b"before");
         assert!(!dir.path().join("new/child/created.txt").exists());
         assert!(!dir.path().join("new/child").exists());
