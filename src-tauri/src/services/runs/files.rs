@@ -1635,7 +1635,7 @@ fn write_patch_files(
         );
     }
     for item in &planned {
-        if let Err(error) = atomic_write_file(&item.target, &item.bytes) {
+        if let Err(error) = fs::write(&item.target, &item.bytes) {
             return Err(io_error_after_writes(
                 format!(
                     "Could not write patch operation {} ({}): {error}",

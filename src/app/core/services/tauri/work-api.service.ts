@@ -238,8 +238,8 @@ export class WorkApiService {
   patchApply(runId: string, patchId: string) {
     return this.call<PatchSummary>('patch_apply', { runId, patchId });
   }
-  patchDiscard(runId: string, patchId: string) {
-    return this.call<PatchSummary>('patch_discard', { runId, patchId });
+  patchDiscard(runId: string, patchId: string, force = false) {
+    return this.call<PatchSummary>('patch_discard', { runId, patchId, force });
   }
   proposalList() {
     return this.call<ListResult<Proposal>>('proposal_list');

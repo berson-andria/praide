@@ -56,7 +56,12 @@ export class PatchService {
   async apply(
     runId: string,
     patchId: string,
-  ): Promise<{ kind: 'applied' } | { kind: 'conflict'; message: string } | undefined> {
+  ): Promise<
+    | { kind: 'applied' }
+    | { kind: 'conflict'; message: string }
+    | { kind: 'error'; message: string }
+    | undefined
+  > {
     try {
       const summary = await this.api.patchApply(runId, patchId);
       this.store.upsert(summary);
@@ -67,18 +72,30 @@ export class PatchService {
         return { kind: 'conflict', message: (error as { message: string }).message };
       }
       await handleApiError(error, this.notices);
-      return undefined;
+      return { kind: 'error', message: (error as { message?: string })?.message ?? String(error) };
     }
   }
 
-  async discard(runId: string, patchId: string): Promise<PatchSummary | undefined> {
+  async discard(
+    runId: string,
+    patchId: string,
+    force = false,
+  ): Promise<
+    | PatchSummary
+    | { kind: 'conflict'; message: string }
+    | { kind: 'error'; message: string }
+    | undefined
+  > {
     try {
-      const summary = await this.api.patchDiscard(runId, patchId);
+      const summary = await this.api.patchDiscard(runId, patchId, force);
       this.store.upsert(summary);
       return summary;
     } catch (error) {
+      if ((error as { code?: string })?.code === 'PatchConflict') {
+        return { kind: 'conflict', message: (error as { message: string }).message };
+      }
       await handleApiError(error, this.notices);
-      return undefined;
+      return { kind: 'error', message: (error as { message?: string })?.message ?? String(error) };
     }
   }
 

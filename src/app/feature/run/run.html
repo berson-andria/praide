@@ -32,6 +32,7 @@
     <div class="run__patches">
       @for (patch of patchList; track patch.id) {
         <div class="run__patch">
+          <span class="run__patch-status">{{ patch.status }}</span>
           @if (patch.summary) {
             <p class="run__patch-summary">{{ patch.summary }}</p>
           }
@@ -42,6 +43,7 @@
               <button
                 type="button"
                 class="run__file-count"
+                [attr.aria-label]="'Show changed files for patch ' + patch.title"
                 [attr.aria-expanded]="expandedPatchFiles().has(patch.id)"
                 (click)="togglePatchFiles(patch.id)"
               >
@@ -55,6 +57,56 @@
                 </ul>
               }
             }
+          }
+          @if (patch.status === 'pending' && !discardConflicts()[patch.id]) {
+            <div class="run__patch-actions">
+              <button
+                type="button"
+                class="btn-action"
+                [attr.aria-label]="'Keep patch ' + patch.title"
+                [disabled]="patchBusy().has(patch.id)"
+                (click)="keepPatch(patch.id)"
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                class="btn-primary"
+                [attr.aria-label]="'Discard patch ' + patch.title"
+                [disabled]="patchBusy().has(patch.id)"
+                (click)="discardPatch(patch.id)"
+              >
+                Discard
+              </button>
+            </div>
+          }
+          @if (patchErrors()[patch.id]; as error) {
+            <p class="run__patch-error">{{ error }}</p>
+          }
+          @if (discardConflicts()[patch.id]; as conflict) {
+            <div class="run__patch-conflict">
+              <p class="run__patch-error">{{ conflict }}</p>
+              <div class="run__patch-actions">
+                <button
+                  type="button"
+                  class="btn-action"
+                  [attr.aria-label]="'Revert patch ' + patch.title + ' anyway'"
+                  [disabled]="patchBusy().has(patch.id)"
+                  (click)="discardPatch(patch.id, true)"
+                >
+                  Revert anyway
+                </button>
+                <button
+                  type="button"
+                  class="btn-primary"
+                  [attr.aria-label]="'Cancel discarding patch ' + patch.title"
+                  [disabled]="patchBusy().has(patch.id)"
+                  (click)="cancelDiscardConflict(patch.id)"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
           }
         </div>
       }

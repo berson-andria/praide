@@ -138,16 +138,17 @@ reloaded when the summary status changes.
 Review recipe: list pending patches for a task, load a patch, and display its
 `before` and `after` values as plain text. `patch.propose` has already written
 pending files; Keep applies the patch record, while Discard reverts journaled
-writes and may require force when files changed externally. A conflict result
-carries a message; show the Rust message as plain text and do not parse it. Run
-history shows each patch summary with its changed path when there is one, or a
-button that expands the path list when there are multiple. Patch handling does
+writes and may require force when files changed externally. In a run item, show
+patch summaries in every status, including discarded, with the status label and
+changed paths. Show Keep and Discard only for pending patches. Keep and Discard
+errors, and discard conflict messages, are plain text; a discard conflict offers
+Revert anyway (force) and Cancel without opening a modal. Patch handling does
 not mutate node or tab stores.
 
 ## 6. Gaps
 
-The Angular review flow does not yet expose patch creation or Keep/Discard
-controls.
+The run item exposes Keep/Discard but does not yet show full `before`/`after`
+patch content.
 
 ## 7. Logic in the wrong layer
 

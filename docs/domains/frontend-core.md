@@ -63,8 +63,9 @@ directly. Task, note, and proposal event updates replace a missing record or
 one with a lower `rev`. `task:reloaded` and `note:reloaded` replace
 unconditionally because external edits or branch changes can preserve or reduce
 revisions. List results replace their cache and retain per-record errors.
-Patch summaries have no `rev`; `PatchStore` resolves duplicate and out-of-order
-updates using `createdAt` and status. Stores clear when the workspace changes. See
+Patch summaries carry `rev`, but `PatchStore` does not use it to order events;
+it resolves duplicate and out-of-order updates using `createdAt` and status.
+Stores clear when the workspace changes. See
 [tasks and notes](./tasks-notes.md#tasks-notes),
 [proposals](./proposals.md), [runs](./runs.md#runs), and
 [patches](./patches.md#frontend) for domain APIs.
