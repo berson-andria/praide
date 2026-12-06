@@ -32,7 +32,7 @@ import { RunItem } from '../../run/run';
   selector: 'app-task-view',
   templateUrl: './task-view.html',
   styleUrl: './task-view.scss',
-  imports: [AutoExpandDirective, NgIcon, ResizeHandle, FileIcon, RunItem],
+  imports: [AutoExpandDirective, NgIcon, ResizeHandle, FileIcon],
   providers: [
     provideIcons({ lucideNotebook, lucidePanelLeft, lucidePanelRight, lucidePlus, lucideX }),
   ],
