@@ -1115,6 +1115,16 @@ impl RunManager {
         let record = self.run_get_by_id(projects, run_id)?;
         let project = projects.services()?;
         let run_directory = project.root.join(".praide").join("runs").join(run_id);
+        let pending_patches = files::pending_journaled_patch_ids(&run_directory)?;
+        if !pending_patches.is_empty() {
+            return Err(ServiceError::new(
+                ServiceErrorCode::PatchConflict,
+                format!(
+                    "Cannot delete run while pending patches have journals: {}",
+                    pending_patches.join(", ")
+                ),
+            ));
+        }
         fs::remove_dir_all(&run_directory).map_err(|error| {
             let code = if error.kind() == io::ErrorKind::NotFound {
                 ServiceErrorCode::NotFound
@@ -1197,12 +1207,14 @@ impl RunManager {
         projects: &ProjectState,
         run_id: &str,
         patch_id: &str,
+        force: bool,
         sink: Arc<dyn EventSink>,
     ) -> Result<crate::services::runs::files::PatchSummary, ServiceError> {
         crate::services::runs::files::patch_discard(
             projects.services()?.as_ref(),
             run_id,
             patch_id,
+            force,
             sink.as_ref(),
         )
     }

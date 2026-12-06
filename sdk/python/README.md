@@ -46,7 +46,7 @@ RPC failures raise `praide.PraideError`, with:
 
 JSON-RPC errors without a domain code map as follows: `-32700` → `ParseError`, `-32600` → `InvalidRequest`, `-32601` → `MethodNotFound`, `-32602` → `InvalidParams`; other numeric RPC errors become `RpcError`. Invalid host JSON, a mismatched request id, or a response without a result raises SDK-side `ProtocolError`. Oversized outgoing requests raise SDK-side `RequestTooLarge` before a request is sent.
 
-Domain errors use JSON-RPC code `-32000`, with the actual string code in `error.data.code`. Script calls can realistically receive `NotFound` (missing task, note, file, or subtask), `Validation` (invalid parameters or rejected content/path), `Io`, `Corrupt`, `Forbidden` (for example, a disallowed finish/step outcome), and `InvalidTransition` (an invalid step transition). Model calls can return `ModelUnavailable`, `ModelError`, and `ContextTooLarge`. `patch.propose` reports invalid patch input as `Validation`; `PatchConflict` is raised when an accepted pending patch is applied in the app, not by a workflow proposal. `StaleRev`, `RunActive`, and `NoProject` are not expected from these SDK methods: the API has no direct record update method, it runs only after a project/task run is established, and the active-run lock is a host-side task deletion guard. The generic service error enum also includes lifecycle/host errors (`AlreadyOpen`, `TrustRequired`, `WorkflowChoiceRequired`, and `RuntimeUnavailable`), which can arise while preparing or starting a workflow rather than as a response to an SDK method.
+Domain errors use JSON-RPC code `-32000`, with the actual string code in `error.data.code`. Script calls can realistically receive `NotFound` (missing task, note, file, or subtask), `Validation` (invalid parameters or rejected content/path), `Io`, `Corrupt`, `Forbidden` (for example, a disallowed finish/step outcome), and `InvalidTransition` (an invalid step transition). Model calls can return `ModelUnavailable`, `ModelError`, and `ContextTooLarge`. `patch.propose` reports invalid input as `Validation` and workspace or overlapping-patch conflicts as `PatchConflict`; it preflights and writes the proposed files through the Rust host before returning. `StaleRev`, `RunActive`, and `NoProject` are not expected from these SDK methods: the API has no direct record update method, it runs only after a project/task run is established, and the active-run lock is a host-side task deletion guard. The generic service error enum also includes lifecycle/host errors (`AlreadyOpen`, `TrustRequired`, `WorkflowChoiceRequired`, and `RuntimeUnavailable`), which can arise while preparing or starting a workflow rather than as a response to an SDK method.
 
 ## API reference
 
@@ -99,7 +99,7 @@ Both methods are read-only and confined to the project. Paths cannot traverse ou
 
 | Python signature | Host method and parameters | Return / errors / limits |
 |---|---|---|
-| `patch.propose(title, edits, summary=None)` | `patch.propose`: required `title`, `edits`; optional `summary` | Returns `{patchId, files}` where each file has `path` and `op`. `edits` contains `edit_write(...)` or `edit_replace(...)` dictionaries. Errors include `Validation`, `NotFound`, `Io`, and `Corrupt`. Limits and apply behavior are described in [Patches](#patches). |
+| `patch.propose(title, edits, summary=None)` | `patch.propose`: required `title`, `edits`; optional `summary` | Returns `{patchId, files}` where each file has `path` and `op`. `edits` contains `edit_write(...)` or `edit_replace(...)` dictionaries. Errors include `Validation`, `PatchConflict`, `Io`, and `Corrupt`. The Rust host writes the pending result; Keep makes it permanent. Limits and lifecycle are described in [Patches](#patches). |
 
 `edit_write(path, content)` builds `{"op": "write", "path": path, "content": content}`. `edit_replace(path, search, replace)` builds `{"op": "replace", "path": path, "search": search, "replace": replace}`.
 
@@ -141,11 +141,11 @@ The host rejects unknown fields for new task/subtask payloads, batch items, meth
 
 `edit_write(path, content)` creates a file or replaces its complete contents in the proposed result. `edit_replace(path, search, replace)` changes the staged text only when `search` is non-empty and matches exactly once. Edits are processed in order, so a `write` followed by a `replace` on the same path operates on the text produced by that write. A replace on a path that does not exist fails unless an earlier write in that patch staged it.
 
-A patch accepts 1–50 edits, touches at most 20 distinct files, and limits the combined after-text to 1 MiB. Resulting text files are also limited to 5 MiB each. A run can propose at most 20 patches. A proposed patch is pending until the user applies or discards it in the app; proposal does not modify workspace files. If the underlying file changed before apply, the app reports `PatchConflict` at apply time, not when the script proposes it.
+A patch accepts 1–50 edits, touches at most 20 distinct files, and limits the combined after-text to 1 MiB. Resulting text files are also limited to 5 MiB each. A run can propose at most 20 patches. `patch.propose` preflights, journals, and writes the workspace files through the Rust host. The patch remains pending until Keep; nothing is permanent before then. Discard reverts journaled writes in the app and can require force if files changed externally.
 
 ## What scripts cannot do
 
-- **Write workspace files directly:** `files.read` and `files.list` are read-only, and `patch.propose` only stores a pending patch for user review.
+- **Write workspace files directly:** `files.read` and `files.list` are read-only; scripts can only request constrained writes by proposing a patch, which the Rust host preflights and writes.
 - **Create or edit tasks or notes directly:** the allowlist exposes reads and task proposal methods only; no task/note mutation RPC is dispatched.
 - **Complete tasks or subtasks:** `run.finish` and `step.finish` accept only `needs_review` or `failed`; task proposals are not direct writes.
 - **Read settings or secrets:** no settings/secret RPC method is in the dispatcher, and `models.list` exposes only model ids, default flags, and optional context limits.

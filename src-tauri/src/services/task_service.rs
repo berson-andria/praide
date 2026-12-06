@@ -20,6 +20,13 @@ pub trait RunGuard: Send + Sync {
     fn is_run_active(&self, run_id: &str) -> bool;
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunTaskRef {
+    #[serde(default)]
+    task_id: Option<String>,
+}
+
 fn deserialize_some<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -222,13 +229,6 @@ impl TaskService {
     where
         F: Fn(&str) -> bool,
     {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct RunTaskRef {
-            #[serde(default)]
-            task_id: Option<String>,
-        }
-
         let entries = match std::fs::read_dir(&self.runs_dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
@@ -299,6 +299,22 @@ impl TaskService {
             if !should_remove(task_id) {
                 continue;
             }
+            match crate::services::runs::files::pending_journaled_patch_ids(&run_dir) {
+                Ok(patches) if patches.is_empty() => {}
+                Ok(patches) => {
+                    tauri_plugin_log::log::warn!(
+                        "Leaving run {run_id} in place because patches have pending journals: {}",
+                        patches.join(", ")
+                    );
+                    continue;
+                }
+                Err(error) => {
+                    tauri_plugin_log::log::error!(
+                        "Could not verify patch journals before deleting run {run_id}: {error}"
+                    );
+                    continue;
+                }
+            }
             if let Err(error) = std::fs::remove_dir_all(&run_dir) {
                 tauri_plugin_log::log::error!(
                     "Could not delete run directory for {run_id}: {error}"
@@ -309,6 +325,66 @@ impl TaskService {
         }
         deleted
     }
+
+    fn ensure_no_pending_patch_journals_for_task(&self, task_id: &str) -> Result<(), ServiceError> {
+        let entries = match std::fs::read_dir(&self.runs_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+        };
+        let mut pending = Vec::new();
+        for entry in entries {
+            let entry = entry
+                .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+            let run_id = entry.file_name();
+            let Some(run_id) = run_id.to_str() else {
+                continue;
+            };
+            if run_id == "proposals" || !Self::is_valid_id(run_id) {
+                continue;
+            }
+            let file_type = entry
+                .file_type()
+                .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+            if !file_type.is_dir() {
+                continue;
+            }
+            let run_directory = entry.path();
+            let bytes = match std::fs::read(run_directory.join("run.json")) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
+                }
+            };
+            let metadata: RunTaskRef = serde_json::from_slice(&bytes).map_err(|error| {
+                ServiceError::new(
+                    ServiceErrorCode::Corrupt,
+                    format!("Could not inspect run metadata before deleting task: {error}"),
+                )
+            })?;
+            if metadata.task_id.as_deref() != Some(task_id) {
+                continue;
+            }
+            pending.extend(
+                crate::services::runs::files::pending_journaled_patch_ids(&run_directory)?
+                    .into_iter()
+                    .map(|patch_id| format!("{run_id}/{patch_id}")),
+            );
+        }
+        if pending.is_empty() {
+            Ok(())
+        } else {
+            Err(ServiceError::new(
+                ServiceErrorCode::PatchConflict,
+                format!(
+                    "Cannot delete task while patches have pending journals: {}",
+                    pending.join(", ")
+                ),
+            ))
+        }
+    }
+
     fn delete_runs_for_task_locked(&self, id: &str) -> Vec<String> {
         self.remove_matching_runs_locked(|task_id| task_id == id)
     }
@@ -500,6 +576,8 @@ impl TaskService {
         Ok(Some(self.tasks.update(task.clone(), task.rev)?))
     }
     pub(crate) fn delete_locked(&self, id: &str) -> Result<Vec<TaskItem>, ServiceError> {
+        self.tasks.get(id)?;
+        self.ensure_no_pending_patch_journals_for_task(id)?;
         self.tasks.delete(id)?;
         let mut changed_records = Vec::new();
         for mut task in self.all()? {

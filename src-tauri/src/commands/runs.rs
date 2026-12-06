@@ -176,11 +176,18 @@ pub async fn patch_get(
 pub async fn patch_discard(
     run_id: String,
     patch_id: String,
+    force: Option<bool>,
     app: AppHandle,
     projects: State<'_, ProjectState>,
     runs: State<'_, RunManager>,
 ) -> Result<crate::services::runs::files::PatchSummary, ServiceError> {
-    runs.patch_discard(&projects, &run_id, &patch_id, Arc::new(TauriEventSink(app)))
+    runs.patch_discard(
+        &projects,
+        &run_id,
+        &patch_id,
+        force.unwrap_or(false),
+        Arc::new(TauriEventSink(app)),
+    )
 }
 
 #[tauri::command]

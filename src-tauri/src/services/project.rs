@@ -1149,6 +1149,7 @@ mod tests {
                     id: "patch-id".into(),
                     run_id: "run-id".into(),
                     task_id: "task-id".into(),
+                    rev: 1,
                     subtask_id: Some("subtask-id".into()),
                     title: "Patch title".into(),
                     summary: Some("Patch summary".into()),
@@ -1157,13 +1158,14 @@ mod tests {
                     applied_at: None,
                 }),
                 "patch:created",
-                r#"{"createdAt":8,"id":"patch-id","runId":"run-id","status":"pending","subtaskId":"subtask-id","summary":"Patch summary","taskId":"task-id","title":"Patch title"}"#,
+                r#"{"createdAt":8,"id":"patch-id","rev":1,"runId":"run-id","status":"pending","subtaskId":"subtask-id","summary":"Patch summary","taskId":"task-id","title":"Patch title"}"#,
             ),
             (
                 ChangeEvent::PatchUpdated(crate::services::runs::files::PatchSummary {
                     id: "patch-id".into(),
                     run_id: "run-id".into(),
                     task_id: "task-id".into(),
+                    rev: 2,
                     subtask_id: None,
                     title: "Patch title".into(),
                     summary: None,
@@ -1172,7 +1174,7 @@ mod tests {
                     applied_at: Some(9),
                 }),
                 "patch:updated",
-                r#"{"appliedAt":9,"createdAt":8,"id":"patch-id","runId":"run-id","status":"applied","taskId":"task-id","title":"Patch title"}"#,
+                r#"{"appliedAt":9,"createdAt":8,"id":"patch-id","rev":2,"runId":"run-id","status":"applied","taskId":"task-id","title":"Patch title"}"#,
             ),
         ];
         for (event, name, payload) in cases {

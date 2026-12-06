@@ -51,6 +51,7 @@ export interface PatchSummary {
   id: string;
   runId: string;
   taskId: string;
+  rev: number;
   subtaskId?: string;
   title: string;
   summary?: string;

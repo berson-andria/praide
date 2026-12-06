@@ -20,6 +20,7 @@ const MAX_PATCH_EDITS: usize = 50;
 const MAX_PATCH_FILES: usize = 20;
 const MAX_PATCH_AFTER_BYTES: usize = 1_024 * 1_024;
 const MAX_PATCHES_PER_RUN: usize = 20;
+const PATCH_JOURNAL_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +44,7 @@ pub struct FileEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PatchStatus {
+    #[serde(alias = "written")]
     Pending,
     Applied,
     Discarded,
@@ -73,6 +75,8 @@ pub struct Patch {
     pub id: String,
     pub run_id: String,
     pub task_id: String,
+    #[serde(default = "initial_patch_rev")]
+    pub rev: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtask_id: Option<String>,
     pub title: String,
@@ -91,6 +95,7 @@ impl Patch {
             id: self.id.clone(),
             run_id: self.run_id.clone(),
             task_id: self.task_id.clone(),
+            rev: self.rev,
             subtask_id: self.subtask_id.clone(),
             title: self.title.clone(),
             summary: self.summary.clone(),
@@ -101,12 +106,49 @@ impl Patch {
     }
 }
 
+fn initial_patch_rev() -> u64 {
+    1
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PatchJournal {
+    #[serde(default = "patch_journal_schema_version")]
+    schema_version: u32,
+    patch_id: String,
+    created_directories: Vec<String>,
+    created_files: Vec<String>,
+    overwritten_empty_files: Vec<String>,
+    edited_files: Vec<EditedFileJournal>,
+    written_files: Vec<WrittenFileJournal>,
+}
+
+fn patch_journal_schema_version() -> u32 {
+    PATCH_JOURNAL_SCHEMA_VERSION
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditedFileJournal {
+    path: String,
+    original_sha256: String,
+    snapshot: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WrittenFileJournal {
+    path: String,
+    sha256: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchSummary {
     pub id: String,
     pub run_id: String,
     pub task_id: String,
+    pub rev: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtask_id: Option<String>,
     pub title: String,
@@ -213,6 +255,25 @@ pub fn resolve_in_project(root: &Path, rel: &str) -> Result<(PathBuf, String), S
             .to_string_lossy(),
     ));
     let target = root_normalized.join(&relative);
+    let mut component_path = root_normalized.clone();
+    for component in relative.components() {
+        component_path.push(component.as_os_str());
+        match fs::symlink_metadata(&component_path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let resolved = component_path
+                    .canonicalize()
+                    .map_err(|_| validation_path(rel))?;
+                let resolved =
+                    PathBuf::from(strip_windows_verbatim_prefix(&resolved.to_string_lossy()));
+                if !resolved.starts_with(&root_normalized) {
+                    return Err(validation_path(rel));
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+        }
+    }
     let target_normalized = if target.exists() {
         PathBuf::from(strip_windows_verbatim_prefix(
             &target
@@ -370,17 +431,18 @@ fn text_is_allowed(content: &str) -> bool {
         && content.len() <= MAX_FILE_BYTES as usize
 }
 
-fn atomic_json(path: &Path, value: &Patch) -> Result<(), ServiceError> {
+fn atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<(), ServiceError> {
     let parent = path.parent().unwrap();
     fs::create_dir_all(parent)
         .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
     let temp = parent.join(format!(".patch.{}.tmp", uuid::Uuid::new_v4()));
-    let bytes = serde_json::to_vec_pretty(value).unwrap();
+    let bytes = serde_json::to_vec_pretty(value)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
     let result = (|| {
         let mut file = fs::File::create(&temp)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        fs::rename(&temp, path)
+        replace_file(&temp, path)
     })();
     if let Err(error) = result {
         let _ = fs::remove_file(&temp);
@@ -409,6 +471,60 @@ fn validate_patch_id(id: &str) -> Result<(), ServiceError> {
             "Patch id must match [A-Za-z0-9-]{1,64}",
         ))
     }
+}
+
+fn numeric_patch_record(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "json")
+        && path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| !stem.is_empty() && stem.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn patch_path_key(path: &Path) -> String {
+    let path = strip_windows_verbatim_prefix(&path.to_string_lossy()).replace('\\', "/");
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path
+    }
+}
+
+fn reject_pending_overlap(project: &ProjectServices, patch: &Patch) -> Result<(), ServiceError> {
+    let directory = patch_directory(project, &patch.run_id);
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let mut new_paths = std::collections::HashMap::new();
+    for file in &patch.files {
+        let (target, _) = resolve_in_project(&project.root, &file.path)?;
+        new_paths.insert(patch_path_key(&target), file.path.as_str());
+    }
+
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        if !numeric_patch_record(&entry.path()) {
+            continue;
+        }
+        let bytes = fs::read(entry.path())
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        let other: Patch = serde_json::from_slice(&bytes)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Corrupt, error.to_string()))?;
+        if other.status != PatchStatus::Pending {
+            continue;
+        }
+        for file in &other.files {
+            let (target, _) = resolve_in_project(&project.root, &file.path)?;
+            if new_paths.contains_key(&patch_path_key(&target)) {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::PatchConflict,
+                    format!("Pending patch already touches {}", file.path),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn propose(
@@ -443,7 +559,7 @@ pub fn propose(
         String,
         (PathBuf, PatchOp, Option<String>, Option<String>, String),
     > = std::collections::BTreeMap::new();
-    for edit in edits {
+    for (index, edit) in edits.into_iter().enumerate() {
         let (rel, search, replace, content, is_replace) = match edit {
             PatchEdit::Replace {
                 path,
@@ -452,9 +568,13 @@ pub fn propose(
             } => (path, Some(search), Some(replace), None, true),
             PatchEdit::Write { path, content } => (path, None, None, Some(content), false),
         };
-        let (path, display) = resolve_in_project(&project.root, &rel)?;
+        let operation = index + 1;
+        let operation_name = if is_replace { "Replace" } else { "Write" };
+        let (path, display) = resolve_in_project(&project.root, &rel)
+            .map_err(|error| edit_operation_error(operation, operation_name, &rel, error))?;
         if path.exists() {
-            read_text_file(&path)?;
+            read_text_file(&path)
+                .map_err(|error| edit_operation_error(operation, operation_name, &rel, error))?;
         }
         let already_staged = text_by_path.contains_key(&display);
         let entry = text_by_path.entry(display.clone()).or_insert_with(|| {
@@ -474,21 +594,30 @@ pub fn propose(
         });
         if is_replace {
             if !already_staged && !path.is_file() {
-                return Err(ServiceError::validation(format!(
-                    "Replace file must exist: {display}"
-                )));
+                return Err(edit_operation_error(
+                    operation,
+                    operation_name,
+                    &rel,
+                    ServiceError::validation(format!("Replace file must exist: {display}")),
+                ));
             }
             let search = search.unwrap();
             let count = entry.4.match_indices(&search).count();
             if search.is_empty() {
-                return Err(ServiceError::validation(format!(
-                    "search matched 0 times in {display}"
-                )));
+                return Err(edit_operation_error(
+                    operation,
+                    operation_name,
+                    &rel,
+                    ServiceError::validation(format!("search matched 0 times in {display}")),
+                ));
             }
             if count != 1 {
-                return Err(ServiceError::validation(format!(
-                    "search matched {count} times in {display}"
-                )));
+                return Err(edit_operation_error(
+                    operation,
+                    operation_name,
+                    &rel,
+                    ServiceError::validation(format!("search matched {count} times in {display}")),
+                ));
             }
             entry.4 = entry.4.replacen(&search, &replace.unwrap(), 1);
         } else {
@@ -501,7 +630,12 @@ pub fn propose(
             entry.4 = content;
         }
         if !text_is_allowed(&entry.4) {
-            return Err(ServiceError::validation("binary or too large"));
+            return Err(edit_operation_error(
+                operation,
+                operation_name,
+                &rel,
+                ServiceError::validation("binary or too large"),
+            ));
         }
     }
     let total_after: usize = text_by_path.values().map(|entry| entry.4.len()).sum();
@@ -522,8 +656,16 @@ pub fn propose(
     ensure_praide_dir(&project.root)
         .and_then(|_| fs::create_dir_all(&directory))
         .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
-    let mut existing = fs::read_dir(&directory)
-        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let existing = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|name| {
+            name.strip_suffix(".json").is_some_and(|stem| {
+                !stem.is_empty() && stem.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
         .count();
     if existing >= MAX_PATCHES_PER_RUN {
         return Err(ServiceError::validation(
@@ -532,10 +674,6 @@ pub fn propose(
     }
     let mut n = 1usize;
     while directory.join(format!("{n}.json")).exists() {
-        n += 1;
-    }
-    existing = n - 1;
-    while n <= existing {
         n += 1;
     }
     let task = project
@@ -552,6 +690,7 @@ pub fn propose(
         id: uuid::Uuid::new_v4().to_string(),
         run_id: run_id.to_string(),
         task_id: task_id.to_string(),
+        rev: initial_patch_rev(),
         subtask_id,
         title: title.to_string(),
         summary,
@@ -561,7 +700,18 @@ pub fn propose(
         files: patch_files,
     };
     let path = directory.join(format!("{n}.json"));
-    atomic_json(&path, &patch)?;
+    reject_pending_overlap(project, &patch)?;
+    let written = write_patch_files(project, run_id, &patch)?;
+    if let Err(error) = atomic_json(&path, &patch) {
+        return Err(io_error_after_writes(
+            format!(
+                "Workspace files were written but patch could not be saved: {}",
+                error.message
+            ),
+            &written.written_files,
+            &written.created_directories,
+        ));
+    }
     sink.emit(ChangeEvent::PatchCreated(patch.summary()));
     Ok(patch)
 }
@@ -654,6 +804,7 @@ pub fn patch_discard(
     project: &ProjectServices,
     run_id: &str,
     patch_id: &str,
+    force: bool,
     sink: &dyn EventSink,
 ) -> Result<PatchSummary, ServiceError> {
     let (mut patch, path) = patch_path(project, run_id, patch_id)?;
@@ -663,17 +814,40 @@ pub fn patch_discard(
             "Only pending patches can be discarded",
         ));
     }
+    let journal_path = patch_journal_path(project, run_id, patch_id);
+    let journal = match fs::symlink_metadata(&journal_path) {
+        Ok(_) => Some(read_patch_journal(project, run_id, &patch)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Patch write journal is unreadable: {error}"),
+            ))
+        }
+    };
+
+    if let Some(journal) = &journal {
+        revert_patch_files(project, run_id, journal, force)?;
+    }
+
     patch.status = PatchStatus::Discarded;
+    patch.rev += 1;
     atomic_json(&path, &patch)?;
     let summary = patch.summary();
     sink.emit(ChangeEvent::PatchUpdated(summary.clone()));
+
+    if let Some(journal) = &journal {
+        for edited in &journal.edited_files {
+            fs::remove_file(patch_snapshot_path(project, run_id, &edited.snapshot))
+                .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        }
+        fs::remove_file(journal_path)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    }
     Ok(summary)
 }
 
 fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     let temp = path
         .parent()
         .unwrap_or(Path::new("."))
@@ -682,7 +856,7 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let mut file = fs::File::create(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(&temp, path)
+        replace_file(&temp, path)
     })();
     if let Err(error) = result {
         let _ = fs::remove_file(&temp);
@@ -692,15 +866,795 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
-fn rollback_file(project: &ProjectServices, file: &PatchFile) -> io::Result<()> {
-    let (path, _) = resolve_in_project(&project.root, &file.path)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error.message))?;
-    match file.op {
-        PatchOp::Create => fs::remove_file(path),
-        PatchOp::Modify => {
-            atomic_write_file(&path, file.before.as_deref().unwrap_or("").as_bytes())
+#[cfg(not(windows))]
+fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::rename(source, destination)
+}
+
+#[cfg(windows)]
+fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let source = source
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let destination = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let result = unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn patch_journal_path(project: &ProjectServices, run_id: &str, patch_id: &str) -> PathBuf {
+    patch_directory(project, run_id).join(format!("{patch_id}.journal.json"))
+}
+
+pub(crate) fn pending_journaled_patch_ids(
+    run_directory: &Path,
+) -> Result<Vec<String>, ServiceError> {
+    let patches_directory = run_directory.join("patches");
+    let entries = match fs::read_dir(&patches_directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+    };
+    let mut pending = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        if !numeric_patch_record(&entry.path()) {
+            continue;
+        }
+        let bytes = fs::read(entry.path())
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Corrupt, error.to_string()))?;
+        let patch: Patch = serde_json::from_slice(&bytes).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Could not inspect patch record before deleting run: {error}"),
+            )
+        })?;
+        if patch.status != PatchStatus::Pending {
+            continue;
+        }
+        validate_patch_id(&patch.id).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Patch record has an invalid id: {}", error.message),
+            )
+        })?;
+        let journal_path = patches_directory.join(format!("{}.journal.json", patch.id));
+        match fs::symlink_metadata(&journal_path) {
+            Ok(_) => pending.push(patch.id),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
         }
     }
+    pending.sort();
+    Ok(pending)
+}
+
+fn patch_snapshot_path(project: &ProjectServices, run_id: &str, snapshot: &str) -> PathBuf {
+    patch_directory(project, run_id).join(snapshot)
+}
+
+fn resolve_patch_target(
+    project: &ProjectServices,
+    relative: &str,
+) -> Result<(PathBuf, String), ServiceError> {
+    let (_, display) = resolve_in_project(&project.root, relative)?;
+    let root = project
+        .root
+        .canonicalize()
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    Ok((root.join(&display), display))
+}
+
+fn resolve_patch_target_following(
+    project: &ProjectServices,
+    relative: &str,
+) -> Result<(PathBuf, String), ServiceError> {
+    resolve_in_project(&project.root, relative)
+}
+
+fn read_patch_journal(
+    project: &ProjectServices,
+    run_id: &str,
+    patch: &Patch,
+) -> Result<PatchJournal, ServiceError> {
+    let path = patch_journal_path(project, run_id, &patch.id);
+    let bytes = fs::read(&path).map_err(|error| {
+        ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            format!("Patch write journal is missing or unreadable: {error}"),
+        )
+    })?;
+    let journal: PatchJournal = serde_json::from_slice(&bytes).map_err(|error| {
+        ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            format!("Patch write journal is invalid: {error}"),
+        )
+    })?;
+    if journal.schema_version != PATCH_JOURNAL_SCHEMA_VERSION {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            format!(
+                "Unsupported patch journal schema version: {}",
+                journal.schema_version
+            ),
+        ));
+    }
+    let snapshot_prefix = format!("{}.snapshot-", patch.id);
+    if journal.patch_id != patch.id
+        || journal.edited_files.iter().any(|edited| {
+            !edited.snapshot.starts_with(&snapshot_prefix)
+                || !edited.snapshot.ends_with(".bin")
+                || edited.snapshot.contains('/')
+                || edited.snapshot.contains('\\')
+        })
+    {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Patch journal does not match the patch",
+        ));
+    }
+
+    let mut expected = std::collections::HashMap::new();
+    for file in &patch.files {
+        let (target, _) = resolve_in_project(&project.root, &file.path).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Patch path in journal is invalid: {}", error.message),
+            )
+        })?;
+        if expected
+            .insert(patch_path_key(&target), (file, target))
+            .is_some()
+        {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Patch contains duplicate file paths",
+            ));
+        }
+    }
+
+    let mut written_paths = std::collections::HashSet::new();
+    for written in &journal.written_files {
+        let (target, _) = resolve_in_project(&project.root, &written.path).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Journal path is invalid: {}", error.message),
+            )
+        })?;
+        let key = patch_path_key(&target);
+        let Some((file, _)) = expected.get(&key) else {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Journal contains a file not present in the patch",
+            ));
+        };
+        if written.sha256 != sha256(file.after.as_bytes()) || !written_paths.insert(key) {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Journal written-file hashes do not match the patch",
+            ));
+        }
+    }
+    if written_paths.len() != expected.len() {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Journal does not record every patch file",
+        ));
+    }
+
+    let mut classified_paths = std::collections::HashSet::new();
+    for path in &journal.created_files {
+        let (target, _) = resolve_in_project(&project.root, path).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Journal path is invalid: {}", error.message),
+            )
+        })?;
+        let key = patch_path_key(&target);
+        if !expected
+            .get(&key)
+            .is_some_and(|(file, _)| file.op == PatchOp::Create)
+            || !classified_paths.insert(key)
+        {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Journal created-file list does not match the patch",
+            ));
+        }
+    }
+    for path in &journal.overwritten_empty_files {
+        let (target, _) = resolve_in_project(&project.root, path).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Journal path is invalid: {}", error.message),
+            )
+        })?;
+        let key = patch_path_key(&target);
+        if !expected
+            .get(&key)
+            .is_some_and(|(file, _)| file.op == PatchOp::Create)
+            || !classified_paths.insert(key)
+        {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Journal overwritten-empty-file list does not match the patch",
+            ));
+        }
+    }
+    for edited in &journal.edited_files {
+        let (target, _) = resolve_in_project(&project.root, &edited.path).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Journal path is invalid: {}", error.message),
+            )
+        })?;
+        let key = patch_path_key(&target);
+        if !expected.get(&key).is_some_and(|(file, _)| {
+            file.op == PatchOp::Modify
+                && file.base_sha256.as_deref() == Some(edited.original_sha256.as_str())
+        }) || !classified_paths.insert(key)
+        {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Journal edited-file list does not match the patch",
+            ));
+        }
+    }
+    if classified_paths.len() != expected.len() {
+        return Err(ServiceError::new(
+            ServiceErrorCode::Corrupt,
+            "Journal does not classify every patch file",
+        ));
+    }
+
+    let mut directory_paths = std::collections::HashSet::new();
+    for directory in &journal.created_directories {
+        let (target, _) = resolve_in_project(&project.root, directory).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Journal directory is invalid: {}", error.message),
+            )
+        })?;
+        if !directory_paths.insert(patch_path_key(&target))
+            || !journal.created_files.iter().any(|file| {
+                resolve_in_project(&project.root, file)
+                    .ok()
+                    .is_some_and(|(file_path, _)| file_path.starts_with(&target))
+            })
+        {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Journal created-directory list does not match created files",
+            ));
+        }
+    }
+
+    for edited in &journal.edited_files {
+        let snapshot = patch_snapshot_path(project, run_id, &edited.snapshot);
+        let bytes = fs::read(snapshot).map_err(|error| {
+            ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                format!("Patch snapshot is missing or unreadable: {error}"),
+            )
+        })?;
+        if sha256(&bytes) != edited.original_sha256 {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Corrupt,
+                "Patch snapshot hash does not match its journal",
+            ));
+        }
+    }
+    Ok(journal)
+}
+
+fn preflight_patch_revert(
+    project: &ProjectServices,
+    journal: &PatchJournal,
+    force: bool,
+) -> Result<(), ServiceError> {
+    let created = journal
+        .created_files
+        .iter()
+        .map(|path| resolve_patch_target(project, path).map(|(target, _)| patch_path_key(&target)))
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    let mut original_hashes = std::collections::HashMap::new();
+    for edited in &journal.edited_files {
+        let (target, _) = resolve_patch_target_following(project, &edited.path)?;
+        original_hashes.insert(patch_path_key(&target), edited.original_sha256.clone());
+    }
+    for overwritten in &journal.overwritten_empty_files {
+        let (target, _) = resolve_patch_target_following(project, overwritten)?;
+        original_hashes.insert(patch_path_key(&target), sha256(b""));
+    }
+
+    let mut conflicts = Vec::new();
+    for written in &journal.written_files {
+        let (lexical_target, display) = resolve_patch_target(project, &written.path)?;
+        let target = if created.contains(&patch_path_key(&lexical_target)) {
+            lexical_target
+        } else {
+            resolve_patch_target_following(project, &written.path)?.0
+        };
+        let key = patch_path_key(&target);
+        match fs::read(&target) {
+            Ok(bytes) => {
+                let current_hash = sha256(&bytes);
+                if current_hash == written.sha256
+                    || original_hashes
+                        .get(&key)
+                        .is_some_and(|hash| hash == &current_hash)
+                    || force
+                {
+                    continue;
+                }
+                conflicts.push(display);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound && created.contains(&key) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound && force => {}
+            Err(_) if force => {}
+            Err(_) => conflicts.push(display),
+        }
+    }
+    if conflicts.is_empty() || force {
+        Ok(())
+    } else {
+        Err(ServiceError::new(
+            ServiceErrorCode::PatchConflict,
+            format!(
+                "Patch files changed since they were written: {}",
+                conflicts.join(", ")
+            ),
+        ))
+    }
+}
+
+fn revert_io_error(message: &str, reverted: &[String]) -> ServiceError {
+    ServiceError::new(
+        ServiceErrorCode::Io,
+        format!("{message}; already reverted: [{}]", reverted.join(", ")),
+    )
+}
+
+fn revert_patch_files(
+    project: &ProjectServices,
+    run_id: &str,
+    journal: &PatchJournal,
+    force: bool,
+) -> Result<(), ServiceError> {
+    preflight_patch_revert(project, journal, force)?;
+    let mut reverted = Vec::new();
+
+    for edited in &journal.edited_files {
+        let (target, display) = resolve_patch_target_following(project, &edited.path)
+            .map_err(|error| revert_io_error(&error.message, &reverted))?;
+        if fs::read(&target)
+            .ok()
+            .is_some_and(|bytes| sha256(&bytes) == edited.original_sha256)
+        {
+            continue;
+        }
+        let snapshot = patch_snapshot_path(project, run_id, &edited.snapshot);
+        let bytes = fs::read(&snapshot).map_err(|error| {
+            revert_io_error(
+                &format!("Could not read snapshot for {display}: {error}"),
+                &reverted,
+            )
+        })?;
+        if sha256(&bytes) != edited.original_sha256 {
+            return Err(revert_io_error(
+                &format!("Snapshot hash changed for {display}"),
+                &reverted,
+            ));
+        }
+        crate::services::watcher::register_own_write(&target, &bytes);
+        atomic_write_file(&target, &bytes).map_err(|error| {
+            revert_io_error(&format!("Could not restore {display}: {error}"), &reverted)
+        })?;
+        reverted.push(display);
+    }
+
+    for overwritten in &journal.overwritten_empty_files {
+        let (target, display) = resolve_patch_target_following(project, overwritten)
+            .map_err(|error| revert_io_error(&error.message, &reverted))?;
+        if fs::read(&target).is_ok_and(|bytes| bytes.is_empty()) {
+            continue;
+        }
+        crate::services::watcher::register_own_write(&target, b"");
+        atomic_write_file(&target, b"").map_err(|error| {
+            revert_io_error(
+                &format!("Could not restore empty file {display}: {error}"),
+                &reverted,
+            )
+        })?;
+        reverted.push(display);
+    }
+
+    for created in &journal.created_files {
+        let (target, display) = resolve_patch_target(project, created)
+            .map_err(|error| revert_io_error(&error.message, &reverted))?;
+        match fs::symlink_metadata(&target) {
+            Ok(_) => fs::remove_file(&target).map_err(|error| {
+                revert_io_error(
+                    &format!("Could not remove created file {display}: {error}"),
+                    &reverted,
+                )
+            })?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(revert_io_error(
+                    &format!("Could not inspect created file {display}: {error}"),
+                    &reverted,
+                ))
+            }
+        }
+        reverted.push(display);
+    }
+
+    for directory in journal.created_directories.iter().rev() {
+        let (target, display) = resolve_patch_target(project, directory)
+            .map_err(|error| revert_io_error(&error.message, &reverted))?;
+        let metadata = match fs::symlink_metadata(&target) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(revert_io_error(
+                    &format!("Could not inspect created directory {display}: {error}"),
+                    &reverted,
+                ))
+            }
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            tauri_plugin_log::log::warn!(
+                "Leaving patch-created path {display} in place because it is no longer a directory"
+            );
+            continue;
+        }
+        match fs::read_dir(&target) {
+            Ok(mut entries) => {
+                if entries.next().is_some() {
+                    tauri_plugin_log::log::warn!(
+                        "Leaving non-empty patch-created directory {display} in place"
+                    );
+                    continue;
+                }
+            }
+            Err(error) => {
+                return Err(revert_io_error(
+                    &format!("Could not inspect created directory {display}: {error}"),
+                    &reverted,
+                ))
+            }
+        }
+        match fs::remove_dir(&target) {
+            Ok(()) => reverted.push(display),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                tauri_plugin_log::log::warn!(
+                    "Leaving non-empty patch-created directory {display} in place"
+                );
+            }
+            Err(error) => {
+                return Err(revert_io_error(
+                    &format!("Could not remove created directory {display}: {error}"),
+                    &reverted,
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct PlannedPatchFile {
+    operation: usize,
+    target: PathBuf,
+    display: String,
+    op: PatchOp,
+    bytes: Vec<u8>,
+    original: Option<Vec<u8>>,
+    overwrites_empty: bool,
+}
+
+fn operation_error(operation: usize, file: &PatchFile, error: ServiceError) -> ServiceError {
+    ServiceError::new(
+        error.code,
+        format!(
+            "Patch operation {operation} ({:?} {}): {}",
+            file.op, file.path, error.message
+        ),
+    )
+}
+
+fn edit_operation_error(
+    operation: usize,
+    operation_name: &str,
+    path: &str,
+    error: ServiceError,
+) -> ServiceError {
+    ServiceError::new(
+        error.code,
+        format!(
+            "Patch operation {operation} ({operation_name} {path}): {}",
+            error.message
+        ),
+    )
+}
+
+fn plan_missing_directories(
+    root: &Path,
+    target: &Path,
+    directories: &mut Vec<PathBuf>,
+    seen: &mut std::collections::HashSet<PathBuf>,
+) -> Result<(), ServiceError> {
+    let mut current = target
+        .parent()
+        .ok_or_else(|| ServiceError::validation("Patch target has no parent directory"))?;
+    let mut missing = Vec::new();
+    while current != root {
+        if !current.starts_with(root) {
+            return Err(validation_path(&target.to_string_lossy()));
+        }
+        match fs::metadata(current) {
+            Ok(metadata) if metadata.is_dir() => break,
+            Ok(_) => {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::PatchConflict,
+                    format!("Parent is not a directory: {}", current.display()),
+                ))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing.push(current.to_path_buf());
+            }
+            Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+        }
+        current = current
+            .parent()
+            .ok_or_else(|| ServiceError::validation("Patch target is outside the project"))?;
+    }
+    for directory in missing.into_iter().rev() {
+        if seen.insert(directory.clone()) {
+            directories.push(directory);
+        }
+    }
+    Ok(())
+}
+
+fn preflight_patch(
+    project: &ProjectServices,
+    patch: &Patch,
+) -> Result<(Vec<PlannedPatchFile>, Vec<PathBuf>), ServiceError> {
+    let root = project
+        .root
+        .canonicalize()
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let root = PathBuf::from(strip_windows_verbatim_prefix(&root.to_string_lossy()));
+    let mut planned = Vec::with_capacity(patch.files.len());
+    let mut directories = Vec::new();
+    let mut seen_directories = std::collections::HashSet::new();
+
+    for (index, file) in patch.files.iter().enumerate() {
+        let operation = index + 1;
+        let (target, display) = resolve_in_project(&root, &file.path)
+            .map_err(|error| operation_error(operation, file, error))?;
+        let mut original = None;
+        let mut overwrites_empty = false;
+        match file.op {
+            PatchOp::Create => match fs::symlink_metadata(&target) {
+                Ok(metadata) if metadata.is_file() && metadata.len() == 0 => {
+                    overwrites_empty = true;
+                }
+                Ok(_) => {
+                    return Err(operation_error(
+                        operation,
+                        file,
+                        ServiceError::new(ServiceErrorCode::PatchConflict, "target not empty"),
+                    ))
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(operation_error(
+                        operation,
+                        file,
+                        ServiceError::new(ServiceErrorCode::Io, error.to_string()),
+                    ))
+                }
+            },
+            PatchOp::Modify => {
+                let bytes = match fs::read(&target) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        return Err(operation_error(
+                            operation,
+                            file,
+                            ServiceError::new(
+                                ServiceErrorCode::PatchConflict,
+                                "base file is missing or unreadable",
+                            ),
+                        ))
+                    }
+                };
+                if file.base_sha256.as_deref() != Some(sha256(&bytes).as_str()) {
+                    return Err(operation_error(
+                        operation,
+                        file,
+                        ServiceError::new(ServiceErrorCode::PatchConflict, "base hash mismatch"),
+                    ));
+                }
+                original = Some(bytes);
+            }
+        }
+        if file.op == PatchOp::Create {
+            plan_missing_directories(&root, &target, &mut directories, &mut seen_directories)
+                .map_err(|error| operation_error(operation, file, error))?;
+        }
+        planned.push(PlannedPatchFile {
+            operation,
+            target,
+            display,
+            op: file.op,
+            bytes: file.after.as_bytes().to_vec(),
+            original,
+            overwrites_empty,
+        });
+    }
+    Ok((planned, directories))
+}
+
+fn path_relative_to(root: &Path, path: &Path) -> Result<String, ServiceError> {
+    path.strip_prefix(root)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .map_err(|_| validation_path(&path.to_string_lossy()))
+}
+
+fn io_error_after_writes(
+    message: impl AsRef<str>,
+    written: &[String],
+    directories: &[String],
+) -> ServiceError {
+    ServiceError::new(
+        ServiceErrorCode::Io,
+        format!(
+            "{}; already written files: [{}]; created directories: [{}]",
+            message.as_ref(),
+            written.join(", "),
+            directories.join(", ")
+        ),
+    )
+}
+
+#[derive(Debug)]
+struct PatchWriteReport {
+    created_directories: Vec<String>,
+    written_files: Vec<String>,
+}
+
+fn write_patch_files(
+    project: &ProjectServices,
+    run_id: &str,
+    patch: &Patch,
+) -> Result<PatchWriteReport, ServiceError> {
+    let (planned, directories) = preflight_patch(project, &patch)?;
+    let root = project
+        .root
+        .canonicalize()
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let root = PathBuf::from(strip_windows_verbatim_prefix(&root.to_string_lossy()));
+    let directory_paths = directories
+        .iter()
+        .map(|directory| path_relative_to(&root, directory))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut created_files = Vec::new();
+    let mut overwritten_empty_files = Vec::new();
+    let mut edited_files = Vec::new();
+    let mut written_files = Vec::new();
+    let mut snapshots = Vec::new();
+    for (index, item) in planned.iter().enumerate() {
+        if item.overwrites_empty {
+            overwritten_empty_files.push(item.display.clone());
+        } else if item.op == PatchOp::Create {
+            created_files.push(item.display.clone());
+        }
+        if let Some(original) = &item.original {
+            let snapshot = format!("{}.snapshot-{index}.bin", patch.id);
+            let snapshot_path = patch_snapshot_path(project, run_id, &snapshot);
+            if let Err(error) = atomic_write_file(&snapshot_path, original) {
+                for snapshot in &snapshots {
+                    let _ = fs::remove_file(snapshot);
+                }
+                let file = &patch.files[item.operation - 1];
+                return Err(operation_error(
+                    item.operation,
+                    file,
+                    ServiceError::new(ServiceErrorCode::Io, error.to_string()),
+                ));
+            }
+            snapshots.push(snapshot_path);
+            edited_files.push(EditedFileJournal {
+                path: item.display.clone(),
+                original_sha256: sha256(original),
+                snapshot,
+            });
+        }
+        written_files.push(WrittenFileJournal {
+            path: item.display.clone(),
+            sha256: sha256(&item.bytes),
+        });
+    }
+    let journal = PatchJournal {
+        schema_version: PATCH_JOURNAL_SCHEMA_VERSION,
+        patch_id: patch.id.clone(),
+        created_directories: directory_paths,
+        created_files,
+        overwritten_empty_files,
+        edited_files,
+        written_files,
+    };
+    let journal_path = patch_journal_path(project, run_id, &patch.id);
+    if let Err(error) = atomic_json(&journal_path, &journal) {
+        for snapshot in &snapshots {
+            let _ = fs::remove_file(snapshot);
+        }
+        return Err(error);
+    }
+
+    let mut created_directories = Vec::new();
+    let mut written = Vec::new();
+    for directory in directories {
+        if let Err(error) = fs::create_dir(&directory) {
+            return Err(io_error_after_writes(
+                format!(
+                    "Could not create directory {}: {error}",
+                    directory.display()
+                ),
+                &written,
+                &created_directories,
+            ));
+        }
+        created_directories.push(
+            path_relative_to(&root, &directory)
+                .unwrap_or_else(|_| directory.to_string_lossy().into_owned()),
+        );
+    }
+    for item in &planned {
+        crate::services::watcher::register_own_write(&item.target, &item.bytes);
+        if let Err(error) = atomic_write_file(&item.target, &item.bytes) {
+            return Err(io_error_after_writes(
+                format!(
+                    "Could not write patch operation {} ({}): {error}",
+                    item.operation, item.display
+                ),
+                &written,
+                &created_directories,
+            ));
+        }
+        written.push(item.display.clone());
+    }
+
+    Ok(PatchWriteReport {
+        created_directories,
+        written_files: written,
+    })
 }
 
 pub fn patch_apply(
@@ -716,57 +1670,18 @@ pub fn patch_apply(
             "Only pending patches can be applied",
         ));
     }
-
-    let mut conflicts = Vec::new();
-    for file in &patch.files {
-        let (target, _) = resolve_in_project(&project.root, &file.path)?;
-        match file.op {
-            PatchOp::Modify => {
-                if let Ok(bytes) = fs::read(&target) {
-                    if file.base_sha256.as_deref() != Some(sha256(&bytes).as_str()) {
-                        conflicts.push(file.path.clone());
-                    }
-                } else {
-                    conflicts.push(file.path.clone());
-                }
-            }
-            PatchOp::Create => {
-                if target.exists() {
-                    conflicts.push(file.path.clone());
-                }
-            }
-        }
-    }
-    if !conflicts.is_empty() {
-        return Err(ServiceError::new(
-            ServiceErrorCode::PatchConflict,
-            format!("Patch conflict: {}", conflicts.join(", ")),
-        ));
-    }
-
-    let mut written = Vec::new();
-    for file in &patch.files {
-        let (target, _) = resolve_in_project(&project.root, &file.path)?;
-        if let Err(error) = atomic_write_file(&target, file.after.as_bytes()) {
-            let mut rollback_error = None;
-            for written_file in written.iter().rev() {
-                if let Err(error) = rollback_file(project, written_file) {
-                    rollback_error = Some(error);
-                }
-            }
-            if let Some(rollback_error) = rollback_error {
-                return Err(ServiceError::new(
-                    ServiceErrorCode::Io,
-                    format!("Could not write patch and rollback failed: {rollback_error}; original write: {error}"),
-                ));
-            }
-            return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string()));
-        }
-        written.push(file.clone());
-    }
+    let journal_path = patch_journal_path(project, run_id, patch_id);
+    let journal = read_patch_journal(project, run_id, &patch)?;
     patch.status = PatchStatus::Applied;
+    patch.rev += 1;
     patch.applied_at = Some(now_ms());
     atomic_json(&path, &patch)?;
+    for edited in &journal.edited_files {
+        fs::remove_file(patch_snapshot_path(project, run_id, &edited.snapshot))
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    }
+    fs::remove_file(journal_path)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
     let summary = patch.summary();
     sink.emit(ChangeEvent::PatchUpdated(summary.clone()));
     Ok(summary)
@@ -950,7 +1865,11 @@ mod tests {
         };
         assert_eq!(
             fs::read_to_string(dir.path().join("one.txt")).unwrap(),
-            "alpha beta"
+            "gamma delta"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("new.txt")).unwrap(),
+            "created"
         );
         let summary = patch_apply(project.as_ref(), "run-1", &patch.id, &sink).unwrap();
         assert_eq!(summary.status, PatchStatus::Applied);
@@ -972,6 +1891,30 @@ mod tests {
         task.id = "patch-task".into();
         let task = project.tasks.create(task).unwrap();
         (state, project, task.id)
+    }
+
+    fn write_test_run(root: &Path, run_id: &str, task_id: &str) -> PathBuf {
+        let run = crate::services::runs::RunRecord {
+            run_id: run_id.into(),
+            task_id: task_id.into(),
+            workflow: "default".into(),
+            source: crate::services::runs::workflows::WorkflowSource::Project,
+            script_hash: "test".into(),
+            started_at: 1,
+            ended_at: Some(2),
+            outcome: Some(crate::services::service_error::RunOutcome::NeedsReview),
+            reason: None,
+            summary: None,
+            steps: Vec::new(),
+        };
+        let directory = root.join(".praide").join("runs").join(run_id);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("run.json"),
+            serde_json::to_vec(&run).unwrap(),
+        )
+        .unwrap();
+        directory
     }
 
     #[test]
@@ -1153,7 +2096,7 @@ mod tests {
     }
 
     #[test]
-    fn patch_apply_creates_nested_parent_directories() {
+    fn propose_creates_nested_parent_directories() {
         let dir = tempfile::tempdir().unwrap();
         let (_state, project, task_id) = test_project(dir.path());
         let patch = propose(
@@ -1181,6 +2124,851 @@ mod tests {
             fs::read_to_string(dir.path().join("a/b/c.txt")).unwrap(),
             "nested"
         );
+    }
+
+    #[test]
+    fn propose_writes_an_existing_empty_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("empty.txt"), b"").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        let patch = propose(
+            project.as_ref(),
+            "run-empty",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "empty.txt".into(),
+                content: "written".into(),
+            }],
+            "empty target",
+            None,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dir.path().join("empty.txt")).unwrap(), b"written");
+        let journal: PatchJournal = serde_json::from_slice(
+            &fs::read(patch_journal_path(project.as_ref(), "run-empty", &patch.id)).unwrap(),
+        )
+        .unwrap();
+        assert!(journal.created_files.is_empty());
+        assert!(journal.overwritten_empty_files.is_empty());
+        assert_eq!(journal.edited_files[0].original_sha256, sha256(b""));
+    }
+
+    #[test]
+    fn create_over_empty_target_is_journaled_and_written() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("empty.txt"), b"").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = Patch {
+            id: "empty-create".into(),
+            run_id: "run-empty-create".into(),
+            task_id,
+            rev: 1,
+            subtask_id: None,
+            title: "empty create".into(),
+            summary: None,
+            status: PatchStatus::Pending,
+            created_at: now_ms(),
+            applied_at: None,
+            files: vec![PatchFile {
+                path: "empty.txt".into(),
+                op: PatchOp::Create,
+                base_sha256: None,
+                before: None,
+                after: "written".into(),
+            }],
+        };
+
+        write_patch_files(project.as_ref(), "run-empty-create", &patch).unwrap();
+        assert_eq!(fs::read(dir.path().join("empty.txt")).unwrap(), b"written");
+        let journal: PatchJournal = serde_json::from_slice(
+            &fs::read(patch_journal_path(
+                project.as_ref(),
+                "run-empty-create",
+                &patch.id,
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(journal.overwritten_empty_files, ["empty.txt"]);
+        assert!(journal.created_files.is_empty());
+    }
+
+    #[test]
+    fn preflight_checks_modify_base_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("edit.txt"), "before").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let mut patch = Patch {
+            id: "edit-hash".into(),
+            run_id: "run-edit-hash".into(),
+            task_id,
+            rev: 1,
+            subtask_id: None,
+            title: "edit hash".into(),
+            summary: None,
+            status: PatchStatus::Pending,
+            created_at: now_ms(),
+            applied_at: None,
+            files: vec![PatchFile {
+                path: "edit.txt".into(),
+                op: PatchOp::Modify,
+                base_sha256: Some(sha256(b"before")),
+                before: Some("before".into()),
+                after: "after".into(),
+            }],
+        };
+        assert!(preflight_patch(project.as_ref(), &patch).is_ok());
+
+        patch.files[0].base_sha256 = Some(sha256(b"stale"));
+        let error = preflight_patch(project.as_ref(), &patch).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::PatchConflict);
+        assert!(error.message.contains("base hash mismatch"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("edit.txt")).unwrap(),
+            "before"
+        );
+    }
+
+    #[test]
+    fn patch_propose_journal_records_dirs_snapshots_and_written_hashes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("edit.txt"), b"before").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        let patch = propose(
+            project.as_ref(),
+            "run-journal",
+            &task_id,
+            &project.root,
+            vec![
+                PatchEdit::Write {
+                    path: "a/b/new.txt".into(),
+                    content: "created".into(),
+                },
+                PatchEdit::Write {
+                    path: "edit.txt".into(),
+                    content: "after".into(),
+                },
+            ],
+            "journal",
+            None,
+            &sink,
+        )
+        .unwrap();
+
+        assert_eq!(patch.status, PatchStatus::Pending);
+        assert_eq!(patch.rev, 1);
+        let journal_path = patch_journal_path(project.as_ref(), "run-journal", &patch.id);
+        let journal: PatchJournal =
+            serde_json::from_slice(&fs::read(&journal_path).unwrap()).unwrap();
+        assert_eq!(journal.schema_version, PATCH_JOURNAL_SCHEMA_VERSION);
+        assert_eq!(journal.created_directories, ["a", "a/b"]);
+        assert_eq!(journal.created_files, ["a/b/new.txt"]);
+        assert_eq!(journal.overwritten_empty_files, Vec::<String>::new());
+        assert_eq!(journal.edited_files.len(), 1);
+        assert_eq!(journal.edited_files[0].path, "edit.txt");
+        assert_eq!(journal.edited_files[0].original_sha256, sha256(b"before"));
+        let snapshot_path = patch_snapshot_path(
+            project.as_ref(),
+            "run-journal",
+            &journal.edited_files[0].snapshot,
+        );
+        assert_eq!(fs::read(&snapshot_path).unwrap(), b"before");
+        assert_eq!(
+            journal
+                .written_files
+                .iter()
+                .map(|file| (file.path.as_str(), file.sha256.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("a/b/new.txt", sha256(b"created").as_str()),
+                ("edit.txt", sha256(b"after").as_str())
+            ]
+        );
+        let applied = patch_apply(project.as_ref(), "run-journal", &patch.id, &sink).unwrap();
+        assert_eq!(applied.status, PatchStatus::Applied);
+        assert_eq!(applied.rev, 2);
+        assert!(!journal_path.exists());
+        assert!(!snapshot_path.exists());
+    }
+
+    #[test]
+    fn legacy_patch_without_rev_loads_but_cannot_be_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = Patch {
+            id: "legacy-patch".into(),
+            run_id: "run-legacy".into(),
+            task_id,
+            rev: 1,
+            subtask_id: None,
+            title: "legacy".into(),
+            summary: None,
+            status: PatchStatus::Pending,
+            created_at: now_ms(),
+            applied_at: None,
+            files: vec![PatchFile {
+                path: "legacy.txt".into(),
+                op: PatchOp::Create,
+                base_sha256: None,
+                before: None,
+                after: "legacy".into(),
+            }],
+        };
+        let record_path = patch_directory(project.as_ref(), "run-legacy").join("1.json");
+        fs::create_dir_all(record_path.parent().unwrap()).unwrap();
+        let mut old_record = serde_json::to_value(&patch).unwrap();
+        old_record.as_object_mut().unwrap().remove("rev");
+        fs::write(&record_path, serde_json::to_vec(&old_record).unwrap()).unwrap();
+
+        let loaded = patch_get(project.as_ref(), "run-legacy", &patch.id).unwrap();
+        assert_eq!(loaded.rev, 1);
+        let error = patch_apply(
+            project.as_ref(),
+            "run-legacy",
+            &patch.id,
+            &RecordingSink::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Corrupt);
+        assert_eq!(
+            patch_get(project.as_ref(), "run-legacy", &patch.id)
+                .unwrap()
+                .status,
+            PatchStatus::Pending
+        );
+        assert!(!dir.path().join("legacy.txt").exists());
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-legacy",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(
+            patch_discard(
+                project.as_ref(),
+                "run-legacy",
+                &patch.id,
+                false,
+                &RecordingSink::default(),
+            )
+            .unwrap_err()
+            .code,
+            ServiceErrorCode::InvalidTransition
+        );
+    }
+
+    #[test]
+    fn patch_discard_restores_edits_and_removes_created_files_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("edited.txt"), b"before").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        let patch = propose(
+            project.as_ref(),
+            "run-discard-journal",
+            &task_id,
+            &project.root,
+            vec![
+                PatchEdit::Write {
+                    path: "edited.txt".into(),
+                    content: "after".into(),
+                },
+                PatchEdit::Write {
+                    path: "new/child/created.txt".into(),
+                    content: "created".into(),
+                },
+            ],
+            "revert",
+            None,
+            &sink,
+        )
+        .unwrap();
+        let journal = patch_journal_path(project.as_ref(), "run-discard-journal", &patch.id);
+        let journal_data: PatchJournal =
+            serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        let snapshot = patch_snapshot_path(
+            project.as_ref(),
+            "run-discard-journal",
+            &journal_data.edited_files[0].snapshot,
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("edited.txt")).unwrap(),
+            "after"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("new/child/created.txt")).unwrap(),
+            "created"
+        );
+
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-discard-journal",
+            &patch.id,
+            false,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(discarded.rev, 2);
+        assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), b"before");
+        assert!(!dir.path().join("new/child/created.txt").exists());
+        assert!(!dir.path().join("new/child").exists());
+        assert!(!dir.path().join("new").exists());
+        assert!(!journal.exists());
+        assert!(!snapshot.exists());
+    }
+
+    #[test]
+    fn patch_discard_conflicts_on_external_changes_and_force_reverts_them() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("edited.txt"), b"before").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        let patch = propose(
+            project.as_ref(),
+            "run-force-discard",
+            &task_id,
+            &project.root,
+            vec![
+                PatchEdit::Write {
+                    path: "edited.txt".into(),
+                    content: "written".into(),
+                },
+                PatchEdit::Write {
+                    path: "created.txt".into(),
+                    content: "created".into(),
+                },
+            ],
+            "force discard",
+            None,
+            &sink,
+        )
+        .unwrap();
+        fs::write(dir.path().join("edited.txt"), b"user change").unwrap();
+
+        let conflict = patch_discard(
+            project.as_ref(),
+            "run-force-discard",
+            &patch.id,
+            false,
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(conflict.code, ServiceErrorCode::PatchConflict);
+        assert!(conflict.message.contains("edited.txt"));
+        assert_eq!(
+            fs::read(dir.path().join("edited.txt")).unwrap(),
+            b"user change"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("created.txt")).unwrap(),
+            b"created"
+        );
+        assert_eq!(
+            patch_get(project.as_ref(), "run-force-discard", &patch.id)
+                .unwrap()
+                .status,
+            PatchStatus::Pending
+        );
+
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-force-discard",
+            &patch.id,
+            true,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), b"before");
+        assert!(!dir.path().join("created.txt").exists());
+    }
+
+    #[test]
+    fn patch_discard_skips_created_file_deleted_by_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-deleted-create",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "created.txt".into(),
+                content: "created".into(),
+            }],
+            "deleted create",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        fs::remove_file(dir.path().join("created.txt")).unwrap();
+
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-deleted-create",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert!(!dir.path().join("created.txt").exists());
+    }
+
+    #[test]
+    fn patch_discard_leaves_non_empty_created_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-nonempty-dir",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "tree/child/created.txt".into(),
+                content: "created".into(),
+            }],
+            "directory cleanup",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        fs::write(dir.path().join("tree/child/user.txt"), b"user").unwrap();
+
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-nonempty-dir",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert!(!dir.path().join("tree/child/created.txt").exists());
+        assert_eq!(
+            fs::read(dir.path().join("tree/child/user.txt")).unwrap(),
+            b"user"
+        );
+        assert!(dir.path().join("tree/child").is_dir());
+    }
+
+    #[test]
+    fn patch_discard_resumes_after_an_interrupted_revert() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("first.txt"), b"first before").unwrap();
+        fs::write(dir.path().join("second.txt"), b"second before").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-resume-discard",
+            &task_id,
+            &project.root,
+            vec![
+                PatchEdit::Write {
+                    path: "first.txt".into(),
+                    content: "first after".into(),
+                },
+                PatchEdit::Write {
+                    path: "second.txt".into(),
+                    content: "second after".into(),
+                },
+            ],
+            "resume discard",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+
+        fs::write(dir.path().join("first.txt"), b"first before").unwrap();
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-resume-discard",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(
+            fs::read(dir.path().join("first.txt")).unwrap(),
+            b"first before"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("second.txt")).unwrap(),
+            b"second before"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn patch_discard_resumes_after_midway_io_failure() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), b"a before").unwrap();
+        fs::write(dir.path().join("b.txt"), b"b before").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        let patch = propose(
+            project.as_ref(),
+            "run-midway-revert",
+            &task_id,
+            &project.root,
+            vec![
+                PatchEdit::Write {
+                    path: "a.txt".into(),
+                    content: "a after".into(),
+                },
+                PatchEdit::Write {
+                    path: "b.txt".into(),
+                    content: "b after".into(),
+                },
+            ],
+            "midway revert",
+            None,
+            &sink,
+        )
+        .unwrap();
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(dir.path().join("b.txt"))
+            .unwrap();
+
+        let error = patch_discard(
+            project.as_ref(),
+            "run-midway-revert",
+            &patch.id,
+            false,
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Io);
+        assert!(error.message.contains("a.txt"));
+        assert_eq!(fs::read(dir.path().join("a.txt")).unwrap(), b"a before");
+        assert_eq!(fs::read(dir.path().join("b.txt")).unwrap(), b"b after");
+        assert_eq!(
+            patch_get(project.as_ref(), "run-midway-revert", &patch.id)
+                .unwrap()
+                .status,
+            PatchStatus::Pending
+        );
+        assert!(patch_journal_path(project.as_ref(), "run-midway-revert", &patch.id).exists());
+
+        drop(locked);
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-midway-revert",
+            &patch.id,
+            false,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(fs::read(dir.path().join("b.txt")).unwrap(), b"b before");
+    }
+
+    #[test]
+    fn patch_discard_rejects_unknown_journal_schema_without_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-unknown-schema",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "created.txt".into(),
+                content: "created".into(),
+            }],
+            "unknown schema",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        let journal_path = patch_journal_path(project.as_ref(), "run-unknown-schema", &patch.id);
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&fs::read(&journal_path).unwrap()).unwrap();
+        journal["schemaVersion"] = serde_json::json!(999);
+        atomic_json(&journal_path, &journal).unwrap();
+
+        let error = patch_discard(
+            project.as_ref(),
+            "run-unknown-schema",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Corrupt);
+        assert_eq!(
+            fs::read(dir.path().join("created.txt")).unwrap(),
+            b"created"
+        );
+        assert_eq!(
+            patch_get(project.as_ref(), "run-unknown-schema", &patch.id)
+                .unwrap()
+                .status,
+            PatchStatus::Pending
+        );
+        assert!(journal_path.exists());
+    }
+
+    #[test]
+    fn patch_discard_reads_legacy_journal_without_schema_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-legacy-journal",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "created.txt".into(),
+                content: "created".into(),
+            }],
+            "legacy journal",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        let journal_path = patch_journal_path(project.as_ref(), "run-legacy-journal", &patch.id);
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&fs::read(&journal_path).unwrap()).unwrap();
+        journal.as_object_mut().unwrap().remove("schemaVersion");
+        atomic_json(&journal_path, &journal).unwrap();
+
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-legacy-journal",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert!(!dir.path().join("created.txt").exists());
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn run_delete_is_blocked_by_pending_journal_and_allowed_after_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = RecordingSink::default();
+        let state = ProjectState::default();
+        state.open(dir.path(), sink.clone()).unwrap();
+        let project = state.services().unwrap();
+        let mut task = crate::types::task::TaskItem::new("run patch");
+        task.id = "run-patch-task".into();
+        let task = project.tasks.create(task).unwrap();
+        let run_directory = write_test_run(dir.path(), "run-patch-protected", &task.id);
+        let patch = propose(
+            project.as_ref(),
+            "run-patch-protected",
+            &task.id,
+            &run_directory,
+            vec![PatchEdit::Write {
+                path: "created.txt".into(),
+                content: "created".into(),
+            }],
+            "protected run",
+            None,
+            &sink,
+        )
+        .unwrap();
+        let manager = crate::services::runs::RunManager::default();
+        let error = manager
+            .run_delete(
+                &state,
+                "run-patch-protected",
+                std::sync::Arc::new(sink.clone()),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::PatchConflict);
+        assert!(error.message.contains(&patch.id));
+        assert!(run_directory.exists());
+
+        patch_apply(project.as_ref(), "run-patch-protected", &patch.id, &sink).unwrap();
+        manager
+            .run_delete(&state, "run-patch-protected", std::sync::Arc::new(sink))
+            .unwrap();
+        assert!(!run_directory.exists());
+    }
+
+    #[test]
+    fn task_delete_is_blocked_by_pending_journal_and_allowed_after_discard() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = RecordingSink::default();
+        let state = ProjectState::default();
+        state.open(dir.path(), sink.clone()).unwrap();
+        let project = state.services().unwrap();
+        let mut task = crate::types::task::TaskItem::new("task patch");
+        task.id = "task-patch-task".into();
+        let task = project.tasks.create(task).unwrap();
+        let run_directory = write_test_run(dir.path(), "run-task-protected", &task.id);
+        let patch = propose(
+            project.as_ref(),
+            "run-task-protected",
+            &task.id,
+            &run_directory,
+            vec![PatchEdit::Write {
+                path: "created.txt".into(),
+                content: "created".into(),
+            }],
+            "protected task",
+            None,
+            &sink,
+        )
+        .unwrap();
+        let error = project.tasks.delete(&task.id).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::PatchConflict);
+        assert!(error.message.contains(&patch.id));
+        assert!(project.tasks.get(&task.id).is_ok());
+        assert!(run_directory.exists());
+
+        patch_discard(
+            project.as_ref(),
+            "run-task-protected",
+            &patch.id,
+            false,
+            &sink,
+        )
+        .unwrap();
+        project.tasks.delete(&task.id).unwrap();
+        assert!(project.tasks.get(&task.id).is_err());
+        assert!(!run_directory.exists());
+    }
+
+    #[test]
+    fn propose_rejects_confined_and_denied_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        for (index, denied) in [
+            "../escape.txt",
+            r"C:\outside.txt",
+            ".git/config",
+            ".praide/runs/run-1/trace.json",
+            ".env",
+            ".ENV.local",
+            ".npmrc",
+            ".pypirc",
+            "id_rsa.pub",
+            "id_ed25519",
+            "server.pem",
+            "private.key",
+            "archive.p12",
+            "archive.pfx",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let run_id = format!("run-denied-{index}");
+            let error = propose(
+                project.as_ref(),
+                &run_id,
+                &task_id,
+                &project.root,
+                vec![PatchEdit::Write {
+                    path: (*denied).to_string(),
+                    content: "unsafe".into(),
+                }],
+                "path",
+                None,
+                &sink,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, ServiceErrorCode::Validation, "{denied}");
+            assert!(error.message.contains("operation 1"), "{denied}");
+            assert!(patch_list(project.as_ref(), &run_id).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn propose_rejects_files_touched_by_another_pending_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        let first = propose(
+            project.as_ref(),
+            "run-overlap",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "same.txt".into(),
+                content: "first".into(),
+            }],
+            "first",
+            None,
+            &sink,
+        )
+        .unwrap();
+        let error = propose(
+            project.as_ref(),
+            "run-overlap",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "same.txt".into(),
+                content: "second".into(),
+            }],
+            "second",
+            None,
+            &sink,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code, ServiceErrorCode::PatchConflict);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("same.txt")).unwrap(),
+            "first"
+        );
+        assert_eq!(
+            patch_list(project.as_ref(), "run-overlap").unwrap().len(),
+            1
+        );
+        assert_eq!(
+            patch_get(project.as_ref(), "run-overlap", &first.id)
+                .unwrap()
+                .status,
+            PatchStatus::Pending
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn propose_rejects_symlink_escape_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("escape")).unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let error = propose(
+            project.as_ref(),
+            "run-symlink",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "escape/outside.txt".into(),
+                content: "unsafe".into(),
+            }],
+            "symlink",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert!(!outside.path().join("outside.txt").exists());
+        assert!(patch_list(project.as_ref(), "run-symlink")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -1223,78 +3011,105 @@ mod tests {
     }
 
     #[test]
-    fn patch_apply_conflicts_when_create_file_appears_after_proposal() {
+    fn preflight_rejects_non_empty_and_directory_create_targets() {
         let dir = tempfile::tempdir().unwrap();
         let (_state, project, task_id) = test_project(dir.path());
-        let sink = RecordingSink::default();
-        let patch = propose(
-            project.as_ref(),
-            "run-create-conflict",
-            &task_id,
-            &project.root,
-            vec![PatchEdit::Write {
+        let patch = Patch {
+            id: "create-conflict".into(),
+            run_id: "run-create-conflict".into(),
+            task_id: task_id.clone(),
+            rev: 1,
+            subtask_id: None,
+            title: "create".into(),
+            summary: None,
+            status: PatchStatus::Pending,
+            created_at: now_ms(),
+            applied_at: None,
+            files: vec![PatchFile {
                 path: "meanwhile.txt".into(),
-                content: "proposed".into(),
+                op: PatchOp::Create,
+                base_sha256: None,
+                before: None,
+                after: "proposed".into(),
             }],
-            "create",
-            None,
-            &sink,
-        )
-        .unwrap();
+        };
         fs::write(dir.path().join("meanwhile.txt"), "created meanwhile").unwrap();
-        let error =
-            patch_apply(project.as_ref(), "run-create-conflict", &patch.id, &sink).unwrap_err();
+        let error = preflight_patch(project.as_ref(), &patch).unwrap_err();
         assert_eq!(error.code, ServiceErrorCode::PatchConflict);
+        assert!(error.message.contains("target not empty"), "{error}");
+        assert_eq!(patch.status, PatchStatus::Pending);
+        assert!(patch_list(project.as_ref(), "run-create-conflict")
+            .unwrap()
+            .is_empty());
+        assert!(!patch_journal_path(project.as_ref(), "run-create-conflict", &patch.id).exists());
         assert_eq!(
             fs::read_to_string(dir.path().join("meanwhile.txt")).unwrap(),
             "created meanwhile"
         );
+
+        fs::create_dir(dir.path().join("directory-target")).unwrap();
+        let mut directory_patch = patch;
+        directory_patch.files[0].path = "directory-target".into();
+        let directory_error = preflight_patch(project.as_ref(), &directory_patch).unwrap_err();
+        assert_eq!(directory_error.code, ServiceErrorCode::PatchConflict);
+        assert!(
+            directory_error.message.contains("target not empty"),
+            "{directory_error}"
+        );
     }
 
     #[test]
-    fn patch_apply_write_failure_rolls_back_already_written_files() {
+    fn preflight_failure_on_second_operation_leaves_first_untouched() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("first.txt"), "before").unwrap();
-        fs::write(dir.path().join("blocking-file"), "block").unwrap();
+        fs::write(dir.path().join("a-first.txt"), "before").unwrap();
+        fs::write(dir.path().join("z-blocking-file"), "block").unwrap();
         let (_state, project, task_id) = test_project(dir.path());
-        let sink = RecordingSink::default();
-        let patch = propose(
-            project.as_ref(),
-            "run-rollback",
-            &task_id,
-            &project.root,
-            vec![
-                PatchEdit::Write {
-                    path: "first.txt".into(),
-                    content: "after".into(),
+        let patch = Patch {
+            id: "preflight-failure".into(),
+            run_id: "run-rollback".into(),
+            task_id,
+            rev: 1,
+            subtask_id: None,
+            title: "rollback".into(),
+            summary: None,
+            status: PatchStatus::Pending,
+            created_at: now_ms(),
+            applied_at: None,
+            files: vec![
+                PatchFile {
+                    path: "a-first.txt".into(),
+                    op: PatchOp::Modify,
+                    base_sha256: Some(sha256(b"before")),
+                    before: Some("before".into()),
+                    after: "after".into(),
                 },
-                PatchEdit::Write {
-                    path: "blocking-file/child.txt".into(),
-                    content: "child".into(),
+                PatchFile {
+                    path: "z-blocking-file/child.txt".into(),
+                    op: PatchOp::Create,
+                    base_sha256: None,
+                    before: None,
+                    after: "child".into(),
                 },
             ],
-            "rollback",
-            None,
-            &sink,
-        )
-        .unwrap();
-        let error = patch_apply(project.as_ref(), "run-rollback", &patch.id, &sink).unwrap_err();
-        assert_eq!(error.code, ServiceErrorCode::Io);
+        };
+        let error = write_patch_files(project.as_ref(), "run-rollback", &patch).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::PatchConflict);
+        assert!(error.message.contains("operation 2"));
         assert_eq!(
-            fs::read_to_string(dir.path().join("first.txt")).unwrap(),
+            fs::read_to_string(dir.path().join("a-first.txt")).unwrap(),
             "before"
         );
         assert_eq!(
-            fs::read_to_string(dir.path().join("blocking-file")).unwrap(),
+            fs::read_to_string(dir.path().join("z-blocking-file")).unwrap(),
             "block"
         );
-        assert!(!dir.path().join("blocking-file/child.txt").exists());
+        assert!(!dir.path().join("z-blocking-file/child.txt").exists());
+        assert!(!patch_journal_path(project.as_ref(), "run-rollback", &patch.id).exists());
     }
 
     #[test]
-    fn patch_apply_conflict_second_apply_discard_and_malformed_ids() {
+    fn patch_apply_transitions_pending_once_and_rejects_applied_patch() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("changed.txt"), "before").unwrap();
         let (_state, project, task_id) = test_project(dir.path());
         let sink = RecordingSink::default();
         let patch = propose(
@@ -1317,48 +3132,25 @@ mod tests {
             &sink,
         )
         .unwrap();
-        assert_eq!(patch.files[0].op, PatchOp::Modify,);
-        assert_eq!(
-            patch.files[0].base_sha256.as_deref(),
-            Some(sha256(b"before").as_str())
-        );
-
-        fs::write(dir.path().join("changed.txt"), "different").unwrap();
-        let conflict = patch_apply(project.as_ref(), "run-1", &patch.id, &sink).unwrap_err();
-        assert_eq!(conflict.code, ServiceErrorCode::PatchConflict);
         assert_eq!(
             fs::read_to_string(dir.path().join("changed.txt")).unwrap(),
-            "different"
+            "after"
         );
-        assert!(!dir.path().join("new.txt").exists());
-
-        fs::write(dir.path().join("changed.txt"), "before").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("new.txt")).unwrap(),
+            "new"
+        );
         patch_apply(project.as_ref(), "run-1", &patch.id, &sink).unwrap();
         let second = patch_apply(project.as_ref(), "run-1", &patch.id, &sink).unwrap_err();
         assert_eq!(second.code, ServiceErrorCode::InvalidTransition);
 
-        let discarded = propose(
-            project.as_ref(),
-            "run-2",
-            &task_id,
-            &project.root,
-            vec![PatchEdit::Write {
-                path: "discard.txt".into(),
-                content: "discard".into(),
-            }],
-            "discard",
-            None,
-            &sink,
-        )
-        .unwrap();
-        patch_discard(project.as_ref(), "run-2", &discarded.id, &sink).unwrap();
         assert_eq!(
-            patch_discard(project.as_ref(), "run-2", &discarded.id, &sink)
+            patch_discard(project.as_ref(), "run-1", &patch.id, false, &sink)
                 .unwrap_err()
                 .code,
             ServiceErrorCode::InvalidTransition
         );
-        assert!(patch_discard(project.as_ref(), "../bad", &discarded.id, &sink).is_err());
+        assert!(patch_discard(project.as_ref(), "../bad", &patch.id, false, &sink).is_err());
         assert!(patch_get(project.as_ref(), "bad/id", "patch").is_err());
     }
 

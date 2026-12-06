@@ -1,12 +1,13 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex, RwLock,
+        mpsc, Arc, Mutex, OnceLock, RwLock,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use notify::{Event, EventKind, RecursiveMode, Watcher};
@@ -18,6 +19,46 @@ use super::codemap::service::watcher_ignore;
 const BATCH_WINDOW: Duration = Duration::from_millis(100);
 const MAX_PATHS: usize = 2000;
 const PRAIDE_HIDDEN_CHILDREN: [&str; 2] = ["cache", "runs"];
+const OWN_WRITE_WINDOW: Duration = Duration::from_secs(5);
+static OWN_WRITES: OnceLock<Mutex<HashMap<PathBuf, ([u8; 32], Instant)>>> = OnceLock::new();
+
+pub fn register_own_write(path: &Path, bytes: &[u8]) {
+    let path = PathBuf::from(
+        super::project::strip_windows_verbatim_prefix(&path.to_string_lossy()).to_string(),
+    );
+    if let Ok(mut writes) = OWN_WRITES.get_or_init(Default::default).lock() {
+        let now = Instant::now();
+        writes.retain(|_, (_, written_at)| now.duration_since(*written_at) <= OWN_WRITE_WINDOW);
+        writes.insert(path, (*blake3::hash(bytes).as_bytes(), now));
+    }
+}
+
+fn is_own_write(path: &Path) -> bool {
+    let path = PathBuf::from(
+        super::project::strip_windows_verbatim_prefix(&path.to_string_lossy()).to_string(),
+    );
+    let expected = OWN_WRITES
+        .get_or_init(Default::default)
+        .lock()
+        .ok()
+        .and_then(|mut writes| {
+            let now = Instant::now();
+            writes.retain(|_, (_, written_at)| now.duration_since(*written_at) <= OWN_WRITE_WINDOW);
+            writes.get(&path).map(|(hash, _)| *hash)
+        });
+    expected.is_some_and(|expected| {
+        fs::read(&path)
+            .ok()
+            .is_some_and(|bytes| *blake3::hash(&bytes).as_bytes() == expected)
+    })
+}
+
+fn is_atomic_temporary(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.ends_with(".tmp") && (name.starts_with(".praide-write-") || name.starts_with(".patch."))
+}
 
 struct BatchAccumulator<T> {
     started: std::time::Instant,
@@ -307,7 +348,8 @@ fn build_batch(root: &Path, events: &[Event]) -> WatchBatch {
     for event in events {
         let kind = event_kind(&event.kind);
         for path in &event.paths {
-            if !path_allowed(root, path, &ignore) {
+            if !path_allowed(root, path, &ignore) || is_atomic_temporary(path) || is_own_write(path)
+            {
                 continue;
             }
             let normalized = super::project::strip_windows_verbatim_prefix(&path.to_string_lossy())
@@ -528,6 +570,32 @@ mod tests {
             serde_json::to_string(&overflow).unwrap(),
             r#"{"events":[],"overflow":true}"#
         );
+    }
+
+    #[test]
+    fn hash_matched_own_writes_are_filtered_but_external_changes_are_not() {
+        let root = tempdir().unwrap();
+        let path = root.path().join("src.rs");
+        fs::write(&path, b"own bytes").unwrap();
+        register_own_write(&path, b"own bytes");
+        let own = build_batch(
+            root.path(),
+            &[event(
+                EventKind::Modify(notify::event::ModifyKind::Any),
+                &[path.clone()],
+            )],
+        );
+        assert!(own.events.is_empty());
+
+        fs::write(&path, b"external bytes").unwrap();
+        let external = build_batch(
+            root.path(),
+            &[event(
+                EventKind::Modify(notify::event::ModifyKind::Any),
+                &[path],
+            )],
+        );
+        assert_eq!(external.events.len(), 1);
     }
 
     #[test]
