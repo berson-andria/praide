@@ -24,7 +24,13 @@ import { NoteView } from '../../../feature/notes/note-view/note-view';
 import { Editor } from '../../../feature/editor/editor';
 import { FileIcon } from '../../../shared/components/file-icon';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucideFileWarning, lucideX } from '@ng-icons/lucide';
+import {
+  lucideBot,
+  lucideFileWarning,
+  lucideListChecks,
+  lucideNotebookPen,
+  lucideX,
+} from '@ng-icons/lucide';
 import { LayoutService, Toolkit } from '../../../core/services/layout.service';
 import { GitService } from '../../../feature/git/services/git.service';
 import { statusStyle } from '../../../feature/git/ui/git-ui';
@@ -63,7 +69,9 @@ interface TabView {
     CdkDropList,
     NgIcon,
   ],
-  providers: [provideIcons({ lucideFileWarning, lucideX })],
+  providers: [
+    provideIcons({ lucideFileWarning, lucideX, lucideListChecks, lucideNotebookPen, lucideBot }),
+  ],
 })
 export class MainPanel {
   readonly nodeStore = inject(NodeStore);

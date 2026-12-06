@@ -27,10 +27,18 @@
             [title]="tab.tooltip"
             (click)="openTab(tab.id)"
           >
-            <file-icon
-              [name]="tab.kind === 'diff' ? tab.iconFileName! : tab.label"
-              [type]="'file'"
-            />
+            @if (tab.kind === 'task') {
+              <ng-icon name="lucideListChecks" />
+            } @else if (tab.kind === 'chat') {
+              <ng-icon name="lucideBot" />
+            } @else if (tab.kind === 'note') {
+              <ng-icon name="lucideNotebookPen" />
+            } @else {
+              <file-icon
+                [name]="tab.kind === 'diff' ? tab.iconFileName! : tab.label"
+                [type]="'file'"
+              />
+            }
             <span [style.color]="statusStyle(tab)">
               <span>{{ tab.label }}</span>
               <span class="git-letter" style="margin-left: var(--space-6)">{{
