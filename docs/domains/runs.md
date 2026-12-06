@@ -36,6 +36,9 @@ malformed records, and clamps `limit` to 1–50. Active records omit `endedAt`.
 When `run_get` receives `runId`, it returns the active in-memory record if that
 id matches; otherwise it reads `.praide/runs/<runId>/run.json`. An unknown id
 returns `NotFound`; malformed ids return `Validation`.
+On a reused run, `run_get` returns the active record with the refreshed
+`startedAt` and cleared terminal fields; `run_list` reads the persisted record
+for the same run id, which is refreshed at run start as well.
 `run_log` returns the last `maxLines` lines from a run's log, clamped to
 1–2000; a missing log returns an empty array. `runId` must match
 `[A-Za-z0-9-]{1,64}`.
@@ -48,21 +51,26 @@ The first successful start for a task creates one run and patch 1 with status
 `running`, attempt 1, and task input before the child is spawned. Its
 `input.text` is empty, with `taskHash` identifying the task version. Later
 starts reuse the latest run id in the task's `runs` history and spawn exactly
-one process against exactly one patch. Feedback objects reject unknown fields
-and cannot have both text and attachments empty. Supplying feedback before a
-task has a run returns `Validation`.
+one process against exactly one patch, but a latest historical run with no
+patch records is not reused: a new run and patch 1 are created. Legacy patches
+without `input` follow the same status rules as current patches. Feedback
+objects reject unknown fields and cannot have both text and attachments empty.
+Supplying feedback before a task has a run returns `Validation`.
 
 - A running patch returns `RunActive`; a pending patch returns `PatchConflict`.
 - A failed patch without a journal is reopened in place when no feedback is
   supplied. This is a retry: its attempt increments, result and finish time
   clear, and files, steps, thinking, and the proposed-edit count reset.
+  If the failed patch's input is feedback, its text and attachments are kept
+  while the current task revision and hash are refreshed.
 - A failed patch with a journal is resumed in place when no feedback is
   supplied. Its files, steps, thinking, edit count, and journal are retained.
 - Feedback on a failed patch appends a new patch only when the failed patch has
   no journal; a journaled failure returns `PatchConflict`.
 - Feedback on an applied or discarded patch appends a patch with input kind
   `feedback`. Without feedback, an applied or discarded patch accepts a new
-  patch only when the task hash changed; otherwise `Validation` asks the user
+  patch when the task hash changed or is unavailable (as on a legacy patch
+  without input); a matching task hash returns `Validation` and asks the user
   to send feedback or edit the task.
 
 An append uses the next numeric patch index and stores current task revision
@@ -75,6 +83,8 @@ workflows. Spawn failure marks only the patch being started as failed.
 The run record is reused too: each spawn refreshes `startedAt`, workflow,
 source, and script hash; clears `endedAt`, outcome, reason, and summary; and
 starts with empty `RunRecord.steps`. `Patch.steps` are the durable step history.
+`run.log` and `trace.jsonl` append across reuse. Model-call files append under
+the next unused numeric filename, continuing after existing calls.
 The model registry is loaded for each `run_start` call and is not persisted in
 the run record.
 

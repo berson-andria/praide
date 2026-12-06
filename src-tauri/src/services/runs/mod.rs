@@ -1129,7 +1129,14 @@ impl RunManager {
                 "Task is not startable",
             ));
         }
-        let existing_run = task_run_record(&project, &current_task)?;
+        let mut existing_run = task_run_record(&project, &current_task)?;
+        let mut existing_patches = Vec::new();
+        if let Some(record) = existing_run.as_ref() {
+            existing_patches = files::patch_records(&project, &record.run_id)?;
+            if existing_patches.is_empty() {
+                existing_run = None;
+            }
+        }
         if existing_run.is_none() && feedback.is_some() {
             return Err(ServiceError::validation(
                 "Feedback requires an existing run",
@@ -1150,8 +1157,7 @@ impl RunManager {
         let (run_id, existing_patch, mut append_input, resume_journal) = if let Some(record) =
             existing_run.as_ref()
         {
-            let patches = files::patch_records(&project, &record.run_id)?;
-            let (last_index, last_patch) = patches.last().ok_or_else(|| {
+            let (last_index, last_patch) = existing_patches.last().ok_or_else(|| {
                 ServiceError::new(
                     ServiceErrorCode::Corrupt,
                     "Existing run has no patch records",
@@ -1297,11 +1303,22 @@ impl RunManager {
                     sink.as_ref(),
                 )
             } else {
+                let retry_input = patch
+                    .input
+                    .as_ref()
+                    .filter(|input| input.kind == files::PatchInputKind::Feedback)
+                    .cloned()
+                    .map(|mut input| {
+                        input.task_rev = task.rev;
+                        input.task_hash = task_hash.clone();
+                        input
+                    })
+                    .unwrap_or(task_input);
                 files::reopen_failed_patch(
                     &project,
                     &run_id,
                     &patch.id,
-                    task_input,
+                    retry_input,
                     resume_journal,
                     sink.as_ref(),
                 )
@@ -2631,6 +2648,15 @@ mod tests {
     }
 
     fn harness_with_grace(timeout: Duration, finish_grace: Duration, fail_spawn: bool) -> Harness {
+        harness_with_run_history(timeout, finish_grace, fail_spawn, None)
+    }
+
+    fn harness_with_run_history(
+        timeout: Duration,
+        finish_grace: Duration,
+        fail_spawn: bool,
+        runs: Option<Vec<String>>,
+    ) -> Harness {
         let root = tempdir().unwrap();
         let data = tempdir().unwrap();
         let workflow_dir = root.path().join(".praide/workflows");
@@ -2643,12 +2669,9 @@ mod tests {
         let sink = RecordingSink::default();
         let project = Arc::new(ProjectState::default());
         project.open(root.path(), sink.clone()).unwrap();
-        let task = project
-            .services()
-            .unwrap()
-            .tasks
-            .create(crate::types::task::TaskItem::new("task"))
-            .unwrap();
+        let mut task = crate::types::task::TaskItem::new("task");
+        task.runs = runs;
+        let task = project.services().unwrap().tasks.create(task).unwrap();
         let fake = Arc::new(FakeState {
             exit_code: AtomicI32::new(-1),
             fail_spawn: AtomicBool::new(fail_spawn),
@@ -3078,15 +3101,37 @@ mod tests {
         patch
     }
 
+    fn remove_patch_input(harness: &Harness, run: &RunRecord, index: usize) {
+        let patch_path = harness
+            ._root
+            .path()
+            .join(".praide/runs")
+            .join(&run.run_id)
+            .join(format!("patches/{index}.json"));
+        let mut patch: serde_json::Value =
+            serde_json::from_slice(&fs::read(&patch_path).unwrap()).unwrap();
+        patch.as_object_mut().unwrap().remove("input");
+        fs::write(&patch_path, serde_json::to_vec(&patch).unwrap()).unwrap();
+    }
+
     #[test]
     fn run_start_appends_feedback_or_changed_task_and_rejects_unchanged_input() {
         let harness = harness(Duration::from_secs(3), false);
         let first = start(&harness).unwrap();
         let first_patch = patch_for(&harness, &first);
         assert_eq!(
+            files::patch_records(&harness.project.services().unwrap(), &first.run_id).unwrap()[0].0,
+            1
+        );
+        assert_eq!(first_patch.status, files::PatchStatus::Running);
+        assert_eq!(
             first_patch.input.as_ref().unwrap().kind,
             files::PatchInputKind::Task
         );
+        assert!(harness.sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchCreated(summary) if summary.id == first_patch.id
+        )));
         finish_active(&harness, 0);
 
         ready_task(&harness);
@@ -3101,7 +3146,18 @@ mod tests {
                 .len(),
             1
         );
+        assert!(harness.manager.lock_state().unwrap().active.is_none());
+        assert_eq!(
+            harness
+                .sink
+                .events()
+                .iter()
+                .filter(|event| matches!(event, ChangeEvent::RunStarted { .. }))
+                .count(),
+            1
+        );
 
+        remove_patch_input(&harness, &first, 1);
         fs::write(harness._root.path().join("reference.txt"), "reference").unwrap();
         harness.fake.exit_code.store(-1, Ordering::SeqCst);
         let continued = start_with_feedback(
@@ -3150,6 +3206,141 @@ mod tests {
     }
 
     #[test]
+    fn failed_feedback_patch_retry_preserves_feedback_and_attachments() {
+        let harness = harness(Duration::from_secs(3), false);
+        fs::write(harness._root.path().join("reference.txt"), "reference").unwrap();
+
+        let first = start(&harness).unwrap();
+        finish_active(&harness, 1);
+        ready_task(&harness);
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let appended = start_with_feedback(
+            &harness,
+            Some(files::RunFeedback {
+                text: Some("Keep this exact feedback.".into()),
+                attachments: Some(vec![files::PatchAttachment {
+                    path: "reference.txt".into(),
+                }]),
+            }),
+        )
+        .unwrap();
+        assert_eq!(appended.run_id, first.run_id);
+        let failed_feedback = patch_for(&harness, &appended);
+        assert_eq!(
+            failed_feedback.input.as_ref().unwrap().kind,
+            files::PatchInputKind::Feedback
+        );
+        finish_active(&harness, 1);
+
+        ready_task(&harness);
+        let services = harness.project.services().unwrap();
+        let task = services.tasks.get(&harness.task_id).unwrap();
+        let changed_task = services
+            .tasks
+            .set_acceptance_criteria(
+                &task.id,
+                Some("changed before feedback retry".into()),
+                task.rev,
+            )
+            .unwrap();
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+        let retry = start(&harness).unwrap();
+        let reopened = patch_for(&harness, &retry);
+        assert_eq!(reopened.id, failed_feedback.id);
+        assert_eq!(reopened.attempt, 2);
+        let input = reopened.input.as_ref().unwrap();
+        assert_eq!(input.kind, files::PatchInputKind::Feedback);
+        assert_eq!(input.text, "Keep this exact feedback.");
+        assert_eq!(input.attachments[0].path, "reference.txt");
+        assert_eq!(input.task_hash, task_hash(&changed_task).unwrap());
+        finish_active(&harness, 0);
+    }
+
+    #[test]
+    fn run_start_creates_a_new_run_when_latest_legacy_run_has_no_patches() {
+        let harness = harness_with_run_history(
+            Duration::from_secs(3),
+            DEFAULT_FINISH_GRACE,
+            false,
+            Some(vec!["legacy-run".into()]),
+        );
+        let legacy = RunRecord {
+            run_id: "legacy-run".into(),
+            task_id: harness.task_id.clone(),
+            workflow: "default".into(),
+            source: workflows::WorkflowSource::Project,
+            script_hash: "legacy".into(),
+            started_at: 1,
+            ended_at: Some(2),
+            outcome: Some(RunOutcome::NeedsReview),
+            reason: None,
+            summary: None,
+            steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
+        };
+        write_run_record(
+            &harness
+                ._root
+                .path()
+                .join(".praide/runs")
+                .join(&legacy.run_id),
+            &legacy,
+        )
+        .unwrap();
+
+        let started = start(&harness).unwrap();
+        assert_ne!(started.run_id, legacy.run_id);
+        assert_eq!(
+            harness
+                .project
+                .services()
+                .unwrap()
+                .tasks
+                .get(&harness.task_id)
+                .unwrap()
+                .runs,
+            Some(vec![legacy.run_id, started.run_id.clone()])
+        );
+        let patches =
+            files::patch_records(&harness.project.services().unwrap(), &started.run_id).unwrap();
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].0, 1);
+        assert_eq!(patches[0].1.status, files::PatchStatus::Running);
+        finish_active(&harness, 0);
+    }
+
+    #[test]
+    fn legacy_applied_patch_without_input_appends_a_task_patch() {
+        let harness = harness(Duration::from_secs(3), false);
+        let first = start(&harness).unwrap();
+        finish_active(&harness, 0);
+        remove_patch_input(&harness, &first, 1);
+        ready_task(&harness);
+        harness.fake.exit_code.store(-1, Ordering::SeqCst);
+
+        let continued = start(&harness).unwrap();
+        assert_eq!(continued.run_id, first.run_id);
+        let appended = patch_for(&harness, &continued);
+        let input = appended.input.as_ref().unwrap();
+        assert_eq!(input.kind, files::PatchInputKind::Task);
+        assert_eq!(
+            input.task_hash,
+            task_hash(
+                &harness
+                    .project
+                    .services()
+                    .unwrap()
+                    .tasks
+                    .get(&harness.task_id)
+                    .unwrap()
+            )
+            .unwrap()
+        );
+        finish_active(&harness, 0);
+    }
+
+    #[test]
     fn run_start_requires_an_existing_run_for_feedback_and_rejects_running_or_pending_patches() {
         let harness = harness(Duration::from_secs(3), false);
         let no_run_feedback = start_with_feedback(
@@ -3173,6 +3364,7 @@ mod tests {
             .is_none());
 
         let run = start(&harness).unwrap();
+        remove_patch_input(&harness, &run, 1);
         let active_error = start(&harness).unwrap_err();
         assert_eq!(active_error.code, ServiceErrorCode::RunActive);
         let project = harness.project.services().unwrap();
@@ -3223,6 +3415,7 @@ mod tests {
         .unwrap();
         finish_active(&harness, 0);
         files::patch_discard(&project, &run.run_id, &original.id, false, &harness.sink).unwrap();
+        remove_patch_input(&harness, &run, 1);
         ready_task(&harness);
         harness.fake.exit_code.store(-1, Ordering::SeqCst);
         let continued = start_with_feedback(
@@ -3263,6 +3456,8 @@ mod tests {
             .pop()
             .unwrap()
             .1;
+        remove_patch_input(&harness, &run, 1);
+        remove_patch_input(&harness, &run, 1);
         ready_task(&harness);
         harness.fake.exit_code.store(-1, Ordering::SeqCst);
         let continued = start_with_feedback(
@@ -3319,6 +3514,7 @@ mod tests {
         assert_eq!(failed_run.steps.len(), 1);
         let mut failed = files::patch_get(&services, &first_run.run_id, &before.id).unwrap();
         failed.thinking = Some("old thinking".into());
+        failed.input = None;
         failed.files.push(files::PatchFile {
             path: "stale.txt".into(),
             op: files::PatchOp::Create,
@@ -3342,8 +3538,14 @@ mod tests {
             .join(&first_run.run_id)
             .join("patches/1.json");
         fs::write(&path, serde_json::to_vec_pretty(&failed).unwrap()).unwrap();
+        remove_patch_input(&harness, &first_run, 1);
 
         ready_task(&harness);
+        let task = services.tasks.get(&harness.task_id).unwrap();
+        let changed_task = services
+            .tasks
+            .set_acceptance_criteria(&task.id, Some("updated before retry".into()), task.rev)
+            .unwrap();
         thread::sleep(Duration::from_millis(2));
         harness.fake.exit_code.store(-1, Ordering::SeqCst);
         let retry = start(&harness).unwrap();
@@ -3354,6 +3556,21 @@ mod tests {
         assert!(retry.reason.is_none());
         assert!(retry.summary.is_none());
         assert!(retry.steps.is_empty());
+        let active_get = harness.manager.run_get().unwrap().unwrap();
+        assert_eq!(active_get.run_id, retry.run_id);
+        assert_eq!(active_get.started_at, retry.started_at);
+        assert!(active_get.ended_at.is_none());
+        assert!(active_get.outcome.is_none());
+        assert!(active_get.reason.is_none());
+        assert!(active_get.summary.is_none());
+        let listed = harness.manager.run_list(&harness.project, 50).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].run_id, retry.run_id);
+        assert_eq!(listed[0].started_at, retry.started_at);
+        assert!(listed[0].ended_at.is_none());
+        assert!(listed[0].outcome.is_none());
+        assert!(listed[0].reason.is_none());
+        assert!(listed[0].summary.is_none());
 
         let reopened = patch_for(&harness, &retry);
         assert_eq!(reopened.id, failed.id);
@@ -3367,7 +3584,7 @@ mod tests {
         assert_eq!(reopened.proposed_edit_count, 0);
         assert_eq!(
             reopened.input.as_ref().unwrap().task_hash,
-            task_hash(&services.tasks.get(&harness.task_id).unwrap()).unwrap()
+            task_hash(&changed_task).unwrap()
         );
         let events = harness.sink.events();
         assert!(events.iter().any(|event| matches!(
@@ -3422,6 +3639,7 @@ mod tests {
         )
         .unwrap();
         finish_active(&harness, 1);
+        remove_patch_input(&harness, &first_run, 1);
         ready_task(&harness);
 
         let feedback_error = start_with_feedback(

@@ -787,8 +787,6 @@ impl ModelBroker {
             tauri_plugin_log::log::error!("Could not create model call directory: {error}");
             return;
         }
-        let call_index = self.call_index.fetch_add(1, Ordering::SeqCst) + 1;
-        let path = calls_dir.join(format!("{call_index}.json"));
         let mut encoded = match serde_json::to_vec(&record) {
             Ok(encoded) => encoded,
             Err(error) => {
@@ -857,8 +855,29 @@ impl ModelBroker {
             );
             return;
         }
-        if let Err(error) = fs::write(path, encoded) {
-            tauri_plugin_log::log::error!("Could not write model call record: {error}");
+
+        let mut call_index = self.call_index.fetch_add(1, Ordering::SeqCst) + 1;
+        loop {
+            let path = calls_dir.join(format!("{call_index}.json"));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    if let Err(error) = std::io::Write::write_all(&mut file, &encoded) {
+                        tauri_plugin_log::log::error!("Could not write model call record: {error}");
+                    }
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    call_index = self.call_index.fetch_add(1, Ordering::SeqCst) + 1;
+                }
+                Err(error) => {
+                    tauri_plugin_log::log::error!("Could not write model call record: {error}");
+                    return;
+                }
+            }
         }
     }
 }
@@ -973,6 +992,19 @@ mod tests {
             let request = read_request(&mut stream);
             let _ = stream.write_all(response.as_bytes());
             request
+        });
+        (format!("http://{address}"), handle)
+    }
+
+    fn server_responses(responses: Vec<String>) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_request(&mut stream);
+                let _ = stream.write_all(response.as_bytes());
+            }
         });
         (format!("http://{address}"), handle)
     }
@@ -1113,6 +1145,54 @@ mod tests {
         assert!(record["ms"].is_u64());
         assert_eq!(record["messages"][0]["content"], "use [REDACTED]");
         assert_eq!(record["text"], "response [REDACTED]");
+    }
+
+    #[test]
+    fn model_call_files_continue_numbering_when_a_run_is_reused() {
+        let (url, server_thread) = server_responses(vec![
+            ok_response(
+                r#"{"choices":[{"message":{"content":"first response"},"finish_reason":"stop"}]}"#,
+            ),
+            ok_response(
+                r#"{"choices":[{"message":{"content":"second response"},"finish_reason":"stop"}]}"#,
+            ),
+        ]);
+        let directory = tempdir().unwrap();
+        let run_directory = directory.path().join("run");
+        let registry = || {
+            Arc::new(Registry {
+                models: vec![entry(url.clone(), None)],
+                default_model: Some("test-model".into()),
+            })
+        };
+        let messages = [ChatMessage {
+            role: MessageRole::User,
+            content: "test".into(),
+        }];
+
+        for expected in ["first response", "second response"] {
+            let broker = ModelBroker::with_default_client(
+                registry(),
+                Arc::new(ModelCallControl::default()),
+                run_directory.clone(),
+            );
+            assert_eq!(
+                broker
+                    .complete(None, &messages, None, None, None, false)
+                    .unwrap()
+                    .text,
+                expected
+            );
+        }
+        server_thread.join().unwrap();
+
+        let calls = run_directory.join("calls");
+        assert!(fs::read_to_string(calls.join("1.json"))
+            .unwrap()
+            .contains("first response"));
+        assert!(fs::read_to_string(calls.join("2.json"))
+            .unwrap()
+            .contains("second response"));
     }
 
     #[test]

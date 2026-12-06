@@ -2833,9 +2833,74 @@ mod tests {
     }
 
     #[test]
-    fn proposed_edit_count_is_persisted_and_enforced_across_calls() {
+    fn proposed_edit_count_is_persisted_and_enforced_across_processes() {
+        const CHILD_ROOT: &str = "PRAIDE_EDIT_COUNT_CHILD_ROOT";
+        if let Some(root) = std::env::var_os(CHILD_ROOT) {
+            let state = ProjectState::default();
+            state.open(Path::new(&root), NoopSink).unwrap();
+            let project = state.services().unwrap();
+            let task = project.tasks.get("patch-task").unwrap();
+            let (_, failed) = patch_records(&project, "run-edit-count")
+                .unwrap()
+                .pop()
+                .unwrap();
+            let journaled = patch_has_journal(&project, "run-edit-count", &failed.id).unwrap();
+            reopen_failed_patch(
+                &project,
+                "run-edit-count",
+                &failed.id,
+                failed.input.clone().unwrap(),
+                journaled,
+                &NoopSink,
+            )
+            .unwrap();
+
+            for expected in [200] {
+                let patch = propose_patch(
+                    &project,
+                    "run-edit-count",
+                    &task.id,
+                    &project.root,
+                    (0..50)
+                        .map(|_| PatchEdit::Write {
+                            path: "same.txt".into(),
+                            content: format!("count-{expected}"),
+                        })
+                        .collect(),
+                    "edit",
+                    None,
+                    &NoopSink,
+                )
+                .unwrap();
+                assert_eq!(patch.proposed_edit_count, expected);
+            }
+            let error = propose_patch(
+                &project,
+                "run-edit-count",
+                &task.id,
+                &project.root,
+                vec![PatchEdit::Write {
+                    path: "same.txt".into(),
+                    content: "too many".into(),
+                }],
+                "edit",
+                None,
+                &NoopSink,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, ServiceErrorCode::Validation);
+            assert!(error.message.contains("at most 200 edits"));
+            assert_eq!(
+                patch_get(&project, "run-edit-count", &failed.id)
+                    .unwrap()
+                    .proposed_edit_count,
+                200
+            );
+            return;
+        }
+
         let dir = tempfile::tempdir().unwrap();
-        let (_state, project, task_id) = test_project(dir.path());
+        let (state, project, task_id) = test_project(dir.path());
         let task = project.tasks.get(&task_id).unwrap();
         let input = PatchInput {
             kind: PatchInputKind::Task,
@@ -2848,7 +2913,7 @@ mod tests {
         create_running_patch_at(project.as_ref(), "run-edit-count", &task, 1, input, &sink)
             .unwrap();
 
-        for expected in [50, 100, 150, 200] {
+        for expected in [50, 100, 150] {
             let patch = propose_patch(
                 project.as_ref(),
                 "run-edit-count",
@@ -2867,32 +2932,17 @@ mod tests {
             .unwrap();
             assert_eq!(patch.proposed_edit_count, expected);
         }
-        let error = propose_patch(
-            project.as_ref(),
-            "run-edit-count",
-            &task_id,
-            &project.root,
-            vec![PatchEdit::Write {
-                path: "same.txt".into(),
-                content: "too many".into(),
-            }],
-            "edit",
-            None,
-            &sink,
-        )
-        .unwrap_err();
-        assert_eq!(error.code, ServiceErrorCode::Validation);
-        assert_eq!(
-            patch_get(
-                project.as_ref(),
-                "run-edit-count",
-                &patch_records(project.as_ref(), "run-edit-count").unwrap()[0]
-                    .1
-                    .id
-            )
-            .unwrap()
-            .proposed_edit_count,
-            200
+        state.close().unwrap();
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("proposed_edit_count_is_persisted_and_enforced_across_processes")
+            .env(CHILD_ROOT, dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child test process failed: {}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 
