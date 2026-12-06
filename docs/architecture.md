@@ -79,6 +79,56 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   approval keeps automated suggestions from becoming project changes without
   review.
 
+## Run as conversation (decided, built slice by slice)
+
+Target design. docs/CONTEXT.md and the domain docs describe what is built and
+win until a slice lands; each slice then moves its contract there.
+
+Why: a rerun with identical input repeats the same outcome. A new agent
+response needs either a failure to retry or a changed input.
+
+| Chat | Praide |
+|---|---|
+| Conversation | Run (one per task) |
+| First user message | Task (patch 1 input) |
+| Next user message | Feedback: optional text, project-file references |
+| AI reply | Patch: one agent response, one script process |
+| Thinking | Field on the patch; display only, never context |
+| Conversation summary | Run `conversationSummary`, written by the workflow, opaque to the host |
+
+- The host creates the patch record at spawn (status `running`).
+  `patch.propose` fills it in at most once per process. Statuses: `running`,
+  `pending`, `applied`, `discarded`, `failed`.
+- The system never classifies why a result was wrong. The user chooses:
+  send feedback (input right, output wrong), retry (execution failed; replaces
+  only a failed patch), or edit the task (input changed).
+- Edit with an existing run offers cancel / save only / save and reset / save
+  and rerun. Save only leaves the run untouched. Reset and rerun delete the
+  run and refuse while a patch is undecided. Editing is refused while a run is
+  running.
+- "Output is from an earlier version" compares a hash of the task's input
+  fields (`taskHash`) with the patch's, never `rev`, which changes on every
+  status and step update.
+- Feedback requires the previous patch to be decided. Retry is refused while
+  the failed patch still has a journal.
+- The host provides raw material (task, linked notes, patches, stored summary
+  and `summaryUpTo`, pending input, attempt, model port) and never summarizes,
+  filters or truncates. The workflow decides what the model sees.
+- SDK changes in place, with no version label: `run.context` carries the
+  conversation, `run.finish` ends one patch, plus `run.set_summary` and
+  `patch.thinking`. `patch.propose` stays as the write method.
+- Feedback attachments are project-file references, checked against the read
+  deny list at attach time; content is untrusted data.
+- Thinking is stored in the patch record only, never in run.log or
+  trace.jsonl, shown as plain text, clearable.
+- Automation (future) invokes the same discrete actions by policy and never
+  widens what is allowed. Separate toggles: auto-run, auto-retry (capped),
+  auto-keep, auto-accept proposals, auto-complete. Feedback records its
+  source: user or automation.
+
+Open: status of a patch that wrote no files; caps on log, trace, calls and
+patch count per conversation; fate of `task.runs`.
+
 ## Output logs
 
 - Output logs (Git, LSP lifecycle events, future producers) are ephemeral Angular-owned
@@ -127,3 +177,12 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 - Detect every registered server at startup -> detect on demand, per language shown or opened: forty entries must cost nothing until used.
 - `lsp_servers` -> `lsp_registry` (static list) and `lsp_availability` (detection for the ids asked about).
 - Install progress as events with an install id -> a channel on the `lsp_install` call.
+- Scripts propose patches the user applies -> scripts write through a journaled
+  `patch.propose`, the user keeps or discards: undo without git or a virtual
+  filesystem.
+- One disposable run per attempt -> run as a conversation of patches: feedback
+  is a new patch; only a failed patch is replaced.
+- Host-assembled history -> workflow-owned context: the host supplies raw
+  material and does no summarization.
+- Task `rev` as staleness signal -> `taskHash` of the input fields: `rev`
+  changes on every status and step update.
