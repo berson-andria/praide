@@ -599,6 +599,49 @@ mod tests {
     }
 
     #[test]
+    fn patch_proposal_writes_are_reported_as_watcher_events() {
+        let root = tempdir().unwrap();
+        let state = super::super::project::ProjectState::default();
+        state
+            .open(root.path(), super::super::service_error::NoopSink)
+            .unwrap();
+        let project = state.services().unwrap();
+        let mut task = crate::types::task::TaskItem::new("patch watcher test");
+        task.id = "patch-watcher-test".into();
+        let task = project.tasks.create(task).unwrap();
+        let target = root.path().join("created.txt");
+
+        super::super::runs::files::propose(
+            project.as_ref(),
+            "watcher-patch",
+            &task.id,
+            &project.root,
+            vec![super::super::runs::files::PatchEdit::Write {
+                path: "created.txt".into(),
+                content: "patch content".into(),
+            }],
+            "watcher test",
+            None,
+            &super::super::service_error::NoopSink,
+        )
+        .unwrap();
+
+        let batch = build_batch(
+            root.path(),
+            &[event(
+                EventKind::Create(notify::event::CreateKind::File),
+                &[target.clone()],
+            )],
+        );
+        assert_eq!(batch.events.len(), 1);
+        assert_eq!(batch.events[0].kind, ChangeKind::Create);
+        assert_eq!(
+            batch.events[0].paths,
+            [target.to_string_lossy().replace('/', "\\")]
+        );
+    }
+
+    #[test]
     fn distinct_event_kinds_stay_separate_and_paths_dedupe_per_kind() {
         let root = tempdir().unwrap();
         let file = root.path().join("src.rs");

@@ -1267,7 +1267,6 @@ fn revert_patch_files(
                 &reverted,
             ));
         }
-        crate::services::watcher::register_own_write(&target, &bytes);
         atomic_write_file(&target, &bytes).map_err(|error| {
             revert_io_error(&format!("Could not restore {display}: {error}"), &reverted)
         })?;
@@ -1280,7 +1279,6 @@ fn revert_patch_files(
         if fs::read(&target).is_ok_and(|bytes| bytes.is_empty()) {
             continue;
         }
-        crate::services::watcher::register_own_write(&target, b"");
         atomic_write_file(&target, b"").map_err(|error| {
             revert_io_error(
                 &format!("Could not restore empty file {display}: {error}"),
@@ -1637,7 +1635,6 @@ fn write_patch_files(
         );
     }
     for item in &planned {
-        crate::services::watcher::register_own_write(&item.target, &item.bytes);
         if let Err(error) = atomic_write_file(&item.target, &item.bytes) {
             return Err(io_error_after_writes(
                 format!(

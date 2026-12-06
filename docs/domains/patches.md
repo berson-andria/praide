@@ -49,7 +49,11 @@ Before writing workspace files, the service atomically records a journal under
 `.praide/runs/<runId>/patches/`, including created directories in creation
 order, created files, overwritten empty files, hashes for all resulting files,
 and snapshots plus original hashes for edited files. Files are then written
-atomically and the pending patch record is stored. A mid-write I/O error leaves
+atomically and the pending patch record is stored. Patch writes are not
+registered as watcher own-writes: final workspace paths are reported as
+ordinary filesystem events so the frontend can refresh. The atomic temp file
+uses a watcher-filtered name and is not reported as a workspace entry. Reverts
+are reported the same way. A mid-write I/O error leaves
 the journal and any completed writes in place, stores no patch record, and
 returns an `Io` error naming the files and directories already written.
 Rollback is not implemented.

@@ -62,16 +62,40 @@ One notify event passes these drop points, in order:
 3. **Batch filter:** `build_batch` calls `path_allowed` again and deduplicates
    paths; batches over 2000 unique paths become `overflow`
    ([watcher.rs](../../src-tauri/src/services/watcher.rs):302-330).
-4. **Rust internal task/note listener:** `emit_batch` extracts only valid
+4. **Temporary and own-write filters:** atomic temporary names
+   (`.praide-write-*.tmp` and `.patch.*.tmp`) are dropped. A path registered by
+   `register_own_write` is dropped only while its current bytes match the
+   registered BLAKE3 hash; registrations expire after five seconds.
+   ([watcher.rs](../../src-tauri/src/services/watcher.rs):20-61, 351-354).
+5. **Rust internal task/note listener:** `emit_batch` extracts only valid
    `.praide/tasks|notes/<id>.json` paths and sends them to subscribed project
    services ([watcher.rs](../../src-tauri/src/services/watcher.rs):181-211).
    `ProjectState::reload_changed` classifies task versus note and calls
    `reload_external`; repeated corrupt reads retry once, then emit
    `project:reloaded` ([project.rs](../../src-tauri/src/services/project.rs):82-125).
-9. **Codemap strict hidden/filter drop:** `update_files` drops paths outside the
+6. **Codemap strict hidden/filter drop:** `update_files` drops paths outside the
    root or for which `is_ignored` sees any dot component or an ignore match
    ([service.rs](../../src-tauri/src/services/codemap/service.rs):88-108,
    [service.rs](../../src-tauri/src/services/codemap/service.rs):352-381).
+
+### Own-write filtering
+
+Rust code that calls `register_own_write(path, bytes)` registers an exact
+normalized path and expected BLAKE3 content hash. The watcher suppresses a
+matching path event only when it can read the path and the bytes still match;
+changed or unreadable files are reported normally. Entries expire after five
+seconds. After excluding patch writes and reverts, there are no production
+callers of this helper; its watcher test verifies the hash-match behavior.
+Angular saves do not register with this Rust helper: Angular's
+`WorkspaceWatcherService` leaves a modify alone when disk content already
+matches the current node content
+([workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):167-180).
+
+Patch proposal writes and patch reverts intentionally do not register as own
+writes. Their final workspace paths are reported as ordinary filesystem events
+so the explorer, open editors, Git refresh, and codemap can observe them. The
+atomic-write temporary filename is filtered separately and does not appear as
+a workspace entry.
 
 ### Ignore and hidden name lists
 
