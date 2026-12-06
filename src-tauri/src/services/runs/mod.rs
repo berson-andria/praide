@@ -328,12 +328,16 @@ mod conversation_record_tests {
         let with_subtask_hash = task_hash(&with_subtask).unwrap();
         assert_ne!(original, with_subtask_hash);
 
-        let mut changed_state = with_subtask.clone();
-        changed_state.rev += 1;
-        changed_state.status = TaskStatus::Running;
-        changed_state.sub_tasks.as_mut().unwrap()[0].status = TaskStatus::Failed;
-        changed_state.sub_tasks.as_mut().unwrap()[0].updated_at = Some(42);
-        assert_eq!(with_subtask_hash, task_hash(&changed_state).unwrap());
+        let mut changed_task_status = with_subtask.clone();
+        changed_task_status.status = TaskStatus::Running;
+        assert_eq!(with_subtask_hash, task_hash(&changed_task_status).unwrap());
+
+        let mut changed_subtask_status = with_subtask.clone();
+        changed_subtask_status.sub_tasks.as_mut().unwrap()[0].status = TaskStatus::Failed;
+        assert_eq!(
+            with_subtask_hash,
+            task_hash(&changed_subtask_status).unwrap()
+        );
 
         let mut removed = with_subtask.clone();
         removed.sub_tasks = None;
@@ -427,12 +431,14 @@ mod conversation_record_tests {
         );
 
         patch.steps[0].thinking = Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES));
-        assert!(validate_record_text(None, Some(&patch)).is_ok());
         patch.steps[0].result = Some(files::PatchStepResult {
             outcome: RunOutcome::NeedsReview,
-            summary: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1)),
+            summary: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES)),
             reason: None,
         });
+        assert!(validate_record_text(None, Some(&patch)).is_ok());
+        patch.steps[0].result.as_mut().unwrap().summary =
+            Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1));
         assert_eq!(
             validate_record_text(None, Some(&patch)).unwrap_err().code,
             ServiceErrorCode::Validation

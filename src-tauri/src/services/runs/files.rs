@@ -2056,17 +2056,31 @@ mod tests {
 
     #[test]
     fn legacy_patch_subtask_id_loads_with_empty_steps() {
-        let patch: Patch = serde_json::from_value(serde_json::json!({
-            "id": "patch",
-            "runId": "run",
-            "taskId": "task",
-            "subtaskId": "legacy-subtask",
-            "status": "pending",
-            "createdAt": 1
-        }))
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, _) = test_project(dir.path());
+        let patch_directory = patch_directory(project.as_ref(), "run");
+        fs::create_dir_all(&patch_directory).unwrap();
+        fs::write(
+            patch_directory.join("1.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "patch",
+                "runId": "run",
+                "taskId": "task",
+                "subtaskId": "legacy-subtask",
+                "status": "pending",
+                "createdAt": 1
+            }))
+            .unwrap(),
+        )
         .unwrap();
+
+        let patch = patch_get(project.as_ref(), "run", "patch").unwrap();
         assert!(patch.steps.is_empty());
         assert_eq!(patch.id, "patch");
+        assert!(serde_json::to_value(&patch)
+            .unwrap()
+            .get("subtaskId")
+            .is_none());
     }
 
     #[test]
@@ -2125,6 +2139,7 @@ mod tests {
         assert_eq!(loaded.attempt, 1);
         assert_eq!(loaded.title, "");
         assert!(loaded.files.is_empty());
+        assert!(loaded.steps.is_empty());
         assert_eq!(fs::read(path).unwrap(), legacy);
     }
 
