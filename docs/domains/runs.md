@@ -43,6 +43,22 @@ returns `NotFound`; malformed ids return `Validation`.
 returns `RunActive` while a workflow is starting or active, and emits
 `run:deleted` after removing the run.
 
+### Run record
+
+`run.json` is camelCase JSON and has no version field. In addition to its
+existing run metadata and `steps`, it now stores a `taskSnapshot` containing
+`taskId`, `rev`, `title`, optional `description` and `acceptanceCriteria`,
+`anchors`, and `linkedNoteIds`. The host fills this snapshot from the task
+already loaded by `run_start`. Older files load with an empty default snapshot;
+loading does not migrate or rewrite them.
+
+An optional `conversationSummary` contains opaque `text`, `upToPatch` (the
+numbered patch index), and `updatedAt`. Its text is limited to 100,000 UTF-8
+bytes by `validate_record_text`; an over-cap value returns `Validation` rather
+than being truncated. The pure `task_hash` helper hashes the task title,
+description, acceptance criteria, anchors, and linked-note ids with anchors
+and ids sorted into stable order. It is not used by `run_start`.
+
 Each scope is a `workflows/` directory with one entry point, exactly
 `main.py` directly inside it. The scopes are `.praide/workflows` in the project,
 `praide/workflows` under the platform config directory, then the bundled
@@ -422,7 +438,7 @@ Run data is stored under `.praide/runs/<runId>/`:
 
 | File | Contents |
 |---|---|
-| `run.json` | run id, task id, workflow, source, hash (project workflows folder hash; global workflow file hash), start/end timestamps, outcome, reason, summary, and ordered `steps` |
+| `run.json` | run id, task id, workflow, source, hash (project workflows folder hash; global workflow file hash), start/end timestamps, outcome, reason, summary, ordered `steps`, `taskSnapshot`, and optional `conversationSummary` |
 | `run.log` | workflow stderr and redirected `print()` output, capped at 5 MB |
 | `trace.jsonl` | per-RPC timing/success/error; model calls also include model id and token usage; capped at 5 MB |
 | `calls/<n>.json` | model messages and response text, capped at 1 MB per file and 20 MB per run; no headers or keys |

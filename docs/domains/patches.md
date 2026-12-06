@@ -12,11 +12,24 @@ Only the user can Keep or discard patches through Tauri commands.
 Patches are stored as
 `.praide/runs/<runId>/patches/<n>.json`, with numbering starting at 1. Each
 record uses camelCase and contains `id`, `runId`, `taskId`, `rev`, optional
-`subtaskId`, `title`, optional `summary`, `status`, `createdAt`, optional
-`appliedAt`, and `files`. Status is `pending`, `applied`, or `discarded`.
-Legacy records without `rev` load with revision 1. Legacy `"written"` records
-are read as `pending`. Journals use `schemaVersion` 1; journals written before
-that field was added are interpreted as version 1.
+`subtaskId`, `attempt` (default 1), optional `input`, `thinking`, `result`,
+and `finishedAt`, `title`, optional `summary`, `status`, `createdAt`, optional
+`appliedAt`, and `files`. `input` contains `kind` (`task` or `feedback`),
+`text`, `taskRev`, `taskHash`, and optional/default-empty `attachments`
+entries containing a project-relative `path`. Input objects reject unknown
+fields; attachment paths are not checked in this slice. `result` contains
+`outcome` (`needs_review` or `failed`) and optional `summary` and `reason`.
+The new text fields are capped at 1,000,000 UTF-8 bytes for `thinking` and
+`result.summary`; exceeding the cap returns `Validation` without truncation.
+
+Status serializes lowercase and is `running`, `pending`, `applied`,
+`discarded`, or `failed`. Legacy records without `rev` load with revision 1,
+and `"written"` records are read as `pending`. Missing legacy `attempt`
+defaults to 1; missing `title` and `files` default to empty values. The existing
+`patch.propose` write path still supplies a title and file entries. The
+numbered filename `<n>.json` is the patch index; it is separate from the patch
+UUID and there is no second index. Journals use `schemaVersion` 1; journals
+written before that field was added are interpreted as version 1.
 Each file entry contains `path`, `op` (`create` or `modify`), optional
 `baseSha256`, optional `before`, and `after`.
 

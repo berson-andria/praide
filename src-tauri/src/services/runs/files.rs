@@ -44,10 +44,53 @@ pub struct FileEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PatchStatus {
+    Running,
     #[serde(alias = "written")]
     Pending,
     Applied,
     Discarded,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PatchInputKind {
+    Task,
+    Feedback,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchAttachment {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchInput {
+    pub kind: PatchInputKind,
+    pub text: String,
+    pub task_rev: u64,
+    pub task_hash: String,
+    #[serde(default)]
+    pub attachments: Vec<PatchAttachment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchResultOutcome {
+    NeedsReview,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchResult {
+    pub outcome: PatchResultOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +122,17 @@ pub struct Patch {
     pub rev: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtask_id: Option<String>,
+    #[serde(default = "initial_patch_attempt")]
+    pub attempt: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<PatchInput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<PatchResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
+    #[serde(default)]
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -86,6 +140,7 @@ pub struct Patch {
     pub created_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applied_at: Option<u64>,
+    #[serde(default)]
     pub files: Vec<PatchFile>,
 }
 
@@ -107,6 +162,10 @@ impl Patch {
 }
 
 fn initial_patch_rev() -> u64 {
+    1
+}
+
+fn initial_patch_attempt() -> u32 {
     1
 }
 
@@ -692,6 +751,11 @@ pub fn propose(
         task_id: task_id.to_string(),
         rev: initial_patch_rev(),
         subtask_id,
+        attempt: initial_patch_attempt(),
+        input: None,
+        thinking: None,
+        result: None,
+        finished_at: None,
         title: title.to_string(),
         summary,
         status: PatchStatus::Pending,
@@ -699,6 +763,7 @@ pub fn propose(
         applied_at: None,
         files: patch_files,
     };
+    super::validate_record_text(None, Some(&patch))?;
     let path = directory.join(format!("{n}.json"));
     reject_pending_overlap(project, &patch)?;
     let written = write_patch_files(project, run_id, &patch)?;
@@ -808,6 +873,7 @@ pub fn patch_discard(
     sink: &dyn EventSink,
 ) -> Result<PatchSummary, ServiceError> {
     let (mut patch, path) = patch_path(project, run_id, patch_id)?;
+    super::validate_record_text(None, Some(&patch))?;
     if patch.status != PatchStatus::Pending {
         return Err(ServiceError::new(
             ServiceErrorCode::InvalidTransition,
@@ -1661,6 +1727,7 @@ pub fn patch_apply(
     sink: &dyn EventSink,
 ) -> Result<PatchSummary, ServiceError> {
     let (mut patch, path) = patch_path(project, run_id, patch_id)?;
+    super::validate_record_text(None, Some(&patch))?;
     if patch.status != PatchStatus::Pending {
         return Err(ServiceError::new(
             ServiceErrorCode::InvalidTransition,
@@ -1903,6 +1970,8 @@ mod tests {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         let directory = root.join(".praide").join("runs").join(run_id);
         fs::create_dir_all(&directory).unwrap();
@@ -1912,6 +1981,131 @@ mod tests {
         )
         .unwrap();
         directory
+    }
+
+    fn bare_patch(run_id: &str, id: &str, task_id: &str, title: &str) -> Patch {
+        Patch {
+            id: id.into(),
+            run_id: run_id.into(),
+            task_id: task_id.into(),
+            rev: 1,
+            subtask_id: None,
+            attempt: 1,
+            input: None,
+            thinking: None,
+            result: None,
+            finished_at: None,
+            title: title.into(),
+            summary: None,
+            status: PatchStatus::Running,
+            created_at: 1,
+            applied_at: None,
+            files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn run_round_trips_with_zero_one_and_three_numbered_patches() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+
+        for count in [0_usize, 1, 3] {
+            let run_id = format!("roundtrip-{count}");
+            let run_directory = write_test_run(dir.path(), &run_id, &task_id);
+            let loaded_run: crate::services::runs::RunRecord =
+                serde_json::from_slice(&fs::read(run_directory.join("run.json")).unwrap()).unwrap();
+            assert_eq!(loaded_run.run_id, run_id);
+            assert_eq!(
+                loaded_run.task_snapshot,
+                crate::services::runs::TaskSnapshot::default()
+            );
+
+            let patches_directory = run_directory.join("patches");
+            fs::create_dir_all(&patches_directory).unwrap();
+            for index in 1..=count {
+                let patch = bare_patch(
+                    &run_id,
+                    &format!("patch-{count}-{index}"),
+                    &task_id,
+                    "round trip",
+                );
+                atomic_json(&patches_directory.join(format!("{index}.json")), &patch).unwrap();
+            }
+
+            let summaries = patch_list(project.as_ref(), &run_id).unwrap();
+            assert_eq!(summaries.len(), count);
+            for index in 1..=count {
+                let id = format!("patch-{count}-{index}");
+                let loaded = patch_get(project.as_ref(), &run_id, &id).unwrap();
+                assert_eq!(loaded.id, id);
+                assert_eq!(loaded.status, PatchStatus::Running);
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_patch_loads_defaults_without_rewriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, _) = test_project(dir.path());
+        let run_id = "run-legacy-defaults";
+        let patch_id = "legacy-defaults";
+        let patch_directory = patch_directory(project.as_ref(), run_id);
+        fs::create_dir_all(&patch_directory).unwrap();
+        let legacy = br#"{"id":"legacy-defaults","runId":"run-legacy-defaults","taskId":"patch-task","rev":2,"status":"pending","createdAt":1}"#;
+        let path = patch_directory.join("1.json");
+        fs::write(&path, legacy).unwrap();
+
+        let loaded = patch_get(project.as_ref(), run_id, patch_id).unwrap();
+        assert_eq!(loaded.rev, 2);
+        assert_eq!(loaded.attempt, 1);
+        assert_eq!(loaded.title, "");
+        assert!(loaded.files.is_empty());
+        assert_eq!(fs::read(path).unwrap(), legacy);
+    }
+
+    #[test]
+    fn patch_without_title_or_files_round_trips() {
+        let patch = bare_patch("run-empty-record", "empty-record", "patch-task", "");
+        let encoded = serde_json::to_value(&patch).unwrap();
+        let decoded: Patch = serde_json::from_value(encoded.clone()).unwrap();
+
+        assert!(decoded.title.is_empty());
+        assert!(decoded.files.is_empty());
+        assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
+    }
+
+    #[test]
+    fn patch_input_rejects_unknown_fields() {
+        let valid: PatchInput = serde_json::from_value(serde_json::json!({
+            "kind": "feedback",
+            "text": "feedback",
+            "taskRev": 1,
+            "taskHash": "hash"
+        }))
+        .unwrap();
+        assert!(valid.attachments.is_empty());
+
+        let input = serde_json::json!({
+            "kind": "task",
+            "text": "task input",
+            "taskRev": 1,
+            "taskHash": "hash",
+            "attachments": [],
+            "unexpected": true
+        });
+        assert!(serde_json::from_value::<PatchInput>(input).is_err());
+    }
+
+    #[test]
+    fn new_patch_statuses_serialize_as_lowercase_values() {
+        assert_eq!(
+            serde_json::to_string(&PatchStatus::Running).unwrap(),
+            "\"running\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PatchStatus::Failed).unwrap(),
+            "\"failed\""
+        );
     }
 
     #[test]
@@ -2164,6 +2358,11 @@ mod tests {
             task_id,
             rev: 1,
             subtask_id: None,
+            attempt: 1,
+            input: None,
+            thinking: None,
+            result: None,
+            finished_at: None,
             title: "empty create".into(),
             summary: None,
             status: PatchStatus::Pending,
@@ -2204,6 +2403,11 @@ mod tests {
             task_id,
             rev: 1,
             subtask_id: None,
+            attempt: 1,
+            input: None,
+            thinking: None,
+            result: None,
+            finished_at: None,
             title: "edit hash".into(),
             summary: None,
             status: PatchStatus::Pending,
@@ -2302,6 +2506,11 @@ mod tests {
             task_id,
             rev: 1,
             subtask_id: None,
+            attempt: 1,
+            input: None,
+            thinking: None,
+            result: None,
+            finished_at: None,
             title: "legacy".into(),
             summary: None,
             status: PatchStatus::Pending,
@@ -3017,6 +3226,11 @@ mod tests {
             task_id: task_id.clone(),
             rev: 1,
             subtask_id: None,
+            attempt: 1,
+            input: None,
+            thinking: None,
+            result: None,
+            finished_at: None,
             title: "create".into(),
             summary: None,
             status: PatchStatus::Pending,
@@ -3067,6 +3281,11 @@ mod tests {
             task_id,
             rev: 1,
             subtask_id: None,
+            attempt: 1,
+            input: None,
+            thinking: None,
+            result: None,
+            finished_at: None,
             title: "rollback".into(),
             summary: None,
             status: PatchStatus::Pending,

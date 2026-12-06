@@ -11,6 +11,7 @@ use crate::services::{
     storage::ensure_praide_dir,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -35,6 +36,45 @@ pub struct RunContext {
     pub workflow: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(default)]
+pub struct TaskSnapshot {
+    pub task_id: String,
+    pub rev: u64,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acceptance_criteria: Option<String>,
+    #[serde(default)]
+    pub anchors: Vec<crate::types::task::FileAnchor>,
+    #[serde(default)]
+    pub linked_note_ids: Vec<String>,
+}
+
+impl From<&crate::types::task::TaskItem> for TaskSnapshot {
+    fn from(task: &crate::types::task::TaskItem) -> Self {
+        Self {
+            task_id: task.id.clone(),
+            rev: task.rev,
+            title: task.title.clone(),
+            description: task.description.clone(),
+            acceptance_criteria: task.acceptance_criteria.clone(),
+            anchors: task.anchors.clone().unwrap_or_default(),
+            linked_note_ids: task.linked_note_ids.clone().unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationSummary {
+    pub text: String,
+    pub up_to_patch: usize,
+    pub updated_at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunRecord {
@@ -54,6 +94,250 @@ pub struct RunRecord {
     pub summary: Option<String>,
     #[serde(default)]
     pub steps: Vec<RunStep>,
+    #[serde(default)]
+    pub task_snapshot: TaskSnapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_summary: Option<ConversationSummary>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskHashPayload<'a> {
+    title: &'a str,
+    description: Option<&'a str>,
+    acceptance_criteria: Option<&'a str>,
+    anchors: Vec<&'a crate::types::task::FileAnchor>,
+    linked_note_ids: Vec<&'a str>,
+}
+
+#[allow(dead_code)]
+pub fn task_hash(task: &crate::types::task::TaskItem) -> Result<String, serde_json::Error> {
+    let mut anchors = task
+        .anchors
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .collect::<Vec<_>>();
+    anchors.sort_by(|left, right| anchor_sort_key(left).cmp(&anchor_sort_key(right)));
+    let mut linked_note_ids = task
+        .linked_note_ids
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    linked_note_ids.sort_unstable();
+    let payload = TaskHashPayload {
+        title: &task.title,
+        description: task.description.as_deref(),
+        acceptance_criteria: task.acceptance_criteria.as_deref(),
+        anchors,
+        linked_note_ids,
+    };
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&payload)?)
+    ))
+}
+
+fn anchor_sort_key(
+    anchor: &crate::types::task::FileAnchor,
+) -> (&'static str, &str, Option<&str>, Option<u32>) {
+    let kind = match anchor.kind {
+        crate::types::task::FileAnchorKind::File => "file",
+        crate::types::task::FileAnchorKind::Function => "function",
+        crate::types::task::FileAnchorKind::Ast => "ast",
+    };
+    (
+        kind,
+        &anchor.path,
+        anchor.label.as_deref(),
+        anchor.line_number,
+    )
+}
+
+pub const MAX_PATCH_STORED_TEXT_BYTES: usize = 1_000_000;
+pub const MAX_CONVERSATION_SUMMARY_BYTES: usize = 100_000;
+
+pub fn validate_record_text(
+    run: Option<&RunRecord>,
+    patch: Option<&files::Patch>,
+) -> Result<(), ServiceError> {
+    if let Some(summary) = run.and_then(|record| record.conversation_summary.as_ref()) {
+        if summary.text.len() > MAX_CONVERSATION_SUMMARY_BYTES {
+            return Err(ServiceError::validation(
+                "Conversation summary text exceeds 100,000 bytes",
+            ));
+        }
+    }
+    if let Some(patch) = patch {
+        if patch
+            .thinking
+            .as_ref()
+            .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
+        {
+            return Err(ServiceError::validation(
+                "Patch thinking exceeds 1,000,000 bytes",
+            ));
+        }
+        if patch
+            .result
+            .as_ref()
+            .and_then(|result| result.summary.as_ref())
+            .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
+        {
+            return Err(ServiceError::validation(
+                "Patch result summary exceeds 1,000,000 bytes",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod conversation_record_tests {
+    use super::*;
+    use crate::types::task::{FileAnchor, FileAnchorKind, SubTask, TaskStatus};
+
+    fn task_for_hash() -> crate::types::task::TaskItem {
+        let mut task = crate::types::task::TaskItem::new("hash title");
+        task.description = Some("description".into());
+        task.acceptance_criteria = Some("criteria".into());
+        task.anchors = Some(vec![
+            FileAnchor {
+                kind: FileAnchorKind::Function,
+                path: "src/lib.rs".into(),
+                label: Some("first".into()),
+                line_number: Some(12),
+            },
+            FileAnchor {
+                kind: FileAnchorKind::File,
+                path: "src/main.rs".into(),
+                label: None,
+                line_number: None,
+            },
+        ]);
+        task.linked_note_ids = Some(vec!["note-b".into(), "note-a".into()]);
+        task
+    }
+
+    #[test]
+    fn task_hash_sorts_anchors_and_linked_notes() {
+        let task = task_for_hash();
+        let mut reordered = task.clone();
+        reordered.anchors.as_mut().unwrap().reverse();
+        reordered.linked_note_ids.as_mut().unwrap().reverse();
+
+        assert_eq!(task_hash(&task).unwrap(), task_hash(&reordered).unwrap());
+    }
+
+    #[test]
+    fn task_hash_changes_for_each_hashed_field_and_ignores_other_task_state() {
+        let task = task_for_hash();
+        let original = task_hash(&task).unwrap();
+
+        let mut changed_title = task.clone();
+        changed_title.title.push('!');
+        assert_ne!(original, task_hash(&changed_title).unwrap());
+
+        let mut changed_description = task.clone();
+        changed_description.description.as_mut().unwrap().push('!');
+        assert_ne!(original, task_hash(&changed_description).unwrap());
+
+        let mut changed_criteria = task.clone();
+        changed_criteria
+            .acceptance_criteria
+            .as_mut()
+            .unwrap()
+            .push('!');
+        assert_ne!(original, task_hash(&changed_criteria).unwrap());
+
+        let mut changed_anchor = task.clone();
+        changed_anchor.anchors.as_mut().unwrap()[0].path.push('!');
+        assert_ne!(original, task_hash(&changed_anchor).unwrap());
+
+        let mut changed_link = task.clone();
+        changed_link.linked_note_ids.as_mut().unwrap()[0].push('!');
+        assert_ne!(original, task_hash(&changed_link).unwrap());
+
+        let mut changed_state = task;
+        changed_state.rev += 1;
+        changed_state.status = TaskStatus::Running;
+        let mut subtask = SubTask::new("step");
+        subtask.status = TaskStatus::Failed;
+        changed_state.sub_tasks = Some(vec![subtask]);
+        assert_eq!(original, task_hash(&changed_state).unwrap());
+    }
+
+    #[test]
+    fn legacy_run_json_loads_defaults_without_rewriting() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = crate::services::project::ProjectState::default();
+        state
+            .open(directory.path(), crate::services::service_error::NoopSink)
+            .unwrap();
+        let run_directory = directory.path().join(".praide/runs/legacy-run");
+        std::fs::create_dir_all(&run_directory).unwrap();
+        let legacy = br#"{"runId":"legacy-run","taskId":"task","workflow":"default","source":"project","scriptHash":"hash","startedAt":1,"endedAt":2,"outcome":"needs_review","steps":[]}"#;
+        let path = run_directory.join("run.json");
+        std::fs::write(&path, legacy).unwrap();
+
+        let run = RunManager::default()
+            .run_get_by_id(&state, "legacy-run")
+            .unwrap();
+
+        assert_eq!(run.task_snapshot, TaskSnapshot::default());
+        assert!(run.conversation_summary.is_none());
+        assert_eq!(std::fs::read(path).unwrap(), legacy);
+    }
+
+    #[test]
+    fn new_record_text_caps_return_validation() {
+        let mut run: RunRecord = serde_json::from_value(serde_json::json!({
+            "runId": "run",
+            "taskId": "task",
+            "workflow": "default",
+            "source": "project",
+            "scriptHash": "hash",
+            "startedAt": 1
+        }))
+        .unwrap();
+        let mut patch: files::Patch = serde_json::from_value(serde_json::json!({
+            "id": "patch",
+            "runId": "run",
+            "taskId": "task",
+            "status": "running",
+            "createdAt": 1
+        }))
+        .unwrap();
+
+        patch.thinking = Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1));
+        assert_eq!(
+            validate_record_text(None, Some(&patch)).unwrap_err().code,
+            ServiceErrorCode::Validation
+        );
+
+        patch.thinking = None;
+        patch.result = Some(files::PatchResult {
+            outcome: files::PatchResultOutcome::NeedsReview,
+            summary: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1)),
+            reason: None,
+        });
+        assert_eq!(
+            validate_record_text(None, Some(&patch)).unwrap_err().code,
+            ServiceErrorCode::Validation
+        );
+
+        run.conversation_summary = Some(ConversationSummary {
+            text: "x".repeat(MAX_CONVERSATION_SUMMARY_BYTES + 1),
+            up_to_patch: 1,
+            updated_at: 1,
+        });
+        assert_eq!(
+            validate_record_text(Some(&run), None).unwrap_err().code,
+            ServiceErrorCode::Validation
+        );
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -675,6 +959,8 @@ impl RunManager {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: TaskSnapshot::from(&task),
+            conversation_summary: None,
         };
         if let Err(error) = write_run_record(&run_directory, &record) {
             fail_running_task(
@@ -682,7 +968,7 @@ impl RunManager {
                 &task.id,
                 &format!("Could not write run metadata: {error}"),
             );
-            return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string()));
+            return Err(error);
         }
         let Some(sdk_dir) = sdk_dir(
             cfg!(debug_assertions),
@@ -756,8 +1042,8 @@ impl RunManager {
                 &project,
                 &run_directory,
                 record,
-                format!("Could not write run metadata: {error}"),
-                ServiceErrorCode::Io,
+                format!("Could not write run metadata: {}", error.message),
+                error.code,
                 sink,
             ));
         }
@@ -1472,11 +1758,14 @@ fn read_log_tail(path: &Path, max_lines: u32) -> io::Result<Vec<String>> {
         .collect())
 }
 
-fn write_run_record(directory: &Path, record: &RunRecord) -> io::Result<()> {
-    fs::create_dir_all(directory)?;
+fn write_run_record(directory: &Path, record: &RunRecord) -> Result<(), ServiceError> {
+    validate_record_text(Some(record), None)?;
+    fs::create_dir_all(directory)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
     let bytes = serde_json::to_vec_pretty(record)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
     fs::write(directory.join("run.json"), bytes)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))
 }
 
 fn fail_running_task(project: &ProjectServices, task_id: &str, reason: &str) {
@@ -2011,6 +2300,8 @@ mod tests {
                 reason: None,
                 summary: None,
                 steps: Vec::new(),
+                task_snapshot: Default::default(),
+                conversation_summary: None,
             },
             RunRecord {
                 run_id: "active".into(),
@@ -2024,6 +2315,8 @@ mod tests {
                 reason: None,
                 summary: None,
                 steps: Vec::new(),
+                task_snapshot: Default::default(),
+                conversation_summary: None,
             },
             RunRecord {
                 run_id: "middle".into(),
@@ -2037,6 +2330,8 @@ mod tests {
                 reason: Some("failure".into()),
                 summary: Some("summary".into()),
                 steps: Vec::new(),
+                task_snapshot: Default::default(),
+                conversation_summary: None,
             },
         ] {
             write_run_record(&runs_directory.join(&record.run_id), &record).unwrap();
@@ -2071,7 +2366,14 @@ mod tests {
                 "source": "global",
                 "scriptHash": "global-hash",
                 "startedAt": 30,
-                "steps": []
+                "steps": [],
+                "taskSnapshot": {
+                    "taskId": "",
+                    "rev": 0,
+                    "title": "",
+                    "anchors": [],
+                    "linkedNoteIds": []
+                }
             })
         );
     }
@@ -2175,6 +2477,8 @@ mod tests {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         write_run_record(
             &root
@@ -2232,6 +2536,8 @@ mod tests {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         let run_directory = root
             .path()

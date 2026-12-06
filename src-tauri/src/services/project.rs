@@ -588,6 +588,8 @@ mod tests {
                 summary: None,
                 reason: None,
             }],
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         fs::write(
             run_directory.join("run.json"),

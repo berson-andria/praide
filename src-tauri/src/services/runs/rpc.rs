@@ -1012,6 +1012,8 @@ mod tests {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         super::super::write_run_record(&run_directory, &record).unwrap();
         let context = RpcContext {
@@ -1728,6 +1730,8 @@ mod tests {
             reason: Some("last failure".into()),
             summary: Some("partial".into()),
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         super::super::write_run_record(&previous_dir, &previous).unwrap();
 
@@ -1887,6 +1891,8 @@ mod tests {
                 reason: None,
                 summary: None,
                 steps: Vec::new(),
+                task_snapshot: Default::default(),
+                conversation_summary: None,
             })),
             run_directory: project.root.join(".praide/runs/integration-run"),
             sink: Arc::new(NoopSink),
@@ -1977,6 +1983,8 @@ mod tests {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         super::super::write_run_record(&run_directory, &record).unwrap();
         let sdk_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -2094,6 +2102,8 @@ mod tests {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         super::super::write_run_record(&retry_dir, &retry_record).unwrap();
         let retry_context = RpcContext {
@@ -2396,6 +2406,8 @@ mod tests {
             reason: None,
             summary: None,
             steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
         };
         super::super::write_run_record(&run_directory, &record).unwrap();
         let sdk_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
