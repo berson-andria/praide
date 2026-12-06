@@ -89,21 +89,25 @@ reach Angular ([files.rs](../../src-tauri/src/services/runs/files.rs):454-460,
 [files.rs](../../src-tauri/src/services/runs/files.rs):905-958,
 [watcher.rs](../../src-tauri/src/services/watcher.rs):292-325).
 
-**Do not change back:** workspace targets must stay in-place writes. The watcher
-drops the atomic temp path, while the paired rename is collapsed into a rename
-event; Angular sees a lone destination path as an `any` rename. Created and
-modified files then miss their live update ([watcher.rs](../../src-tauri/src/services/watcher.rs):56-61,
+**Do not change back:** all workspace-target writes, including `patch.propose`
+and Discard restoration of edited and overwritten-empty files, must stay
+in-place writes. The watcher drops the atomic temp path, while the paired rename
+is collapsed into a rename event; Angular sees a lone destination path as an
+`any` rename. Created and modified files then miss their live update
+([watcher.rs](../../src-tauri/src/services/watcher.rs):56-61,
 [watcher.rs](../../src-tauri/src/services/watcher.rs):263-273,
 [workspace-watcher.service.ts](../../src/app/core/services/file-system/workspace-watcher.service.ts):67-80).
 
 The cost is that a crash during an in-place write can leave a partly written
-target. If a later call's journal is ahead of its workspace write, Discard
-without force reports the path as a `PatchConflict`; force restores the
-first-touch original state. Snapshots let Discard restore edited existing
-files, but there are no snapshots for created files. Discard removes created
-files and restores edits and overwritten empty files. A mid-write I/O error
-leaves the journal, the previous patch record, and file effects already made
-in place, then returns `Io`.
+target. If a partial write matches neither the journal's resulting hash nor
+the original hash, Discard without force reports the path as a `PatchConflict`;
+force restores the first-touch original state (from the snapshot for edited
+files). A conflict leaves the journal and snapshots available for force or
+retry. Snapshots let Discard restore edited existing files, but there are no
+snapshots for created files. Discard restores edited and overwritten-empty
+files in place, then removes created files and directories. A mid-write I/O
+error leaves the journal, the previous patch record, and file effects already
+made in place, then returns `Io`.
 
 Final status follows the host run outcome: `needs_review` yields `pending`
 when the patch has files and `applied` otherwise; failure yields `failed`.
@@ -122,14 +126,15 @@ Missing or changed files return `PatchConflict` listing the paths without
 changing anything; a created file already removed by the user is skipped.
 `force=true` bypasses hash conflicts and reverts anyway.
 
-Revert restores edited files from snapshots, restores overwritten empty files,
-removes created files, then removes created directories in reverse order when
-empty. Non-empty directories are left in place and reported in the host log.
-Already-restored files and already-removed created files are no-ops, so a retry
-can resume after a partial revert. If a revert step fails, the service returns
-`Io` naming what was already reverted, leaves the status unchanged, and
-retains the journal. After a successful revert, it marks the patch `discarded`, bumps
-`rev`, emits `patch:updated`, and deletes the journal and snapshots.
+Revert restores edited files from snapshots and overwritten empty files with
+the same in-place workspace write as `patch.propose`, removes created files,
+then removes created directories in reverse order when empty. Non-empty
+directories are left in place and reported in the host log. Already-restored
+files and already-removed created files are no-ops, so a retry can resume after
+a partial revert. If a revert step fails, the service returns `Io` naming what
+was already reverted, leaves the status unchanged, and retains the journal and
+snapshots. After the whole revert succeeds, it marks the patch `discarded`,
+bumps `rev`, emits `patch:updated`, and deletes the journal and snapshots.
 
 Run deletion and task deletion refuse to remove any run containing a patch
 journal, regardless of patch status. They return `PatchConflict` and name the

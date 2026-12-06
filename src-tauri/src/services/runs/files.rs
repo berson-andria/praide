@@ -1279,6 +1279,24 @@ pub fn patch_discard(
     force: bool,
     sink: &dyn EventSink,
 ) -> Result<PatchSummary, ServiceError> {
+    patch_discard_with_writer(
+        project,
+        run_id,
+        patch_id,
+        force,
+        sink,
+        &write_workspace_target,
+    )
+}
+
+fn patch_discard_with_writer(
+    project: &ProjectServices,
+    run_id: &str,
+    patch_id: &str,
+    force: bool,
+    sink: &dyn EventSink,
+    write_workspace: &dyn Fn(&Path, &[u8]) -> io::Result<()>,
+) -> Result<PatchSummary, ServiceError> {
     let (mut patch, path) = patch_path(project, run_id, patch_id)?;
     super::validate_record_text(None, Some(&patch))?;
     if !matches!(patch.status, PatchStatus::Pending | PatchStatus::Failed) {
@@ -1306,7 +1324,7 @@ pub fn patch_discard(
     }
 
     if let Some(journal) = &journal {
-        revert_patch_files(project, run_id, journal, force)?;
+        revert_patch_files(project, run_id, journal, force, write_workspace)?;
     }
 
     patch.status = PatchStatus::Discarded;
@@ -1343,6 +1361,10 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     } else {
         Ok(())
     }
+}
+
+fn write_workspace_target(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::write(path, bytes)
 }
 
 #[cfg(not(windows))]
@@ -1842,6 +1864,7 @@ fn revert_patch_files(
     run_id: &str,
     journal: &PatchJournal,
     force: bool,
+    write_workspace: &dyn Fn(&Path, &[u8]) -> io::Result<()>,
 ) -> Result<(), ServiceError> {
     preflight_patch_revert(project, journal, force)?;
     let mut reverted = Vec::new();
@@ -1868,7 +1891,7 @@ fn revert_patch_files(
                 &reverted,
             ));
         }
-        atomic_write_file(&target, &bytes).map_err(|error| {
+        write_workspace(&target, &bytes).map_err(|error| {
             revert_io_error(&format!("Could not restore {display}: {error}"), &reverted)
         })?;
         reverted.push(display);
@@ -1880,7 +1903,7 @@ fn revert_patch_files(
         if fs::read(&target).is_ok_and(|bytes| bytes.is_empty()) {
             continue;
         }
-        atomic_write_file(&target, b"").map_err(|error| {
+        write_workspace(&target, b"").map_err(|error| {
             revert_io_error(
                 &format!("Could not restore empty file {display}: {error}"),
                 &reverted,
@@ -2280,7 +2303,7 @@ fn write_patch_files_incremental(
         created_directories.push(path_relative_to(&root, &directory)?);
     }
     for item in &planned {
-        if let Err(error) = fs::write(&item.target, &item.bytes) {
+        if let Err(error) = write_workspace_target(&item.target, &item.bytes) {
             return Err(io_error_after_writes(
                 format!(
                     "Could not write patch operation {} ({}): {error}",
@@ -3695,8 +3718,11 @@ mod tests {
 
     #[test]
     fn patch_discard_restores_edits_and_removes_created_files_and_directories() {
+        use std::io::{Read, Seek, SeekFrom};
+
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("edited.txt"), b"before").unwrap();
+        fs::write(dir.path().join("empty.txt"), b"").unwrap();
         let (_state, project, task_id) = test_project(dir.path());
         let sink = RecordingSink::default();
         let patch = propose(
@@ -3713,6 +3739,10 @@ mod tests {
                     path: "new/child/created.txt".into(),
                     content: "created".into(),
                 },
+                PatchEdit::Write {
+                    path: "empty.txt".into(),
+                    content: "written over empty".into(),
+                },
             ],
             "revert",
             None,
@@ -3727,6 +3757,8 @@ mod tests {
             "run-discard-journal",
             &journal_data.edited_files[0].snapshot,
         );
+        let mut edited_handle = fs::File::open(dir.path().join("edited.txt")).unwrap();
+        let mut empty_handle = fs::File::open(dir.path().join("empty.txt")).unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join("edited.txt")).unwrap(),
             "after"
@@ -3754,6 +3786,14 @@ mod tests {
                     && summary.status == PatchStatus::Discarded
         )));
         assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), b"before");
+        edited_handle.seek(SeekFrom::Start(0)).unwrap();
+        let mut restored_edited = Vec::new();
+        edited_handle.read_to_end(&mut restored_edited).unwrap();
+        assert_eq!(restored_edited, b"before");
+        let mut restored_empty = Vec::new();
+        empty_handle.read_to_end(&mut restored_empty).unwrap();
+        assert!(restored_empty.is_empty());
+        assert!(dir.path().join("empty.txt").exists());
         assert!(!dir.path().join("new/child/created.txt").exists());
         assert!(!dir.path().join("new/child").exists());
         assert!(!dir.path().join("new").exists());
@@ -3825,6 +3865,82 @@ mod tests {
         assert_eq!(discarded.status, PatchStatus::Discarded);
         assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), b"before");
         assert!(!dir.path().join("created.txt").exists());
+    }
+
+    #[test]
+    fn patch_discard_force_recovers_a_partial_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("edited.txt"), b"before").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let patch = propose(
+            project.as_ref(),
+            "run-partial-restore",
+            &task_id,
+            &project.root,
+            vec![PatchEdit::Write {
+                path: "edited.txt".into(),
+                content: "after".into(),
+            }],
+            "partial restore",
+            None,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        let journal_path = patch_journal_path(project.as_ref(), "run-partial-restore", &patch.id);
+        let journal: PatchJournal =
+            serde_json::from_slice(&fs::read(&journal_path).unwrap()).unwrap();
+        let snapshot = patch_snapshot_path(
+            project.as_ref(),
+            "run-partial-restore",
+            &journal.edited_files[0].snapshot,
+        );
+        let interrupt_after_prefix = |target: &Path, bytes: &[u8]| -> io::Result<()> {
+            fs::write(target, &bytes[..bytes.len() / 2])?;
+            Err(io::Error::new(
+                io::ErrorKind::Other,
+                "simulated interrupted restore",
+            ))
+        };
+        let interrupted = patch_discard_with_writer(
+            project.as_ref(),
+            "run-partial-restore",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+            &interrupt_after_prefix,
+        )
+        .unwrap_err();
+        assert_eq!(interrupted.code, ServiceErrorCode::Io);
+        let partial = fs::read(dir.path().join("edited.txt")).unwrap();
+        assert_ne!(sha256(&partial), journal.written_files[0].sha256);
+        assert_ne!(sha256(&partial), journal.edited_files[0].original_sha256);
+        assert!(snapshot.exists());
+
+        let conflict = patch_discard(
+            project.as_ref(),
+            "run-partial-restore",
+            &patch.id,
+            false,
+            &RecordingSink::default(),
+        )
+        .unwrap_err();
+        assert_eq!(conflict.code, ServiceErrorCode::PatchConflict);
+        assert!(conflict.message.contains("edited.txt"));
+        assert!(snapshot.exists());
+        assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), partial);
+
+        let discarded = patch_discard(
+            project.as_ref(),
+            "run-partial-restore",
+            &patch.id,
+            true,
+            &RecordingSink::default(),
+        )
+        .unwrap();
+        assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert_eq!(fs::read(dir.path().join("edited.txt")).unwrap(), b"before");
+        assert!(!snapshot.exists());
+        assert!(!journal_path.exists());
     }
 
     #[test]
