@@ -178,11 +178,20 @@ keys from script reads and patch proposals.
 
 Run and patch ids must match `[A-Za-z0-9-]{1,64}`.
 
+Patch summaries returned by `patch_list`, `patch_apply`, and `patch_discard`,
+the flattened summary fields in `patch_get`, and `patch:created`/`patch:updated`
+events contain `id`, `runId`, `taskId`, `rev`, `title`, optional `summary`,
+`status`, `createdAt`, optional `appliedAt`, and `journaled`. `journaled` is
+true exactly when the patch's journal exists as the summary is built; it is not
+stored in the patch record. Old summary payloads without `journaled`
+deserialize as false.
+
 ### Events
 
 `patch:created` and `patch:updated` carry patch summaries only: no file text
-or search/replace content. Every status change increments the patch `rev` and
-emits `patch:updated` with the new revision.
+or search/replace content. This includes `journaled`; Keep and Discard events
+carry false after their journal is removed. Every status change increments the
+patch `rev` and emits `patch:updated` with the new revision.
 
 ## 4. Angular
 
@@ -215,15 +224,16 @@ Review recipe: list pending patches for a task, load a patch, and display its
 pending files; Keep applies the patch record, while Discard reverts journaled
 writes and may require force when files changed externally. In a run item, show
 patch summaries in every status, including discarded, with the status label and
-changed paths. Show Keep and Discard only for pending patches. Keep and Discard
-errors, and discard conflict messages, are plain text; a discard conflict offers
-Revert anyway (force) and Cancel without opening a modal. Patch handling does
-not mutate node or tab stores.
+changed paths. The host also accepts Keep and Discard for failed patches when
+`journaled` is true; the current run-item controls remain limited to pending
+patches. Keep and Discard errors, and discard conflict messages, are plain text;
+a discard conflict offers Revert anyway (force) and Cancel without opening a
+modal. Patch handling does not mutate node or tab stores.
 
 ## 6. Gaps
 
-The run item exposes Keep/Discard but does not yet show full `before`/`after`
-patch content.
+The run item exposes Keep/Discard only for pending patches and does not yet show
+full `before`/`after` patch content.
 
 ## 7. Logic in the wrong layer
 

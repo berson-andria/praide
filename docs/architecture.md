@@ -127,12 +127,17 @@ response needs either a failure to retry or a changed input.
   widens what is allowed. Separate toggles: auto-run, auto-retry (capped),
   auto-keep, auto-accept proposals, auto-complete. Feedback records its
   source: user or automation.
-  - A response is one patch. Steps live inside it: step.start appends a
+- A response is one patch. Steps live inside it: step.start appends a
   PatchStep (subtask id, thinking, result, paths touched). Thinking goes to
   the open step, otherwise to the patch. patch.propose merges into the
   patch's net journal and records the touched path on the open step. Keep
   and discard stay whole-patch. A workflow that uses steps only as hints has
   no steps. patch.subtaskId is removed; the step list replaces it.
+- The host answers what the user can do: run_plan reports, for a task, what
+  a plain run would do, whether feedback is allowed, whether the output is
+  stale, and why not. run_start and run_plan share one decision function.
+  run_start puts needs_review, completed and failed tasks back to ready
+  itself, in the same call, and every refusal leaves the task untouched.
 
 Decided: each process has fresh log, trace, and model-call byte allowances
 while retaining earlier output and continuing call numbering; a conversation

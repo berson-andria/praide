@@ -1157,9 +1157,10 @@ mod tests {
                     status: crate::services::runs::files::PatchStatus::Pending,
                     created_at: 8,
                     applied_at: None,
+                    journaled: false,
                 }),
                 "patch:created",
-                r#"{"createdAt":8,"id":"patch-id","rev":1,"runId":"run-id","status":"pending","summary":"Patch summary","taskId":"task-id","title":"Patch title"}"#,
+                r#"{"createdAt":8,"id":"patch-id","journaled":false,"rev":1,"runId":"run-id","status":"pending","summary":"Patch summary","taskId":"task-id","title":"Patch title"}"#,
             ),
             (
                 ChangeEvent::PatchUpdated(crate::services::runs::files::PatchSummary {
@@ -1172,9 +1173,10 @@ mod tests {
                     status: crate::services::runs::files::PatchStatus::Applied,
                     created_at: 8,
                     applied_at: Some(9),
+                    journaled: false,
                 }),
                 "patch:updated",
-                r#"{"appliedAt":9,"createdAt":8,"id":"patch-id","rev":2,"runId":"run-id","status":"applied","taskId":"task-id","title":"Patch title"}"#,
+                r#"{"appliedAt":9,"createdAt":8,"id":"patch-id","journaled":false,"rev":2,"runId":"run-id","status":"applied","taskId":"task-id","title":"Patch title"}"#,
             ),
         ];
         for (event, name, payload) in cases {

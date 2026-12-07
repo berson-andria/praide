@@ -57,6 +57,7 @@ export interface PatchSummary {
   status: PatchStatus;
   createdAt: number;
   appliedAt?: number;
+  journaled?: boolean;
 }
 
 export interface PatchFile {

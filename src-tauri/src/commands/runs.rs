@@ -6,8 +6,17 @@ use crate::services::{
     runs::{RunManager, RunRecord},
     service_error::ServiceError,
 };
+use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchGetResponse {
+    #[serde(flatten)]
+    patch: crate::services::runs::files::Patch,
+    journaled: bool,
+}
 
 #[tauri::command]
 pub async fn run_start(
@@ -171,8 +180,14 @@ pub async fn patch_get(
     patch_id: String,
     projects: State<'_, ProjectState>,
     runs: State<'_, RunManager>,
-) -> Result<crate::services::runs::files::Patch, ServiceError> {
-    runs.patch_get(&projects, &run_id, &patch_id)
+) -> Result<PatchGetResponse, ServiceError> {
+    let patch = runs.patch_get(&projects, &run_id, &patch_id)?;
+    let journaled = crate::services::runs::files::patch_has_journal(
+        projects.services()?.as_ref(),
+        &run_id,
+        &patch_id,
+    )?;
+    Ok(PatchGetResponse { patch, journaled })
 }
 
 #[tauri::command]
@@ -202,4 +217,32 @@ pub async fn patch_apply(
     runs: State<'_, RunManager>,
 ) -> Result<crate::services::runs::files::PatchSummary, ServiceError> {
     runs.patch_apply(&projects, &run_id, &patch_id, Arc::new(TauriEventSink(app)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_get_response_flattens_record_and_journal_flag() {
+        let patch: crate::services::runs::files::Patch =
+            serde_json::from_value(serde_json::json!({
+                "id": "patch",
+                "runId": "run",
+                "taskId": "task",
+                "status": "pending",
+                "createdAt": 1,
+                "files": []
+            }))
+            .unwrap();
+        let response = serde_json::to_value(PatchGetResponse {
+            patch,
+            journaled: true,
+        })
+        .unwrap();
+
+        assert_eq!(response["journaled"], true);
+        assert_eq!(response["id"], "patch");
+        assert!(response.get("patch").is_none());
+    }
 }

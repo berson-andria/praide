@@ -3,11 +3,13 @@ use crate::services::{
     service_error::{now_ms, ChangeEvent, EventSink, ServiceError, ServiceErrorCode},
     storage::ensure_praide_dir,
 };
+use serde::de::Visitor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    fmt,
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, BufReader, Write},
     path::{Path, PathBuf},
 };
 
@@ -184,7 +186,7 @@ pub struct Patch {
 }
 
 impl Patch {
-    pub fn summary(&self) -> PatchSummary {
+    pub fn summary(&self, journaled: bool) -> PatchSummary {
         PatchSummary {
             id: self.id.clone(),
             run_id: self.run_id.clone(),
@@ -195,6 +197,7 @@ impl Patch {
             status: self.status,
             created_at: self.created_at,
             applied_at: self.applied_at,
+            journaled,
         }
     }
 }
@@ -254,6 +257,96 @@ pub struct PatchSummary {
     pub created_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applied_at: Option<u64>,
+    #[serde(default)]
+    pub journaled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchListRecord {
+    id: String,
+    run_id: String,
+    task_id: String,
+    #[serde(default = "initial_patch_rev")]
+    rev: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    summary: Option<String>,
+    status: PatchStatus,
+    created_at: u64,
+    #[serde(default)]
+    applied_at: Option<u64>,
+    #[serde(default)]
+    files: Vec<PatchListFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchListFile {
+    path: String,
+    op: PatchOp,
+    #[serde(default)]
+    base_sha256: Option<IgnoredPatchText>,
+    #[serde(default)]
+    before: Option<IgnoredPatchText>,
+    after: IgnoredPatchText,
+}
+
+#[derive(Debug)]
+struct IgnoredPatchText;
+
+impl<'de> Deserialize<'de> for IgnoredPatchText {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct StringVisitor;
+
+        impl<'de> Visitor<'de> for StringVisitor {
+            type Value = IgnoredPatchText;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(IgnoredPatchText)
+            }
+
+            fn visit_borrowed_str<E>(self, _: &'de str) -> Result<Self::Value, E> {
+                Ok(IgnoredPatchText)
+            }
+        }
+
+        deserializer.deserialize_str(StringVisitor)
+    }
+}
+
+impl PatchListRecord {
+    fn summary(self, journaled: bool) -> PatchSummary {
+        for file in self.files {
+            drop((
+                file.path,
+                file.op,
+                file.base_sha256,
+                file.before,
+                file.after,
+            ));
+        }
+        PatchSummary {
+            id: self.id,
+            run_id: self.run_id,
+            task_id: self.task_id,
+            rev: self.rev,
+            title: self.title,
+            summary: self.summary,
+            status: self.status,
+            created_at: self.created_at,
+            applied_at: self.applied_at,
+            journaled,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -652,7 +745,9 @@ pub fn create_running_patch_at(
         ));
     }
     atomic_json(&path, &patch)?;
-    sink.emit(ChangeEvent::PatchCreated(patch.summary()));
+    sink.emit(ChangeEvent::PatchCreated(patch_summary_for_path(
+        &patch, &path,
+    )?));
     Ok(patch)
 }
 
@@ -697,7 +792,9 @@ pub fn reopen_failed_patch(
     patch.rev += 1;
     super::validate_record_text(None, Some(&patch))?;
     atomic_json(&path, &patch)?;
-    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+    sink.emit(ChangeEvent::PatchUpdated(patch_summary_for_path(
+        &patch, &path,
+    )?));
     Ok(patch)
 }
 
@@ -794,7 +891,9 @@ fn persist_running_patch(
     patch.rev += 1;
     super::validate_record_text(None, Some(&patch))?;
     atomic_json(path, &patch)?;
-    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+    sink.emit(ChangeEvent::PatchUpdated(patch_summary_for_path(
+        &patch, path,
+    )?));
     Ok(patch)
 }
 
@@ -829,7 +928,9 @@ pub fn finish_running_patch(
     patch.rev += 1;
     super::validate_record_text(None, Some(&patch))?;
     atomic_json(&path, &patch)?;
-    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+    sink.emit(ChangeEvent::PatchUpdated(patch_summary_for_path(
+        &patch, &path,
+    )?));
     Ok(())
 }
 
@@ -938,6 +1039,25 @@ fn numeric_patch_record(path: &Path) -> bool {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .is_some_and(|stem| !stem.is_empty() && stem.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn patch_journal_id(path: &Path) -> Option<&str> {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".journal.json"))
+}
+
+fn patch_summary_for_path(patch: &Patch, patch_path: &Path) -> Result<PatchSummary, ServiceError> {
+    let journal_path = patch_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("{}.journal.json", patch.id));
+    let journaled = match fs::symlink_metadata(journal_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+    };
+    Ok(patch.summary(journaled))
 }
 
 fn patch_path_key(path: &Path) -> String {
@@ -1343,7 +1463,9 @@ pub fn propose_patch(
             &written.created_directories,
         ));
     }
-    sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+    sink.emit(ChangeEvent::PatchUpdated(patch_summary_for_path(
+        &patch, &path,
+    )?));
     Ok(patch)
 }
 
@@ -1358,14 +1480,31 @@ pub fn patch_list(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
     };
-    let mut patches = Vec::new();
+    let mut records = Vec::new();
+    let mut journaled = std::collections::HashSet::new();
     for entry in entries.flatten() {
-        if let Ok(patch) =
-            serde_json::from_slice::<Patch>(&fs::read(entry.path()).unwrap_or_default())
-        {
-            patches.push(patch.summary());
+        let path = entry.path();
+        if let Some(id) = patch_journal_id(&path) {
+            journaled.insert(id.to_owned());
+            continue;
+        }
+        if !numeric_patch_record(&path) {
+            continue;
+        }
+        if let Ok(file) = fs::File::open(&path) {
+            if let Ok(record) = serde_json::from_reader::<_, PatchListRecord>(BufReader::new(file))
+            {
+                records.push(record);
+            }
         }
     }
+    let mut patches = records
+        .into_iter()
+        .map(|record| {
+            let has_journal = journaled.contains(&record.id);
+            record.summary(has_journal)
+        })
+        .collect::<Vec<_>>();
     patches.sort_by(|left, right| {
         right
             .created_at
@@ -1528,7 +1667,7 @@ fn patch_discard_with_writer(
     patch.status = PatchStatus::Discarded;
     patch.rev += 1;
     atomic_json(&path, &patch)?;
-    let summary = patch.summary();
+    let summary = patch.summary(false);
     sink.emit(ChangeEvent::PatchUpdated(summary.clone()));
 
     if let Some(journal) = &journal {
@@ -1754,7 +1893,14 @@ pub(crate) fn recover_running_patches(root: &Path, sink: &dyn EventSink) {
                 );
                 continue;
             }
-            sink.emit(ChangeEvent::PatchUpdated(patch.summary()));
+            match patch_summary_for_path(&patch, &entry.path()) {
+                Ok(summary) => sink.emit(ChangeEvent::PatchUpdated(summary)),
+                Err(error) => tauri_plugin_log::log::error!(
+                    "Could not inspect journal for recovered patch {}: {}",
+                    patch.id,
+                    error.message
+                ),
+            }
         }
     }
 }
@@ -2574,7 +2720,7 @@ pub fn patch_apply(
     }
     fs::remove_file(journal_path)
         .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
-    let summary = patch.summary();
+    let summary = patch.summary(false);
     sink.emit(ChangeEvent::PatchUpdated(summary.clone()));
     Ok(summary)
 }
@@ -2809,6 +2955,10 @@ mod tests {
             create_running_patch_at(project.as_ref(), "patch-limit", &task, index, input, &sink)
                 .unwrap();
         }
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchCreated(summary) if !summary.journaled
+        )));
 
         let error = create_running_patch_at(
             project.as_ref(),
@@ -3267,6 +3417,13 @@ mod tests {
         let running = patch_list(project.as_ref(), "run-recovery").unwrap();
         assert_eq!(running.len(), 1);
         assert_eq!(running[0].status, PatchStatus::Running);
+        assert!(!running[0].journaled);
+        fs::write(
+            patch_journal_path(project.as_ref(), "run-recovery", &running[0].id),
+            "{}",
+        )
+        .unwrap();
+        assert!(patch_list(project.as_ref(), "run-recovery").unwrap()[0].journaled);
         fs::write(
             patch_directory(project.as_ref(), "run-recovery").join("2.thinking.jsonl"),
             "{\"at\":1,\"subtaskId\":null,\"text\":\"sidecar\"}\n",
@@ -3282,6 +3439,7 @@ mod tests {
         assert_eq!(patch_records(&project, "run-recovery").unwrap().len(), 1);
         assert_eq!(patch_list(&project, "run-recovery").unwrap().len(), 1);
         assert_eq!(recovered.status, PatchStatus::Failed);
+        assert!(patch_list(&project, "run-recovery").unwrap()[0].journaled);
         assert_eq!(
             recovered
                 .result
@@ -3301,7 +3459,9 @@ mod tests {
         assert!(sink.events().iter().any(|event| matches!(
             event,
             ChangeEvent::PatchUpdated(summary)
-                if summary.id == recovered.id && summary.rev == recovered.rev
+                if summary.id == recovered.id
+                    && summary.rev == recovered.rev
+                    && summary.journaled
         )));
     }
 
@@ -3324,9 +3484,20 @@ mod tests {
             &sink,
         )
         .unwrap();
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == keep.id
+                    && summary.status == PatchStatus::Pending
+                    && summary.journaled
+        )));
+        assert!(patch_list(project.as_ref(), "run-failed-keep").unwrap()[0].journaled);
         mark_patch_failed(project.as_ref(), "run-failed-keep", &keep.id);
+        assert!(patch_list(project.as_ref(), "run-failed-keep").unwrap()[0].journaled);
         let kept = patch_apply(project.as_ref(), "run-failed-keep", &keep.id, &sink).unwrap();
         assert_eq!(kept.status, PatchStatus::Applied);
+        assert!(!kept.journaled);
+        assert!(!patch_list(project.as_ref(), "run-failed-keep").unwrap()[0].journaled);
         assert_eq!(kept.rev, 5);
         assert!(sink.events().iter().any(|event| matches!(
             event,
@@ -3334,6 +3505,7 @@ mod tests {
                 if summary.id == kept.id
                     && summary.rev == kept.rev
                     && summary.status == PatchStatus::Applied
+                    && !summary.journaled
         )));
         assert_eq!(
             patch_get(project.as_ref(), "run-failed-keep", &keep.id)
@@ -3358,6 +3530,14 @@ mod tests {
             &sink,
         )
         .unwrap();
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            ChangeEvent::PatchUpdated(summary)
+                if summary.id == discard.id
+                    && summary.status == PatchStatus::Pending
+                    && summary.journaled
+        )));
+        assert!(patch_list(project.as_ref(), "run-failed-discard").unwrap()[0].journaled);
         mark_patch_failed(project.as_ref(), "run-failed-discard", &discard.id);
         let discarded = patch_discard(
             project.as_ref(),
@@ -3368,6 +3548,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(discarded.status, PatchStatus::Discarded);
+        assert!(!discarded.journaled);
+        assert!(!patch_list(project.as_ref(), "run-failed-discard").unwrap()[0].journaled);
         assert_eq!(discarded.rev, 5);
         assert!(sink.events().iter().any(|event| matches!(
             event,
@@ -3375,6 +3557,7 @@ mod tests {
                 if summary.id == discarded.id
                     && summary.rev == discarded.rev
                     && summary.status == PatchStatus::Discarded
+                    && !summary.journaled
         )));
         assert!(!dir.path().join("discard.txt").exists());
         assert_eq!(
@@ -3391,6 +3574,7 @@ mod tests {
         let missing_dir = patch_directory(project.as_ref(), "run-failed-empty");
         fs::create_dir_all(&missing_dir).unwrap();
         atomic_json(&missing_dir.join("1.json"), &missing).unwrap();
+        assert!(!patch_list(project.as_ref(), "run-failed-empty").unwrap()[0].journaled);
         assert_eq!(
             patch_apply(project.as_ref(), "run-failed-empty", &missing.id, &sink)
                 .unwrap_err()
@@ -3708,7 +3892,7 @@ mod tests {
                 "runId": "run",
                 "taskId": "task",
                 "subtaskId": "legacy-subtask",
-                "status": "pending",
+                "status": "written",
                 "createdAt": 1
             }))
             .unwrap(),
@@ -3718,6 +3902,10 @@ mod tests {
         let patch = patch_get(project.as_ref(), "run", "patch").unwrap();
         assert!(patch.steps.is_empty());
         assert_eq!(patch.id, "patch");
+        assert_eq!(
+            patch_list(project.as_ref(), "run").unwrap()[0],
+            patch.summary(false)
+        );
         assert!(serde_json::to_value(&patch)
             .unwrap()
             .get("subtaskId")
@@ -3759,6 +3947,10 @@ mod tests {
                 let loaded = patch_get(project.as_ref(), &run_id, &id).unwrap();
                 assert_eq!(loaded.id, id);
                 assert_eq!(loaded.status, PatchStatus::Running);
+                assert_eq!(
+                    summaries.iter().find(|summary| summary.id == id).unwrap(),
+                    &loaded.summary(false)
+                );
             }
         }
     }
@@ -3782,6 +3974,10 @@ mod tests {
         assert_eq!(loaded.title, "");
         assert!(loaded.files.is_empty());
         assert!(loaded.steps.is_empty());
+        assert_eq!(
+            patch_list(project.as_ref(), run_id).unwrap()[0],
+            loaded.summary(false)
+        );
         assert_eq!(fs::read(path).unwrap(), legacy);
     }
 
@@ -3816,6 +4012,62 @@ mod tests {
         let saved = serde_json::to_value(loaded).unwrap();
         assert!(saved.get("thinking").is_none());
         assert!(saved["steps"][0].get("thinking").is_none());
+        let loaded: Patch =
+            serde_json::from_slice(&fs::read(patch_directory.join("1.json")).unwrap()).unwrap();
+        assert_eq!(
+            patch_list(project.as_ref(), "run-legacy-thinking").unwrap()[0],
+            loaded.summary(false)
+        );
+    }
+
+    #[test]
+    fn patch_list_skips_large_text_and_matches_full_record_summaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(directory.path());
+        let run_id = "patch-list-large";
+        let patch_directory = patch_directory(project.as_ref(), run_id);
+        fs::create_dir_all(&patch_directory).unwrap();
+
+        let mut patch = bare_patch(run_id, "large-patch", &task_id, "large");
+        patch.status = PatchStatus::Pending;
+        let large_text = "x".repeat(4 * 1024 * 1024);
+        patch.files.push(PatchFile {
+            path: "large.txt".into(),
+            op: PatchOp::Create,
+            base_sha256: None,
+            before: None,
+            after: large_text,
+        });
+        atomic_json(&patch_directory.join("1.json"), &patch).unwrap();
+        fs::write(
+            patch_journal_path(project.as_ref(), run_id, &patch.id),
+            "{}",
+        )
+        .unwrap();
+
+        let summaries = patch_list(project.as_ref(), run_id).unwrap();
+        assert_eq!(summaries, [patch.summary(true)]);
+        assert_eq!(
+            summaries[0],
+            patch_get(project.as_ref(), run_id, &patch.id)
+                .unwrap()
+                .summary(true)
+        );
+    }
+
+    #[test]
+    fn older_patch_summaries_default_journaled_to_false() {
+        let summary: PatchSummary = serde_json::from_value(serde_json::json!({
+            "id": "patch",
+            "runId": "run",
+            "taskId": "task",
+            "rev": 1,
+            "title": "",
+            "status": "pending",
+            "createdAt": 1
+        }))
+        .unwrap();
+        assert!(!summary.journaled);
     }
 
     #[test]
