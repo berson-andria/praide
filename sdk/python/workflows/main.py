@@ -6,6 +6,7 @@
 # description: Explore project files and propose minimal task changes for review.
 
 import context
+import history as conversation_history
 import parse
 import prompts
 from praide import PraideError, models, notes, patch, run, tasks
@@ -63,7 +64,7 @@ def _unit_text(task, unit):
     )
 
 
-def _seed_paths(task, unit, task_notes):
+def _seed_paths(task, unit, task_notes, extra_paths=()):
     paths = []
     for anchor in task.get("anchors") or []:
         if isinstance(anchor, dict) and isinstance(anchor.get("path"), str):
@@ -80,6 +81,7 @@ def _seed_paths(task, unit, task_notes):
                 paths.append(anchor["path"])
     texts = [_unit_text(task, unit), *note_text]
     paths.extend(context.paths_in_text(text) for text in texts)
+    paths.append(list(extra_paths))
     flattened = []
     for item in paths:
         if isinstance(item, list):
@@ -89,7 +91,70 @@ def _seed_paths(task, unit, task_notes):
     return context.unique_paths(flattened), note_text
 
 
-def _explore(extra_model, model_id, max_tokens, task, unit, notes_text, seeds, listing):
+def _fit_records(records, paths, budget_chars):
+    fitted = {}
+    remaining = max(0, budget_chars)
+    candidates = []
+    for path in context.unique_paths(paths):
+        record = records.get(path)
+        if record is None:
+            record = next(
+                (
+                    value
+                    for value in records.values()
+                    if context.path_key(value["path"]) == context.path_key(path)
+                ),
+                None,
+            )
+        if record is not None:
+            candidates.append(record)
+    for index, record in enumerate(candidates):
+        if remaining <= 0:
+            break
+        allowance = max(1, remaining // (len(candidates) - index))
+        text = record["text"][:allowance]
+        fitted[record["path"]] = {
+            **record,
+            "text": text,
+            "truncated": bool(record.get("truncated")) or len(text) < len(record["text"]),
+        }
+        remaining = max(0, remaining - len(text))
+    return fitted
+
+
+def _repair_records(collector, records, paths, budget_chars):
+    unique = [
+        path
+        for path in context.unique_paths(paths)
+        if context.is_safe_project_path(path)
+    ]
+    for index, path in enumerate(unique):
+        key = context.path_key(path)
+        record = collector.records.get(key)
+        if record is None and key not in collector.attempted and budget_chars > 0:
+            allowance = max(1, budget_chars // max(1, len(unique) - index))
+            record = collector.read(path, allowance)
+        if record is not None:
+            records[record["path"]] = record
+    return _fit_records(records, unique, budget_chars)
+
+
+def _explore(
+    extra_model,
+    model_id,
+    max_tokens,
+    task,
+    unit,
+    notes_text,
+    seeds,
+    listing,
+    history="",
+    feedback=None,
+    attachments=(),
+    attachment_notes=(),
+    resumed_steps="",
+    task_changed=False,
+):
     repair_error = None
     for attempt in range(3):
         messages = prompts.explore_messages(
@@ -99,6 +164,12 @@ def _explore(extra_model, model_id, max_tokens, task, unit, notes_text, seeds, l
             [record["path"] for record in seeds.values()],
             listing,
             repair_error=repair_error,
+            history=history,
+            feedback=feedback,
+            attachments=attachments,
+            attachment_notes=attachment_notes,
+            resumed_steps=resumed_steps,
+            task_changed=task_changed,
         )
         response = extra_model.complete(
             messages, model=model_id, max_tokens=max_tokens, json=False
@@ -112,8 +183,9 @@ def _explore(extra_model, model_id, max_tokens, task, unit, notes_text, seeds, l
                 for path in value["files"][:6]
                 if isinstance(path, str) and context.is_safe_project_path(path)
             )[:6]
-        except ValueError as error:
+        except (TypeError, ValueError) as error:
             repair_error = f"Invalid explore response: {error}"
+            conversation_history._thinking("Validation repair: " + repair_error)
             if attempt == 2:
                 raise UnitFailure(repair_error) from error
     raise UnitFailure(repair_error or "Could not read explore response")
@@ -169,52 +241,214 @@ def _action(value, has_subtasks):
     return value
 
 
-def _repair_files(collector, paths, file_budget):
-    return collector.read_paths(context.unique_paths(paths), file_budget, refresh=True)[
-        "files"
-    ]
-
-
 def _process_unit(
-    model, model_id, task, unit, task_notes, has_subtasks, budget
+    model,
+    model_id,
+    task,
+    unit,
+    task_notes,
+    has_subtasks,
+    budget,
+    collector,
+    history_state,
+    feedback,
+    attachment_records,
+    attachment_notes,
+    attachment_paths,
+    prior_paths,
+    task_changed,
+    resumed_steps,
 ):
-    seed_paths, notes_text = _seed_paths(task, unit, task_notes)
-    collector = context.FileCollector()
-    seed_result = collector.read_paths(seed_paths, budget["file_chars"] // 2)
-    listing = context.project_listing()
-    extra_paths = _explore(
-        model,
-        model_id,
-        min(256, budget["max_tokens"]),
-        task,
-        unit,
-        notes_text,
-        seed_result["files"],
-        listing,
+    feedback_cost = (
+        len("Feedback (the user's instruction, verbatim):\n") + len(feedback)
+        if feedback is not None
+        else 0
     )
+    initial_history_limit = min(
+        context.HISTORY_CHARS,
+        max(0, budget["file_chars"] - feedback_cost),
+    )
+    history_text = conversation_history._history_text(
+        history_state["summary"], history_state["patches"], initial_history_limit
+    )
+    seeds, notes_text = _seed_paths(
+        task, unit, task_notes, [*attachment_paths, *prior_paths]
+    )
+    attachment_budget = max(
+        0,
+        budget["file_chars"]
+        - feedback_cost
+        - (len("Earlier conversation:\n") + len(history_text) if history_text else 0)
+        - conversation_history._attachment_overhead(attachment_records, attachment_notes),
+    )
+    attachments, visible_attachment_notes = conversation_history._limited_attachments(
+        attachment_records,
+        attachment_notes,
+        context.ATTACHMENT_CHARS_EACH,
+        context.ATTACHMENT_CHARS_TOTAL,
+        content_budget=attachment_budget,
+    )
+    available_file_chars = conversation_history._available_file_chars(
+        budget["file_chars"], history_text, feedback, attachments, visible_attachment_notes
+    )
+    attachment_keys = {context.path_key(path) for path in attachment_paths}
+    seed_paths = [path for path in seeds if context.path_key(path) not in attachment_keys]
+    seed_result = collector.read_paths(seed_paths, available_file_chars // 2)
+    exploration_seeds = dict(seed_result["files"])
+    for path in attachment_paths:
+        if context.is_safe_project_path(path):
+            exploration_seeds.setdefault(path, {"path": path})
+    listing = context.project_listing()
+    context_retried = False
+    try:
+        extra_paths = _explore(
+            model,
+            model_id,
+            min(256, budget["max_tokens"]),
+            task,
+            unit,
+            notes_text,
+            exploration_seeds,
+            listing,
+            history=history_text,
+            feedback=feedback,
+            attachments=attachments,
+            attachment_notes=visible_attachment_notes,
+            resumed_steps=resumed_steps,
+            task_changed=task_changed,
+        )
+    except PraideError as error:
+        if error.code != "ContextTooLarge":
+            raise
+        context_retried = True
+        reduced_input_budget = budget["file_chars"] // 2
+        history_limit = min(
+            context.HISTORY_CHARS // 2,
+            max(0, reduced_input_budget - feedback_cost),
+        )
+        history_text = conversation_history._history_text(
+            history_state["summary"],
+            history_state["patches"],
+            history_limit,
+        )
+        attachment_budget = max(
+            0,
+            reduced_input_budget
+            - feedback_cost
+            - (len("Earlier conversation:\n") + len(history_text) if history_text else 0)
+            - conversation_history._attachment_overhead(attachment_records, attachment_notes),
+        )
+        attachments, visible_attachment_notes = conversation_history._limited_attachments(
+            attachment_records,
+            attachment_notes,
+            context.ATTACHMENT_CHARS_EACH // 2,
+            context.ATTACHMENT_CHARS_TOTAL // 2,
+            content_budget=attachment_budget,
+        )
+        available_file_chars = conversation_history._available_file_chars(
+            reduced_input_budget,
+            history_text,
+            feedback,
+            attachments,
+            visible_attachment_notes,
+        )
+        extra_paths = _explore(
+            model,
+            model_id,
+            min(256, budget["max_tokens"]),
+            task,
+            unit,
+            notes_text,
+            exploration_seeds,
+            listing,
+            history=history_text,
+            feedback=feedback,
+            attachments=attachments,
+            attachment_notes=visible_attachment_notes,
+            resumed_steps=resumed_steps,
+            task_changed=task_changed,
+        )
     already_read = {context.path_key(path) for path in seed_paths}
     extra_paths = [
-        path for path in extra_paths if context.path_key(path) not in already_read
+        path
+        for path in extra_paths
+        if context.path_key(path) not in already_read
+        and context.path_key(path) not in attachment_keys
     ]
-    extra_budget = max(0, budget["file_chars"] - seed_result["used"])
+    extra_budget = max(0, available_file_chars - seed_result["used"])
     extra_result = collector.read_paths(extra_paths, extra_budget)
     all_paths = context.unique_paths([*seed_result["paths"], *extra_result["paths"]])
     file_records = dict(seed_result["files"])
     file_records.update(extra_result["files"])
+    selected_paths = context.unique_paths(
+        [
+            *all_paths,
+            *[
+                record["path"]
+                for record in attachment_records
+                if context.is_safe_project_path(record["path"])
+            ],
+        ]
+    )
+    conversation_history._thinking(
+        "Selected files: " + (", ".join(selected_paths) or "(none)")
+    )
 
     repair_error = None
     repair_file_paths = []
-    context_retried = False
     action = None
     for repair_number in range(3):
+        reduced_input_budget = budget["file_chars"] // (
+            2 if context_retried else 1
+        )
+        context_limit = context.HISTORY_CHARS // (2 if context_retried else 1)
+        history_limit = min(
+            context_limit,
+            max(0, reduced_input_budget - feedback_cost),
+        )
+        history_text = conversation_history._history_text(
+            history_state["summary"],
+            history_state["patches"],
+            history_limit,
+        )
+        attachment_budget = max(
+            0,
+            reduced_input_budget
+            - feedback_cost
+            - (len("Earlier conversation:\n") + len(history_text) if history_text else 0)
+            - conversation_history._attachment_overhead(attachment_records, attachment_notes),
+        )
+        attachments, visible_attachment_notes = conversation_history._limited_attachments(
+            attachment_records,
+            attachment_notes,
+            context.ATTACHMENT_CHARS_EACH // (2 if context_retried else 1),
+            context.ATTACHMENT_CHARS_TOTAL // (2 if context_retried else 1),
+            content_budget=attachment_budget,
+        )
+        available_file_chars = conversation_history._available_file_chars(
+            reduced_input_budget,
+            history_text,
+            feedback,
+            attachments,
+            visible_attachment_notes,
+        )
         if repair_error and repair_file_paths:
-            prompt_files = _repair_files(
+            prompt_files = _repair_records(
                 collector,
+                file_records,
                 repair_file_paths,
-                budget["file_chars"] // (2 if context_retried else 1),
+                available_file_chars,
+            )
+            conversation_history._thinking(
+                "Selected files: "
+                + ", ".join(
+                    path
+                    for path in context.unique_paths(repair_file_paths)
+                    if context.is_safe_project_path(path)
+                )
             )
         else:
-            prompt_files = file_records
+            prompt_files = _fit_records(file_records, all_paths, available_file_chars)
         messages = prompts.edit_messages(
             task,
             unit,
@@ -222,6 +456,12 @@ def _process_unit(
             prompt_files,
             repair_error=repair_error,
             has_subtasks=has_subtasks,
+            history=history_text,
+            feedback=feedback,
+            attachments=attachments,
+            attachment_notes=visible_attachment_notes,
+            task_changed=task_changed,
+            resumed_steps=resumed_steps,
         )
         try:
             response = model.complete(
@@ -233,9 +473,6 @@ def _process_unit(
         except PraideError as error:
             if error.code == "ContextTooLarge" and not context_retried:
                 context_retried = True
-                reduced_budget = budget["file_chars"] // 2
-                reduced = collector.read_paths(all_paths, reduced_budget, refresh=True)
-                file_records = reduced["files"]
                 repair_error = None
                 repair_file_paths = []
                 repair_number -= 1
@@ -247,11 +484,18 @@ def _process_unit(
             action = _action(parsed, has_subtasks)
         except (ValueError, UnitFailure) as error:
             repair_error = f"Invalid model response: {error}"
+            conversation_history._thinking("Validation repair: " + repair_error)
             repair_file_paths = list(all_paths)
             if repair_number == 2:
                 raise UnitFailure(repair_error) from error
             continue
 
+        if isinstance(action.get("plan"), str):
+            plan = conversation_history._safe_text(action["plan"])
+            file_texts = [record["text"] for record in file_records.values()]
+            file_texts.extend(record["text"] for record in attachments)
+            if plan and not any(plan in text for text in file_texts):
+                conversation_history._thinking("Plan: " + plan)
         if action["action"] == "cannot":
             raise UnitFailure(action["reason"])
         if action["action"] == "split":
@@ -274,6 +518,7 @@ def _process_unit(
             if error.code != "Validation":
                 raise
             repair_error = f"patch.propose Validation: {error.message}"
+            conversation_history._thinking("Validation repair: " + repair_error)
             repair_file_paths = [
                 edit["path"]
                 for edit in action["edits"]
@@ -288,6 +533,17 @@ def _process_unit(
 def main():
     try:
         run_context = run.context()
+        patch_info = run_context.get("patch") or {}
+        patch_input = patch_info.get("input") or {}
+        patch_index = patch_info.get("index", 1)
+        input_kind = patch_input.get("kind", "task")
+        feedback = patch_input.get("text") if input_kind == "feedback" else None
+        feedback = feedback if isinstance(feedback, str) else None
+        attachment_paths = [
+            item["path"]
+            for item in patch_input.get("attachments", [])
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        ]
         model_info = _default_model(models.list())
         if model_info is None:
             run.finish(
@@ -298,6 +554,21 @@ def main():
 
         task = tasks.get(run_context["taskId"])
         task_notes = notes.for_task(task["id"])
+        history_state = conversation_history._history_for_patch(run_context)
+        prior_paths = conversation_history._recent_patch_paths(
+            patch_index,
+            input_kind,
+            history_state["patches"],
+            task,
+            task_notes,
+            attachment_paths,
+        )
+        collector = context.FileCollector()
+        attachment_records, attachment_notes = conversation_history._read_attachments(
+            collector, attachment_paths
+        )
+        task_changed = input_kind == "task" and patch_index > 1
+        resumed_steps = conversation_history._resumed_steps_text(run_context, task)
         subtasks = task.get("subTasks") or []
         has_subtasks = bool(subtasks)
         if has_subtasks:
@@ -321,11 +592,13 @@ def main():
         budget = context.budget_for_context(model_info.get("contextLimit"))
         patch_count = 0
         processed_steps = 0
+        response_summaries = []
         for unit in units:
             _log(f"Working on: {unit['title'][:180]}")
             try:
                 if unit["id"] is not None:
                     with run.step(unit["id"]) as step:
+                        conversation_history._thinking("Starting step: " + unit["title"])
                         result = _process_unit(
                             models,
                             model_info["id"],
@@ -334,11 +607,24 @@ def main():
                             task_notes,
                             has_subtasks,
                             budget,
+                            collector,
+                            history_state,
+                            feedback,
+                            attachment_records,
+                            attachment_notes,
+                            attachment_paths,
+                            prior_paths,
+                            task_changed,
+                            resumed_steps,
                         )
                         if result["split"]:
+                            conversation_history._thinking("Preparing final reply")
                             run.finish("needs_review", summary=result["summary"])
                             return
                         step.summary = result["summary"][:2000]
+                        response_summaries.append(
+                            f"{unit['title']}: {result['summary']}"
+                        )
                     processed_steps += 1
                 else:
                     result = _process_unit(
@@ -349,10 +635,21 @@ def main():
                         task_notes,
                         has_subtasks,
                         budget,
+                        collector,
+                        history_state,
+                        feedback,
+                        attachment_records,
+                        attachment_notes,
+                        attachment_paths,
+                        prior_paths,
+                        task_changed,
+                        resumed_steps,
                     )
                     if result["split"]:
+                        conversation_history._thinking("Preparing final reply")
                         run.finish("needs_review", summary=result["summary"])
                         return
+                    response_summaries.append(result["summary"])
                 patch_count += 1
             except Exception as error:
                 # Stop here so a retry resumes from this failed step.
@@ -365,9 +662,18 @@ def main():
                 run.finish("failed", reason=reason[:500])
                 return
 
+        if response_summaries:
+            response = "; ".join(response_summaries)
+        elif has_subtasks:
+            response = "No pending steps; finished step changes are already in the workspace."
+        else:
+            response = f"{patch_count} patches proposed."
+        if input_kind == "feedback":
+            response = "Feedback addressed: " + response
+        conversation_history._thinking("Preparing final reply")
         run.finish(
             "needs_review",
-            summary=f"{patch_count} patches proposed for {processed_steps} steps",
+            summary=response[:2000],
         )
     except PraideError as error:
         run.finish("failed", reason=_failure_reason(error)[:500])

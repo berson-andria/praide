@@ -50,6 +50,8 @@ class PatchInfo(TypedDict):
     index: int
     input: PatchInput
     resumed: bool
+    files: list[dict[str, str]]
+    steps: list[StepView]
 
 
 class RunContext(TypedDict):

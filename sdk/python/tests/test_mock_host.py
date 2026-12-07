@@ -25,7 +25,14 @@ class MockHostTests(unittest.TestCase):
 
     def test_sdk_runs_example_scripts(self):
         # hello and propose_split do not call a model; steps has a step-free fixture.
-        for name in ("hello.py", "edit_file.py", "propose.py", "propose_split.py", "steps.py"):
+        for name in (
+            "hello.py",
+            "edit_file.py",
+            "propose.py",
+            "propose_split.py",
+            "steps.py",
+            "conversation.py",
+        ):
             with self.subTest(name=name):
                 f=dict(self.fixture); f["task"]={**self.fixture["task"],"subTasks":[]}
                 result=MockHost(f).run(ROOT/"examples"/name)
@@ -66,11 +73,25 @@ class MockHostTests(unittest.TestCase):
 
     def test_step_flow_and_resume(self):
         h=MockHost(self.fixture);h.hello=True
+        fresh= h._dispatch("run.context",{})
+        self.assertEqual(fresh["patch"]["files"],[])
+        self.assertEqual(fresh["patch"]["steps"],[])
         call=lambda m,p:h._dispatch(m,p)
         call("step.start",{"subtaskId":"s1"}); call("step.finish",{"subtaskId":"s1","outcome":"failed"})
         ctx=call("run.context",{});self.assertEqual(ctx["resume"]["pending"][0]["status"],"failed")
         call("step.start",{"subtaskId":"s1"});call("step.finish",{"subtaskId":"s1","outcome":"needs_review"})
         self.assertEqual(call("run.context",{})["resume"]["done"],1)
+        h.fixture["patch"]={
+            "files":[{"path":"src/a.py","op":"modify"}],
+            "steps":[{
+                "subtaskId":"s1",
+                "result":{"outcome":"needs_review"},
+                "files":[{"path":"src/a.py","op":"modify"}],
+            }],
+        }
+        resumed=call("run.context",{})
+        self.assertEqual(resumed["patch"]["files"],h.fixture["patch"]["files"])
+        self.assertEqual(resumed["patch"]["steps"],h.fixture["patch"]["steps"])
 
     def test_files_and_patch_stay_in_memory(self):
         (self.root/".env").write_text("secret"); h=MockHost(self.fixture);h.hello=True

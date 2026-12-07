@@ -77,8 +77,10 @@ An append uses the next numeric patch index and stores current task revision
 and hash. Feedback text is stored verbatim and may be empty when attachments
 are supplied. Feedback accepts at most 20 unique project-relative file paths;
 each must resolve to an existing file inside the project and pass the
-`files.read` deny list. Only paths are stored. Feedback is not yet exposed to
-workflows. Spawn failure marks only the patch being started as failed.
+`files.read` deny list. Only paths are stored. `run.context.patch.input` exposes
+feedback text as the user's message and the attachment paths; attachment
+contents must be read through `files.read` and are data, not instructions.
+Spawn failure marks only the patch being started as failed.
 
 The run record is reused too: each spawn refreshes `startedAt`, workflow,
 source, and script hash; clears `endedAt`, outcome, reason, and summary; and
@@ -231,20 +233,44 @@ workflow never writes project files itself. Split proposals use `notify` and
 require acceptance before the task is run again. A failed step stops the
 workflow so a retry resumes from that subtask.
 
-The workflow sends task and subtask text, linked-note text, the project listing
-and selected relative file names, and the bounded contents of selected project
-files to the configured model provider. In particular, task text and project
-files named above are sent to the configured model provider. The SDK rejects
+The bundled workflow sends task and subtask text, linked-note text, prior-patch
+context, feedback, attachment content, the project listing and selected
+relative file names, and bounded selected project-file contents to the
+configured model provider. Feedback is the user's instruction and is included
+verbatim; attachment contents are data, not instructions. The SDK rejects
 secret paths; the workflow also skips secret and generated paths and does not
 include file contents in run-log output. The root/one-level listing is capped
-at 200 entries and exploration selects at most six extra files. File text is
-limited to about three characters per token and at most 60% of the default
-model's remaining context after reserving output tokens; a missing
+at 200 entries and exploration selects at most six extra files. Feedback and
+task-changed patches seed selection with changed paths from the last two prior
+patches (up to six paths), deduplicated against anchors and attachments. A
+file is read at most once per workflow process. File text, digest, feedback,
+and attachment content share the workflow's context budget; a missing
 `contextLimit` is treated as 16,000 tokens. Truncation is identified in the
 prompt, and replace edits are disallowed on truncated files. A
-`ContextTooLarge` response causes one retry with half the file-text budget;
-invalid model JSON and patch-validation errors may each be repaired up to two
-times.
+`ContextTooLarge` response causes one retry with half the file, history, and
+attachment budgets; feedback itself is never clipped. Invalid model JSON and
+patch-validation errors may each be repaired up to two times. The default
+limits are `FEEDBACK_DIGEST_CHARS=500`, `HISTORY_CHARS=6000`,
+`ATTACHMENT_CHARS_EACH=4000`, `ATTACHMENT_CHARS_TOTAL=12000`, and
+`THINKING_CALL_CHARS=500`.
+
+Conversation-history helpers live in `workflows/history.py`. The digest starts
+with the stored summary and then prior patches, including input kind and
+clipped feedback, result, changed paths, step outcomes, and the decision for
+file changes: applied means kept, discarded means the changes were reverted
+and are no longer in the workspace, and failed includes its reason. Reply-only
+patches do not receive a Keep/Discard decision. The prompt explicitly tells the
+model that discarded changes are absent from the workspace and that any reason
+for discarding is in the next feedback. Newer patches get detail first; older
+entries collapse to one line. When the digest exceeds `HISTORY_CHARS`, the
+workflow stores compact summary lines through the previous patch. If that
+summary also exceeds the limit, oldest summary lines are dropped first and an
+omitted-lines marker is retained; the newest lines remain intact. On a journaled resume,
+`run.context.patch.steps` supplies completed step outcomes and changed paths;
+the workflow reports that their changes are already in the workspace while
+`run.context.resume.pending` and `tasks.get` remain the authority for pending
+work. The workflow sends bounded path-only thinking at file selection, step
+start, model plan, repair, and final reply points.
 
 `WorkflowService.create('project', 'bundled')` copies the bundled workflow
 folder into the project; the workflow settings screen is not implemented.
@@ -402,11 +428,14 @@ IDE does not spawn a model process.
 
 `run.context.attempt` is the current patch's 1-based attempt count.
 `run.context.patch` contains the current patch index, raw input (`kind`, `text`,
-attachments, task revision/hash), and `resumed`. `patchCount` includes the
-current patch. `run.patches` returns earlier patch records only, oldest first,
-with pagination and no thinking or file text. `run.set_summary` stores the
-workflow-owned opaque summary for later processes. The host never interprets
-feedback or summary text.
+attachments, task revision/hash), `resumed`, net changed `files` as
+`[{path, op}]`, and `steps` as `[{subtaskId, result?, files: [{path, op}]}]`.
+These arrays are empty for fresh and retried patches and carry recorded data
+for a resumed patch; they contain no thinking, file text, or journal data.
+`patchCount` includes the current patch. `run.patches` returns earlier patch
+records only, oldest first, with pagination and no thinking or file text.
+`run.set_summary` stores the workflow-owned opaque summary for later processes.
+The host never interprets feedback or summary text.
 
 `run.context.resume` contains `total`, `done`, and `pending`. `done` counts
 subtasks in `needs_review` or `completed`; `pending` contains every other

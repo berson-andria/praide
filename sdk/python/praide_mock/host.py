@@ -171,8 +171,10 @@ class MockHost:
                 or self.fixture.get("currentPatch")
                 or {}
             )
+            current_patch = {}
             if feedback is not None:
                 if isinstance(feedback, dict):
+                    current_patch = feedback
                     input_value = feedback.get("input") or {
                         "kind": "feedback",
                         "text": feedback.get("text", ""),
@@ -195,6 +197,7 @@ class MockHost:
                     resumed = bool(self.fixture.get("resumed", False))
                     patch_index = len(prior) + 1
             else:
+                current_patch = patch_fixture
                 input_value = patch_fixture.get("input") or {
                     "kind": "task",
                     "text": "",
@@ -221,6 +224,8 @@ class MockHost:
                     "index": patch_index,
                     "input": input_value,
                     "resumed": resumed,
+                    "files": current_patch.get("files", []),
+                    "steps": current_patch.get("steps", []),
                 },
                 "patchCount": len(prior) + 1,
                 "resume": {

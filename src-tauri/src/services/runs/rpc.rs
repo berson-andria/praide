@@ -131,18 +131,39 @@ fn run_patches(ctx: &RpcContext, params: RunPatchesParams) -> Result<Value, Valu
                 "attempt": patch.attempt,
                 "input": patch.input,
                 "result": patch.result,
-                "files": patch.files.iter().map(|file| json!({"path":file.path,"op":file.op})).collect::<Vec<_>>(),
-                "steps": patch.steps.iter().map(|step| json!({
-                    "subtaskId":step.subtask_id,
-                    "result":step.result,
-                    "files":step.files.iter().map(|file| json!({"path":file.path,"op":file.op})).collect::<Vec<_>>()
-                })).collect::<Vec<_>>(),
+                "files": patch_file_views(&patch.files),
+                "steps": patch_step_views(&patch.steps),
                 "createdAt": patch.created_at,
                 "finishedAt": patch.finished_at,
             })
         })
         .collect::<Vec<_>>();
     Ok(json!({"patches":patches,"more":more}))
+}
+
+fn patch_file_views(files: &[files::PatchFile]) -> Value {
+    json!(files
+        .iter()
+        .map(|file| json!({"path":file.path,"op":file.op}))
+        .collect::<Vec<_>>())
+}
+
+fn patch_step_views(steps: &[files::PatchStep]) -> Value {
+    json!(steps
+        .iter()
+        .map(|step| json!({
+            "subtaskId":step.subtask_id,
+            "result":step.result,
+            "files":step_file_views(&step.files)
+        }))
+        .collect::<Vec<_>>())
+}
+
+fn step_file_views(files: &[files::PatchStepFile]) -> Value {
+    json!(files
+        .iter()
+        .map(|file| json!({"path":file.path,"op":file.op}))
+        .collect::<Vec<_>>())
 }
 
 fn run_set_summary(ctx: &RpcContext, params: RunSetSummaryParams) -> Result<Value, Value> {
@@ -418,6 +439,8 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
                     "index":patch_index,
                     "input":input,
                     "resumed":resumed,
+                    "files":patch_file_views(&patch.files),
+                    "steps":patch_step_views(&patch.steps),
                 },
                 "patchCount":patches.len(),
                 "resume":{"total":subtasks.len(),"done":done,"pending":pending}
@@ -1617,6 +1640,8 @@ mod tests {
         assert_eq!(first_context["patch"]["index"], 1);
         assert_eq!(first_context["patch"]["input"]["kind"], "task");
         assert_eq!(first_context["patch"]["resumed"], false);
+        assert_eq!(first_context["patch"]["files"], json!([]));
+        assert_eq!(first_context["patch"]["steps"], json!([]));
         assert!(first_context.get("previous").is_none());
 
         ctx.run_id = "retry-run".into();
@@ -1653,9 +1678,31 @@ mod tests {
             .join(&ctx.run_id)
             .join("patches/1.json");
         std::fs::write(retry_path, serde_json::to_vec(&retry_patch).unwrap()).unwrap();
+        let retried_context =
+            dispatch(&ctx, request(2, "run.context", json!({})))["result"].clone();
         assert_eq!(
-            dispatch(&ctx, request(2, "run.context", json!({})))["result"]["attempt"],
-            2
+            retried_context,
+            json!({
+                "runId":"retry-run",
+                "taskId":"task-id",
+                "workflow":"hello",
+                "attempt":2,
+                "patch":{
+                    "index":1,
+                    "input":{
+                        "kind":"task",
+                        "text":"",
+                        "attachments":[],
+                        "taskRev":task.rev,
+                        "taskHash":""
+                    },
+                    "resumed":false,
+                    "files":[],
+                    "steps":[]
+                },
+                "patchCount":1,
+                "resume":{"total":0,"done":0,"pending":[]}
+            })
         );
     }
 
@@ -2076,7 +2123,20 @@ mod tests {
         let patch_path = ctx.run_directory.join("patches/1.json");
         let mut patch_value: Value =
             serde_json::from_slice(&std::fs::read(&patch_path).unwrap()).unwrap();
+        let patch_input = patch_value["input"].clone();
         patch_value["attempt"] = json!(2);
+        patch_value["files"] = json!([{
+            "path":"src/finished.py",
+            "op":"modify",
+            "after":"PATCH_FILE_TEXT_MUST_NOT_APPEAR"
+        }]);
+        patch_value["steps"] = json!([{
+            "subtaskId":"finished-step",
+            "startedAt":10,
+            "finishedAt":20,
+            "result":{"outcome":"needs_review","summary":"finished summary"},
+            "files":[{"path":"src/finished.py","op":"modify"}]
+        }]);
         std::fs::write(&patch_path, serde_json::to_vec(&patch_value).unwrap()).unwrap();
         let journal = ctx
             .run_directory
@@ -2085,16 +2145,146 @@ mod tests {
         std::fs::write(&journal, "{}").unwrap();
 
         let with_journal = dispatch(&ctx, request(1, "run.context", json!({})))["result"].clone();
-        assert_eq!(with_journal["attempt"], 2);
-        assert_eq!(with_journal["patch"]["resumed"], true);
-        assert!(with_journal.get("previous").is_none());
+        assert_eq!(
+            with_journal,
+            json!({
+                "runId":"run-id",
+                "taskId":"task-id",
+                "workflow":"hello",
+                "attempt":2,
+                "patch":{
+                    "index":1,
+                    "input":patch_input,
+                    "resumed":true,
+                    "files":[{"path":"src/finished.py","op":"modify"}],
+                    "steps":[{
+                        "subtaskId":"finished-step",
+                        "result":{"outcome":"needs_review","summary":"finished summary"},
+                        "files":[{"path":"src/finished.py","op":"modify"}]
+                    }]
+                },
+                "patchCount":1,
+                "resume":{"total":0,"done":0,"pending":[]}
+            })
+        );
+        assert!(!with_journal
+            .to_string()
+            .contains("PATCH_FILE_TEXT_MUST_NOT_APPEAR"));
+        assert!(!with_journal.to_string().contains("thinking"));
 
         std::fs::remove_file(journal).unwrap();
         let without_journal =
             dispatch(&ctx, request(2, "run.context", json!({})))["result"].clone();
         assert_eq!(without_journal["attempt"], 2);
         assert_eq!(without_journal["patch"]["resumed"], false);
+        assert_eq!(
+            without_journal["patch"]["files"][0]["path"],
+            "src/finished.py"
+        );
+        assert_eq!(
+            without_journal["patch"]["steps"][0]["subtaskId"],
+            "finished-step"
+        );
         assert!(without_journal.get("previous").is_none());
+    }
+
+    #[test]
+    fn run_context_reports_recovered_failed_step_on_journaled_resume() {
+        let (_directory, ctx) = context();
+        let mut task = TaskItem::new("recovered task");
+        task.id = ctx.task_id.clone();
+        task.status = crate::types::task::TaskStatus::Running;
+        let mut subtask = SubTask::new("Interrupted step");
+        subtask.status = crate::types::task::TaskStatus::Running;
+        task.sub_tasks = Some(vec![subtask]);
+        let task = ctx.project.tasks.create(task).unwrap();
+        let subtask_id = task.sub_tasks.as_ref().unwrap()[0].id.clone();
+
+        files::start_patch_step(
+            &ctx.project,
+            &ctx.run_id,
+            &subtask_id,
+            10,
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        let (_, patch) = files::patch_records(&ctx.project, &ctx.run_id)
+            .unwrap()
+            .remove(0);
+        let journal = ctx
+            .run_directory
+            .join("patches")
+            .join(format!("{}.journal.json", patch.id));
+        std::fs::write(&journal, "{}").unwrap();
+
+        let mut run_record = ctx.record.lock().unwrap().clone();
+        run_record.steps.push(super::super::RunStep {
+            subtask_id: subtask_id.clone(),
+            started_at: 10,
+            ended_at: None,
+            outcome: None,
+            summary: None,
+            reason: None,
+        });
+        *ctx.record.lock().unwrap() = run_record.clone();
+        super::super::write_run_record(&ctx.run_directory, &run_record).unwrap();
+        super::super::recover_interrupted_runs(
+            &ctx.project.root,
+            &ctx.project.tasks,
+            ctx.sink.as_ref(),
+        );
+
+        let recovered = files::patch_get(&ctx.project, &ctx.run_id, &patch.id).unwrap();
+        assert_eq!(recovered.status, files::PatchStatus::Failed);
+        assert_eq!(
+            recovered.steps[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.reason.as_deref()),
+            Some("interrupted")
+        );
+        files::reopen_failed_patch(
+            &ctx.project,
+            &ctx.run_id,
+            &patch.id,
+            recovered.input.clone().unwrap(),
+            true,
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+
+        let input = serde_json::to_value(recovered.input.unwrap()).unwrap();
+        let resumed = dispatch(&ctx, request(1, "run.context", json!({})))["result"].clone();
+        assert_eq!(
+            resumed,
+            json!({
+                "runId":"run-id",
+                "taskId":"task-id",
+                "workflow":"hello",
+                "attempt":2,
+                "patch":{
+                    "index":1,
+                    "input":input,
+                    "resumed":true,
+                    "files":[],
+                    "steps":[{
+                        "subtaskId":subtask_id,
+                        "result":{"outcome":"failed","reason":"interrupted"},
+                        "files":[]
+                    }]
+                },
+                "patchCount":1,
+                "resume":{
+                    "total":1,
+                    "done":0,
+                    "pending":[{
+                        "id":subtask_id,
+                        "title":"Interrupted step",
+                        "status":"failed"
+                    }]
+                }
+            })
+        );
     }
 
     #[test]
@@ -2133,7 +2323,9 @@ mod tests {
                         "taskRev":task.rev,
                         "taskHash":"task-hash-1"
                     },
-                    "resumed":false
+                    "resumed":false,
+                    "files":[],
+                    "steps":[]
                 },
                 "patchCount":1,
                 "resume":{"total":0,"done":0,"pending":[]}
@@ -2237,7 +2429,9 @@ mod tests {
                         "taskRev":task.rev,
                         "taskHash":"task-hash-3"
                     },
-                    "resumed":false
+                    "resumed":false,
+                    "files":[],
+                    "steps":[]
                 },
                 "patchCount":3,
                 "resume":{"total":0,"done":0,"pending":[]}

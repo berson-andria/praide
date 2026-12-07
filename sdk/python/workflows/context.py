@@ -32,6 +32,12 @@ _GENERATED_DIRS = {
     "vendor",
 }
 
+FEEDBACK_DIGEST_CHARS = 500
+HISTORY_CHARS = 6000
+ATTACHMENT_CHARS_EACH = 4000
+ATTACHMENT_CHARS_TOTAL = 12000
+THINKING_CALL_CHARS = 500
+
 
 def path_key(path):
     return path.replace("\\", "/").casefold()
@@ -118,21 +124,28 @@ class FileCollector:
     def __init__(self):
         self.attempted = set()
         self.rejected = set()
+        self.errors = {}
+        self.records = {}
 
     def read(self, path, max_bytes):
         normalized = path.replace("\\", "/")
         key = path_key(normalized)
+        if key in self.records:
+            return self.records[key]
         if key in self.attempted or not is_safe_project_path(normalized):
             self.attempted.add(key)
             return None
         self.attempted.add(key)
         try:
-            return files.read(normalized, max_bytes=max(1, max_bytes))
-        except PraideError:
+            record = files.read(normalized, max_bytes=max(1, max_bytes))
+            self.records[key] = record
+            return record
+        except PraideError as error:
             self.rejected.add(key)
+            self.errors[key] = error.code
             return None
 
-    def read_paths(self, paths, budget_chars, refresh=False):
+    def read_paths(self, paths, budget_chars):
         unique = unique_paths(paths)
         files_by_path = {}
         used = 0
@@ -140,23 +153,14 @@ class FileCollector:
             path
             for path in unique
             if is_safe_project_path(path)
-            and (refresh or path_key(path) not in self.attempted)
             and path_key(path) not in self.rejected
         ]
-        if refresh:
-            candidates = [
-                path for path in unique if path_key(path) not in self.rejected
-            ]
         remaining = max(0, budget_chars)
         for index, path in enumerate(candidates):
             if remaining <= 0:
                 break
             allowance = max(1, remaining // (len(candidates) - index))
-            record = (
-                self.read(path, allowance)
-                if not refresh
-                else self._refresh(path, allowance)
-            )
+            record = self.read(path, allowance)
             if record is None:
                 continue
             files_by_path[record["path"]] = record
@@ -164,15 +168,6 @@ class FileCollector:
             used += actual
             remaining = max(0, remaining - actual)
         return {"files": files_by_path, "paths": list(files_by_path), "used": used}
-
-    def _refresh(self, path, max_bytes):
-        key = path_key(path)
-        self.attempted.add(key)
-        try:
-            return files.read(path, max_bytes=max(1, max_bytes))
-        except PraideError:
-            self.rejected.add(key)
-            return None
 
 
 def project_listing():
