@@ -110,10 +110,12 @@ fn run_patches(ctx: &RpcContext, params: RunPatchesParams) -> Result<Value, Valu
         .iter()
         .find(|(_, patch)| patch.status == files::PatchStatus::Running)
         .map(|(index, _)| *index)
-        .ok_or_else(|| domain_error(ServiceError::new(
-            ServiceErrorCode::InvalidTransition,
-            "Run has no current running patch",
-        )))?;
+        .ok_or_else(|| {
+            domain_error(ServiceError::new(
+                ServiceErrorCode::InvalidTransition,
+                "Run has no current running patch",
+            ))
+        })?;
     let candidates = records
         .iter()
         .filter(|(index, _)| *index > after && *index < current)
@@ -154,19 +156,25 @@ fn run_set_summary(ctx: &RpcContext, params: RunSetSummaryParams) -> Result<Valu
         .iter()
         .find(|(_, patch)| patch.status == files::PatchStatus::Running)
         .map(|(index, _)| *index)
-        .ok_or_else(|| domain_error(ServiceError::new(
-            ServiceErrorCode::InvalidTransition,
-            "Run has no current running patch",
-        )))?;
+        .ok_or_else(|| {
+            domain_error(ServiceError::new(
+                ServiceErrorCode::InvalidTransition,
+                "Run has no current running patch",
+            ))
+        })?;
     if params.up_to_patch == 0
         || params.up_to_patch >= current
-        || !records.iter().any(|(index, _)| *index == params.up_to_patch)
+        || !records
+            .iter()
+            .any(|(index, _)| *index == params.up_to_patch)
     {
         return Err(domain_error(ServiceError::validation(
             "upToPatch must name an existing patch strictly below the current patch",
         )));
     }
-    let mut record = ctx.record.lock()
+    let mut record = ctx
+        .record
+        .lock()
         .map_err(|error| invalid_params(error.to_string()))?;
     record.conversation_summary = Some(super::ConversationSummary {
         text: params.text,
@@ -1638,7 +1646,12 @@ mod tests {
         )
         .unwrap();
         retry_patch.attempt = 2;
-        let retry_path = ctx.project.root.join(".praide/runs").join(&ctx.run_id).join("patches/1.json");
+        let retry_path = ctx
+            .project
+            .root
+            .join(".praide/runs")
+            .join(&ctx.run_id)
+            .join("patches/1.json");
         std::fs::write(retry_path, serde_json::to_vec(&retry_patch).unwrap()).unwrap();
         assert_eq!(
             dispatch(&ctx, request(2, "run.context", json!({})))["result"]["attempt"],
@@ -1923,7 +1936,7 @@ mod tests {
 
     #[test]
     fn conversation_rpc_patches_summary_and_thinking() {
-        let (_directory, ctx) = context();
+        let (_directory, ctx, sink) = context_with_sink();
         let mut task = TaskItem::new("conversation task");
         task.id = ctx.task_id.clone();
         let task = ctx.project.tasks.create(task).unwrap();
@@ -1944,7 +1957,9 @@ mod tests {
             files::PatchInput {
                 kind: files::PatchInputKind::Feedback,
                 text: "feedback secret".into(),
-                attachments: vec![files::PatchAttachment { path: "src/hello.txt".into() }],
+                attachments: vec![files::PatchAttachment {
+                    path: "src/hello.txt".into(),
+                }],
                 task_rev: task.rev,
                 task_hash: "hash".into(),
             },
@@ -1963,13 +1978,14 @@ mod tests {
 
         let summary = dispatch(
             &ctx,
-            request(2, "run.set_summary", json!({"text":"summary secret","upToPatch":1})),
+            request(
+                2,
+                "run.set_summary",
+                json!({"text":"summary secret","upToPatch":1}),
+            ),
         );
         assert_eq!(summary["error"]["code"], Value::Null);
-        let context = dispatch(&ctx, request(3, "run.context", json!({})))[
-            "result"
-        ]
-            .clone();
+        let context = dispatch(&ctx, request(3, "run.context", json!({})))["result"].clone();
         assert_eq!(context["summary"]["text"], "summary secret");
         assert_eq!(context["summary"]["upToPatch"], 1);
         assert_eq!(context["patch"]["input"]["kind"], "feedback");
@@ -1983,7 +1999,9 @@ mod tests {
             ctx.sink.as_ref(),
         )
         .unwrap();
-        let before = files::patch_records(&ctx.project, &ctx.run_id).unwrap()
+        sink.take();
+        let before = files::patch_records(&ctx.project, &ctx.run_id)
+            .unwrap()
             .into_iter()
             .find(|(index, _)| *index == 2)
             .unwrap()
@@ -1994,7 +2012,8 @@ mod tests {
             request(4, "patch.thinking", json!({"text":"thinking secret"})),
         );
         assert_eq!(thinking["error"]["code"], Value::Null);
-        let after = files::patch_records(&ctx.project, &ctx.run_id).unwrap()
+        let after = files::patch_records(&ctx.project, &ctx.run_id)
+            .unwrap()
             .into_iter()
             .find(|(index, _)| *index == 2)
             .unwrap()
@@ -2002,22 +2021,468 @@ mod tests {
             .rev;
         assert_eq!(before, after);
 
-        let thinking_path = ctx.project.root.join(".praide/runs")
+        let thinking_path = ctx
+            .project
+            .root
+            .join(".praide/runs")
             .join(&ctx.run_id)
             .join("patches/2.thinking.jsonl");
-        let thinking_file = std::fs::read_to_string(thinking_path).unwrap();
+        let thinking_file = std::fs::read_to_string(&thinking_path).unwrap();
         assert!(thinking_file.contains("subtask-1"));
         assert!(!thinking_file.contains("PATCH_TEXT_THAT_MUST_NOT_EXIST"));
+        assert!(sink.take().is_empty());
+
+        files::finish_patch_step(
+            &ctx.project,
+            &ctx.run_id,
+            "subtask-1",
+            RunOutcome::NeedsReview,
+            None,
+            None,
+            now_ms(),
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        let no_open_step = dispatch(
+            &ctx,
+            request(6, "patch.thinking", json!({"text":"outside step"})),
+        );
+        assert_eq!(no_open_step["error"]["code"], Value::Null);
+        let lines = std::fs::read_to_string(thinking_path)
+            .unwrap()
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(lines[0]["subtaskId"], "subtask-1");
+        assert!(lines[1]["subtaskId"].is_null());
 
         let unknown = dispatch(
             &ctx,
-            request(5, "patch.thinking", json!({"text":"x","extra":true})),
+            request(7, "patch.thinking", json!({"text":"x","extra":true})),
         );
         assert_eq!(unknown["error"]["code"], -32602);
     }
 
     #[test]
-    fn run_context_reports_resume_and_previous_run() {
+    fn run_context_marks_only_journaled_retries_as_resumed() {
+        let (_directory, ctx) = context();
+        let mut task = TaskItem::new("retry task");
+        task.id = ctx.task_id.clone();
+        ctx.project.tasks.create(task).unwrap();
+        let (_, patch) = files::patch_records(&ctx.project, &ctx.run_id)
+            .unwrap()
+            .remove(0);
+        let patch_path = ctx.run_directory.join("patches/1.json");
+        let mut patch_value: Value =
+            serde_json::from_slice(&std::fs::read(&patch_path).unwrap()).unwrap();
+        patch_value["attempt"] = json!(2);
+        std::fs::write(&patch_path, serde_json::to_vec(&patch_value).unwrap()).unwrap();
+        let journal = ctx
+            .run_directory
+            .join("patches")
+            .join(format!("{}.journal.json", patch.id));
+        std::fs::write(&journal, "{}").unwrap();
+
+        let with_journal = dispatch(&ctx, request(1, "run.context", json!({})))["result"].clone();
+        assert_eq!(with_journal["attempt"], 2);
+        assert_eq!(with_journal["patch"]["resumed"], true);
+        assert!(with_journal.get("previous").is_none());
+
+        std::fs::remove_file(journal).unwrap();
+        let without_journal =
+            dispatch(&ctx, request(2, "run.context", json!({})))["result"].clone();
+        assert_eq!(without_journal["attempt"], 2);
+        assert_eq!(without_journal["patch"]["resumed"], false);
+        assert!(without_journal.get("previous").is_none());
+    }
+
+    #[test]
+    fn conversation_context_and_pagination_return_exact_redacted_shapes() {
+        let (_directory, ctx) = context();
+        let mut task = TaskItem::new("conversation task");
+        task.id = ctx.task_id.clone();
+        let task = ctx.project.tasks.create(task).unwrap();
+
+        let first_path = ctx.run_directory.join("patches/1.json");
+        let mut first: files::Patch =
+            serde_json::from_slice(&std::fs::read(&first_path).unwrap()).unwrap();
+        first.input = Some(files::PatchInput {
+            kind: files::PatchInputKind::Task,
+            text: String::new(),
+            attachments: Vec::new(),
+            task_rev: task.rev,
+            task_hash: "task-hash-1".into(),
+        });
+        std::fs::write(&first_path, serde_json::to_vec(&first).unwrap()).unwrap();
+
+        let first_context = dispatch(&ctx, request(1, "run.context", json!({})))["result"].clone();
+        assert_eq!(
+            first_context,
+            json!({
+                "runId":"run-id",
+                "taskId":"task-id",
+                "workflow":"hello",
+                "attempt":1,
+                "patch":{
+                    "index":1,
+                    "input":{
+                        "kind":"task",
+                        "text":"",
+                        "attachments":[],
+                        "taskRev":task.rev,
+                        "taskHash":"task-hash-1"
+                    },
+                    "resumed":false
+                },
+                "patchCount":1,
+                "resume":{"total":0,"done":0,"pending":[]}
+            })
+        );
+        assert!(first_context.get("previous").is_none());
+
+        first.status = files::PatchStatus::Applied;
+        first.created_at = 101;
+        first.finished_at = Some(102);
+        first.result = Some(files::PatchResult {
+            outcome: files::PatchResultOutcome::NeedsReview,
+            summary: Some("first summary".into()),
+            reason: None,
+        });
+        std::fs::write(&first_path, serde_json::to_vec(&first).unwrap()).unwrap();
+
+        let second = files::create_running_patch_at(
+            &ctx.project,
+            &ctx.run_id,
+            &task,
+            2,
+            files::PatchInput {
+                kind: files::PatchInputKind::Feedback,
+                text: "earlier feedback".into(),
+                attachments: vec![files::PatchAttachment {
+                    path: "src/earlier.txt".into(),
+                }],
+                task_rev: task.rev,
+                task_hash: "task-hash-2".into(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        let second_path = ctx.run_directory.join("patches/2.json");
+        let mut second = second;
+        second.status = files::PatchStatus::Pending;
+        second.created_at = 201;
+        second.finished_at = Some(202);
+        second.result = Some(files::PatchResult {
+            outcome: files::PatchResultOutcome::NeedsReview,
+            summary: Some("second summary".into()),
+            reason: None,
+        });
+        second.files.push(files::PatchFile {
+            path: "src/patch.txt".into(),
+            op: files::PatchOp::Modify,
+            base_sha256: None,
+            before: None,
+            after: "PATCH_FILE_TEXT_MUST_NOT_APPEAR".into(),
+        });
+        second.steps.push(files::PatchStep {
+            subtask_id: "step-2".into(),
+            started_at: 203,
+            finished_at: Some(204),
+            result: Some(files::PatchStepResult {
+                outcome: RunOutcome::NeedsReview,
+                summary: Some("step summary".into()),
+                reason: None,
+            }),
+            files: vec![files::PatchStepFile {
+                path: "src/step.txt".into(),
+                op: files::PatchOp::Create,
+            }],
+        });
+        std::fs::write(&second_path, serde_json::to_vec(&second).unwrap()).unwrap();
+
+        files::create_running_patch_at(
+            &ctx.project,
+            &ctx.run_id,
+            &task,
+            3,
+            files::PatchInput {
+                kind: files::PatchInputKind::Feedback,
+                text: "current feedback".into(),
+                attachments: vec![files::PatchAttachment {
+                    path: "src/current.txt".into(),
+                }],
+                task_rev: task.rev,
+                task_hash: "task-hash-3".into(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+
+        let current_context =
+            dispatch(&ctx, request(2, "run.context", json!({})))["result"].clone();
+        assert_eq!(
+            current_context,
+            json!({
+                "runId":"run-id",
+                "taskId":"task-id",
+                "workflow":"hello",
+                "attempt":1,
+                "patch":{
+                    "index":3,
+                    "input":{
+                        "kind":"feedback",
+                        "text":"current feedback",
+                        "attachments":[{"path":"src/current.txt"}],
+                        "taskRev":task.rev,
+                        "taskHash":"task-hash-3"
+                    },
+                    "resumed":false
+                },
+                "patchCount":3,
+                "resume":{"total":0,"done":0,"pending":[]}
+            })
+        );
+        assert!(current_context.get("previous").is_none());
+
+        let paged = dispatch(
+            &ctx,
+            request(3, "run.patches", json!({"after":0,"limit":2})),
+        )["result"]
+            .clone();
+        assert_eq!(
+            paged,
+            json!({
+                "patches":[
+                    {
+                        "index":1,
+                        "status":"applied",
+                        "attempt":1,
+                        "input":{
+                            "kind":"task",
+                            "text":"",
+                            "attachments":[],
+                            "taskRev":task.rev,
+                            "taskHash":"task-hash-1"
+                        },
+                        "result":{"outcome":"needs_review","summary":"first summary"},
+                        "files":[],
+                        "steps":[],
+                        "createdAt":101,
+                        "finishedAt":102
+                    },
+                    {
+                        "index":2,
+                        "status":"pending",
+                        "attempt":1,
+                        "input":{
+                            "kind":"feedback",
+                            "text":"earlier feedback",
+                            "attachments":[{"path":"src/earlier.txt"}],
+                            "taskRev":task.rev,
+                            "taskHash":"task-hash-2"
+                        },
+                        "result":{"outcome":"needs_review","summary":"second summary"},
+                        "files":[{"path":"src/patch.txt","op":"modify"}],
+                        "steps":[{
+                            "subtaskId":"step-2",
+                            "result":{"outcome":"needs_review","summary":"step summary"},
+                            "files":[{"path":"src/step.txt","op":"create"}]
+                        }],
+                        "createdAt":201,
+                        "finishedAt":202
+                    }
+                ],
+                "more":false
+            })
+        );
+        assert!(!paged
+            .to_string()
+            .contains("PATCH_FILE_TEXT_MUST_NOT_APPEAR"));
+
+        let first_page = dispatch(
+            &ctx,
+            request(4, "run.patches", json!({"after":0,"limit":1})),
+        )["result"]
+            .clone();
+        assert_eq!(first_page["patches"].as_array().unwrap().len(), 1);
+        assert_eq!(first_page["patches"][0]["index"], 1);
+        assert_eq!(first_page["more"], true);
+        let later_page = dispatch(
+            &ctx,
+            request(5, "run.patches", json!({"after":1,"limit":1})),
+        )["result"]
+            .clone();
+        assert_eq!(later_page["patches"][0]["index"], 2);
+        assert_eq!(later_page["more"], false);
+
+        let unknown = dispatch(
+            &ctx,
+            request(6, "run.patches", json!({"after":0,"limit":2,"extra":true})),
+        );
+        assert_eq!(unknown["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn conversation_summary_validates_and_survives_a_later_rpc_process() {
+        let (_directory, ctx) = context();
+        let mut task = TaskItem::new("summary task");
+        task.id = ctx.task_id.clone();
+        let task = ctx.project.tasks.create(task).unwrap();
+        files::finish_running_patch(
+            &ctx.project,
+            &ctx.run_id,
+            RunOutcome::NeedsReview,
+            None,
+            None,
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        files::create_running_patch_at(
+            &ctx.project,
+            &ctx.run_id,
+            &task,
+            2,
+            files::PatchInput {
+                kind: files::PatchInputKind::Task,
+                text: String::new(),
+                attachments: Vec::new(),
+                task_rev: task.rev,
+                task_hash: "current".into(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+
+        for (text, up_to_patch) in [
+            (
+                "x".repeat(super::super::MAX_CONVERSATION_SUMMARY_BYTES + 1),
+                1,
+            ),
+            ("at current".to_string(), 2),
+            ("missing patch".to_string(), 99),
+        ] {
+            let error = dispatch(
+                &ctx,
+                request(
+                    1,
+                    "run.set_summary",
+                    json!({"text":text,"upToPatch":up_to_patch}),
+                ),
+            )["error"]
+                .clone();
+            assert_eq!(error["data"]["code"], "Validation");
+        }
+        let unknown = dispatch(
+            &ctx,
+            request(
+                2,
+                "run.set_summary",
+                json!({"text":"valid","upToPatch":1,"extra":true}),
+            ),
+        );
+        assert_eq!(unknown["error"]["code"], -32602);
+
+        for text in ["first summary", "last summary"] {
+            let response = dispatch(
+                &ctx,
+                request(3, "run.set_summary", json!({"text":text,"upToPatch":1})),
+            );
+            assert_eq!(response["error"]["code"], Value::Null);
+        }
+
+        let persisted: super::super::RunRecord =
+            serde_json::from_slice(&std::fs::read(ctx.run_directory.join("run.json")).unwrap())
+                .unwrap();
+        let expected_updated_at = persisted.conversation_summary.as_ref().unwrap().updated_at;
+        let later_process = RpcContext {
+            record: Arc::new(Mutex::new(persisted)),
+            ..ctx
+        };
+        let later_context =
+            dispatch(&later_process, request(4, "run.context", json!({})))["result"].clone();
+        assert_eq!(
+            later_context["summary"],
+            json!({
+                "text":"last summary",
+                "upToPatch":1,
+                "updatedAt":expected_updated_at
+            })
+        );
+    }
+
+    #[test]
+    fn rpc_trace_and_run_log_exclude_feedback_summary_and_thinking_text() {
+        let (_directory, ctx) = context();
+        let mut task = TaskItem::new("private conversation task");
+        task.id = ctx.task_id.clone();
+        let task = ctx.project.tasks.create(task).unwrap();
+        let first_path = ctx.run_directory.join("patches/1.json");
+        let mut first: files::Patch =
+            serde_json::from_slice(&std::fs::read(&first_path).unwrap()).unwrap();
+        first.status = files::PatchStatus::Applied;
+        first.input = Some(files::PatchInput {
+            kind: files::PatchInputKind::Feedback,
+            text: "FEEDBACK_SECRET".into(),
+            attachments: vec![files::PatchAttachment {
+                path: "src/feedback.txt".into(),
+            }],
+            task_rev: task.rev,
+            task_hash: "feedback-hash".into(),
+        });
+        std::fs::write(&first_path, serde_json::to_vec(&first).unwrap()).unwrap();
+        files::create_running_patch_at(
+            &ctx.project,
+            &ctx.run_id,
+            &task,
+            2,
+            files::PatchInput {
+                kind: files::PatchInputKind::Task,
+                text: String::new(),
+                attachments: Vec::new(),
+                task_rev: task.rev,
+                task_hash: "current-hash".into(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        std::fs::write(
+            ctx.run_directory.join("run.log"),
+            "spawn patch 2 attempt 1\n",
+        )
+        .unwrap();
+
+        for (id, method, params) in [
+            (1, "run.context", json!({})),
+            (
+                2,
+                "run.set_summary",
+                json!({"text":"SUMMARY_SECRET","upToPatch":1}),
+            ),
+            (3, "patch.thinking", json!({"text":"THINKING_SECRET"})),
+            (4, "run.patches", json!({"after":0,"limit":1})),
+        ] {
+            let line = json!({
+                "jsonrpc":"2.0",
+                "id":id,
+                "method":method,
+                "params":params
+            })
+            .to_string();
+            let response = handle_line(&ctx, &line);
+            assert!(response.get("error").is_none(), "{response}");
+        }
+
+        let run_log = std::fs::read_to_string(ctx.run_directory.join("run.log")).unwrap();
+        let trace = std::fs::read_to_string(ctx.trace_path).unwrap();
+        for secret in ["FEEDBACK_SECRET", "SUMMARY_SECRET", "THINKING_SECRET"] {
+            assert!(!run_log.contains(secret));
+            assert!(!trace.contains(secret));
+        }
+    }
+
+    #[test]
+    fn run_context_reports_resume_without_previous_field() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("task");
         task.id = ctx.task_id.clone();

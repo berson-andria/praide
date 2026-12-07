@@ -12,7 +12,7 @@ Only the user can Keep or discard patches through Tauri commands.
 Patches are stored as
 `.praide/runs/<runId>/patches/<n>.json`, with numbering starting at 1. Each
 record uses camelCase and contains `id`, `runId`, `taskId`, `rev`,
-`attempt` (default 1), `proposedEditCount` (default 0), optional `input`, `thinking`, `result`,
+`attempt` (default 1), `proposedEditCount` (default 0), optional `input`, `result`,
 and `finishedAt`, `title`, optional `summary`, `status`, `createdAt`, optional
 `appliedAt`, `files`, and default-empty `steps`. `input` contains `kind` (`task` or `feedback`),
 `text`, `taskRev`, `taskHash`, and optional/default-empty `attachments`
@@ -24,13 +24,14 @@ paths are validated when `run_start` receives feedback: paths must be unique,
 project-relative existing files, confined to the project, and pass the
 `files.read` deny list. Only paths are stored. `result` contains
 `outcome` (`needs_review` or `failed`) and optional `summary` and `reason`.
-Each step contains `subtaskId`, `startedAt`, optional `finishedAt` and
-`thinking`, optional `result` with the same outcome, summary, and reason shape,
+Each step contains `subtaskId`, `startedAt`, optional `finishedAt`, optional
+`result` with the same outcome, summary, and reason shape,
 and `files` containing only `path` and `op`. Step text uses the same
 1,000,000-byte validation ceiling as patch text. Legacy patch records with
-`subtaskId` still load; it is ignored and is not written back.
-The new text fields are capped at 1,000,000 UTF-8 bytes for `thinking` and
-`result.summary`; exceeding the cap returns `Validation` without truncation.
+`subtaskId` still load; it is ignored and is not written back. Legacy patch and
+step `thinking` properties are ignored when loading and are never serialized.
+`result.summary` is capped at 1,000,000 UTF-8 bytes; exceeding the cap returns
+`Validation` without truncation.
 
 Status serializes lowercase and is `running`, `pending`, `applied`,
 `discarded`, or `failed`. Legacy records without `rev` load with revision 1,

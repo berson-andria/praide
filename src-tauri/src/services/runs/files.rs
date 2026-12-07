@@ -130,14 +130,12 @@ pub struct PatchStepFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct PatchStep {
     pub subtask_id: String,
     pub started_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none", skip_serializing)]
-    pub thinking: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<PatchStepResult>,
     pub files: Vec<PatchStepFile>,
@@ -165,8 +163,6 @@ pub struct Patch {
     pub attempt: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<PatchInput>,
-    #[serde(skip_serializing_if = "Option::is_none", skip_serializing)]
-    pub thinking: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<PatchResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -636,7 +632,6 @@ pub fn create_running_patch_at(
         rev: initial_patch_rev(),
         attempt: initial_patch_attempt(),
         input: Some(input),
-        thinking: None,
         result: None,
         finished_at: None,
         title: String::new(),
@@ -687,7 +682,6 @@ pub fn reopen_failed_patch(
     if !has_journal {
         patch.files.clear();
         patch.steps.clear();
-        patch.thinking = None;
         patch.proposed_edit_count = 0;
         if let Some(index) = path.file_stem().and_then(|stem| stem.to_str()) {
             let thinking_path = path.with_file_name(format!("{index}.thinking.jsonl"));
@@ -695,10 +689,7 @@ pub fn reopen_failed_patch(
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    return Err(ServiceError::new(
-                        ServiceErrorCode::Io,
-                        error.to_string(),
-                    ));
+                    return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string()));
                 }
             }
         }
@@ -752,7 +743,9 @@ pub fn append_patch_thinking(
     text: &str,
 ) -> Result<(), ServiceError> {
     if text.is_empty() {
-        return Err(ServiceError::validation("patch.thinking text must be non-empty"));
+        return Err(ServiceError::validation(
+            "patch.thinking text must be non-empty",
+        ));
     }
     let (_patch, patch_path) = running_patch_path(project, run_id)?;
     let subtask_id = _patch
@@ -855,7 +848,6 @@ pub fn start_patch_step(
         subtask_id: subtask_id.to_owned(),
         started_at,
         finished_at: None,
-        thinking: None,
         result: None,
         files: Vec::new(),
     });
@@ -1095,7 +1087,6 @@ fn create_test_running_patch(
         rev: initial_patch_rev(),
         attempt: initial_patch_attempt(),
         input: None,
-        thinking: None,
         result: None,
         finished_at: None,
         title: String::new(),
@@ -2800,6 +2791,12 @@ mod tests {
         let (state, project, task_id) = test_project(directory.path());
         let task = project.tasks.get(&task_id).unwrap();
         let sink = RecordingSink::default();
+        let patch_dir = patch_directory(project.as_ref(), "patch-limit");
+        fs::create_dir_all(&patch_dir).unwrap();
+        fs::write(patch_dir.join("1.thinking.jsonl"), "not a patch record").unwrap();
+        assert!(patch_records(project.as_ref(), "patch-limit")
+            .unwrap()
+            .is_empty());
 
         for index in 1..=MAX_PATCHES_PER_RUN {
             let input = PatchInput {
@@ -2837,6 +2834,126 @@ mod tests {
             100
         );
         state.close().unwrap();
+    }
+
+    #[test]
+    fn patch_thinking_appends_to_file_across_resume_and_enforces_four_megabytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        create_test_running_patch(project.as_ref(), "thinking-run", &task_id).unwrap();
+        let (_, patch) = patch_records(project.as_ref(), "thinking-run")
+            .unwrap()
+            .remove(0);
+        let thinking_path =
+            patch_directory(project.as_ref(), "thinking-run").join("1.thinking.jsonl");
+
+        let rev_before = patch_get(project.as_ref(), "thinking-run", &patch.id)
+            .unwrap()
+            .rev;
+        append_patch_thinking(project.as_ref(), "thinking-run", "outside step").unwrap();
+        let first_line: serde_json::Value = serde_json::from_slice(
+            fs::read(&thinking_path)
+                .unwrap()
+                .strip_suffix(b"\n")
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(first_line["subtaskId"].is_null());
+        assert_eq!(
+            patch_get(project.as_ref(), "thinking-run", &patch.id)
+                .unwrap()
+                .rev,
+            rev_before
+        );
+        assert!(sink.take().is_empty());
+
+        start_patch_step(project.as_ref(), "thinking-run", "subtask-1", 1, &sink).unwrap();
+        let rev_before = patch_get(project.as_ref(), "thinking-run", &patch.id)
+            .unwrap()
+            .rev;
+        sink.take();
+        append_patch_thinking(project.as_ref(), "thinking-run", "inside step").unwrap();
+        let lines = fs::read_to_string(&thinking_path)
+            .unwrap()
+            .lines()
+            .map(serde_json::from_str::<serde_json::Value>)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(lines[1]["subtaskId"], "subtask-1");
+        assert_eq!(
+            patch_get(project.as_ref(), "thinking-run", &patch.id)
+                .unwrap()
+                .rev,
+            rev_before
+        );
+        assert!(sink.take().is_empty());
+        finish_patch_step(
+            project.as_ref(),
+            "thinking-run",
+            "subtask-1",
+            crate::services::service_error::RunOutcome::NeedsReview,
+            None,
+            None,
+            2,
+            &sink,
+        )
+        .unwrap();
+
+        let first_process_text = "x".repeat(1_800_000);
+        append_patch_thinking(project.as_ref(), "thinking-run", &first_process_text).unwrap();
+        let journal_path = patch_directory(project.as_ref(), "thinking-run")
+            .join(format!("{}.journal.json", patch.id));
+        fs::write(&journal_path, "{}").unwrap();
+        state.close().unwrap();
+
+        let reopened_state = ProjectState::default();
+        reopened_state.open(dir.path(), sink.clone()).unwrap();
+        let reopened_project = reopened_state.services().unwrap();
+        assert_eq!(
+            patch_get(&reopened_project, "thinking-run", &patch.id)
+                .unwrap()
+                .status,
+            PatchStatus::Failed
+        );
+        let task = reopened_project.tasks.get(&task_id).unwrap();
+        let resumed = reopen_failed_patch(
+            &reopened_project,
+            "thinking-run",
+            &patch.id,
+            PatchInput {
+                kind: PatchInputKind::Task,
+                text: String::new(),
+                task_rev: task.rev,
+                task_hash: "retry".into(),
+                attachments: Vec::new(),
+            },
+            true,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(resumed.attempt, 2);
+
+        let ceiling = (super::super::MAX_PATCH_STORED_TEXT_BYTES * 4) as u64;
+        let existing_len = fs::metadata(&thinking_path).unwrap().len();
+        let empty_line = serde_json::to_vec(&serde_json::json!({
+            "at": now_ms(),
+            "subtaskId": null,
+            "text": ""
+        }))
+        .unwrap()
+        .len() as u64
+            + 1;
+        let second_process_text = "y".repeat((ceiling - existing_len - empty_line) as usize);
+        append_patch_thinking(&reopened_project, "thinking-run", &second_process_text).unwrap();
+        assert_eq!(fs::metadata(&thinking_path).unwrap().len(), ceiling);
+        assert_eq!(
+            append_patch_thinking(&reopened_project, "thinking-run", "over limit")
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::Validation
+        );
+        reopened_state.close().unwrap();
     }
 
     #[test]
@@ -3097,7 +3214,6 @@ mod tests {
             rev: 1,
             attempt: 1,
             input: None,
-            thinking: None,
             result: None,
             finished_at: None,
             title: title.into(),
@@ -3124,7 +3240,6 @@ mod tests {
                     subtask_id: format!("subtask-{index}"),
                     started_at: index as u64 + 1,
                     finished_at: (index > 0).then_some(index as u64 + 2),
-                    thinking: Some(format!("thinking-{index}")),
                     result: Some(PatchStepResult {
                         outcome: crate::services::service_error::RunOutcome::NeedsReview,
                         summary: Some(format!("summary-{index}")),
@@ -3138,11 +3253,7 @@ mod tests {
                 .collect();
             let loaded: Patch =
                 serde_json::from_value(serde_json::to_value(&patch).unwrap()).unwrap();
-            let mut expected = patch.clone();
-            for step in &mut expected.steps {
-                step.thinking = None;
-            }
-            assert_eq!(loaded.steps, expected.steps);
+            assert_eq!(loaded.steps, patch.steps);
         }
     }
 
@@ -3156,6 +3267,11 @@ mod tests {
         let running = patch_list(project.as_ref(), "run-recovery").unwrap();
         assert_eq!(running.len(), 1);
         assert_eq!(running[0].status, PatchStatus::Running);
+        fs::write(
+            patch_directory(project.as_ref(), "run-recovery").join("2.thinking.jsonl"),
+            "{\"at\":1,\"subtaskId\":null,\"text\":\"sidecar\"}\n",
+        )
+        .unwrap();
 
         state.close().unwrap();
         let reopened = ProjectState::default();
@@ -3163,6 +3279,8 @@ mod tests {
         let project = reopened.services().unwrap();
 
         let recovered = patch_get(&project, "run-recovery", &running[0].id).unwrap();
+        assert_eq!(patch_records(&project, "run-recovery").unwrap().len(), 1);
+        assert_eq!(patch_list(&project, "run-recovery").unwrap().len(), 1);
         assert_eq!(recovered.status, PatchStatus::Failed);
         assert_eq!(
             recovered
@@ -3668,6 +3786,39 @@ mod tests {
     }
 
     #[test]
+    fn legacy_patch_and_step_thinking_fields_load_but_are_not_serialized() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_state, project, _) = test_project(dir.path());
+        let patch_directory = patch_directory(project.as_ref(), "run-legacy-thinking");
+        fs::create_dir_all(&patch_directory).unwrap();
+        fs::write(
+            patch_directory.join("1.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "legacy-thinking",
+                "runId": "run-legacy-thinking",
+                "taskId": "patch-task",
+                "status": "running",
+                "createdAt": 1,
+                "thinking": "old patch thinking",
+                "steps": [{
+                    "subtaskId": "legacy-step",
+                    "startedAt": 2,
+                    "thinking": "old step thinking",
+                    "files": []
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let loaded = patch_get(project.as_ref(), "run-legacy-thinking", "legacy-thinking").unwrap();
+        assert_eq!(loaded.steps[0].subtask_id, "legacy-step");
+        let saved = serde_json::to_value(loaded).unwrap();
+        assert!(saved.get("thinking").is_none());
+        assert!(saved["steps"][0].get("thinking").is_none());
+    }
+
+    #[test]
     fn patch_without_title_or_files_round_trips() {
         let patch = bare_patch("run-empty-record", "empty-record", "patch-task", "");
         let encoded = serde_json::to_value(&patch).unwrap();
@@ -3963,7 +4114,6 @@ mod tests {
             rev: 1,
             attempt: 1,
             input: None,
-            thinking: None,
             result: None,
             finished_at: None,
             title: "empty create".into(),
@@ -4009,7 +4159,6 @@ mod tests {
             rev: 1,
             attempt: 1,
             input: None,
-            thinking: None,
             result: None,
             finished_at: None,
             title: "edit hash".into(),
@@ -4120,7 +4269,6 @@ mod tests {
             rev: 1,
             attempt: 1,
             input: None,
-            thinking: None,
             result: None,
             finished_at: None,
             title: "legacy".into(),
@@ -4718,6 +4866,12 @@ mod tests {
         assert!(run_directory.exists());
 
         patch_apply(project.as_ref(), "run-patch-protected", &patch.id, &sink).unwrap();
+        fs::create_dir_all(run_directory.join("patches")).unwrap();
+        fs::write(
+            run_directory.join("patches/1.thinking.jsonl"),
+            "thinking sidecar",
+        )
+        .unwrap();
         manager
             .run_delete(&state, "run-patch-protected", std::sync::Arc::new(sink))
             .unwrap();
@@ -4762,6 +4916,12 @@ mod tests {
             &patch.id,
             false,
             &sink,
+        )
+        .unwrap();
+        fs::create_dir_all(run_directory.join("patches")).unwrap();
+        fs::write(
+            run_directory.join("patches/1.thinking.jsonl"),
+            "thinking sidecar",
         )
         .unwrap();
         project.tasks.delete(&task.id).unwrap();
@@ -4946,7 +5106,6 @@ mod tests {
             rev: 1,
             attempt: 1,
             input: None,
-            thinking: None,
             result: None,
             finished_at: None,
             title: "create".into(),
@@ -5002,7 +5161,6 @@ mod tests {
             rev: 1,
             attempt: 1,
             input: None,
-            thinking: None,
             result: None,
             finished_at: None,
             title: "rollback".into(),

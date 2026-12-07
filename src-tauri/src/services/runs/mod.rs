@@ -414,17 +414,14 @@ mod conversation_record_tests {
         }))
         .unwrap();
 
-        patch.thinking = None;
         patch.steps = vec![files::PatchStep {
             subtask_id: "subtask".into(),
             started_at: 1,
             finished_at: None,
-            thinking: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1)),
             result: None,
             files: Vec::new(),
         }];
 
-        patch.steps[0].thinking = Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES));
         patch.steps[0].result = Some(files::PatchStepResult {
             outcome: RunOutcome::NeedsReview,
             summary: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES)),
@@ -438,7 +435,6 @@ mod conversation_record_tests {
             ServiceErrorCode::Validation
         );
 
-        patch.thinking = None;
         patch.result = Some(files::PatchResult {
             outcome: files::PatchResultOutcome::NeedsReview,
             summary: Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1)),
@@ -3050,12 +3046,16 @@ mod tests {
             .join("runs")
             .join(&record.run_id);
         write_run_record(&run_directory, &record).unwrap();
+        let thinking_path = run_directory.join("patches/1.thinking.jsonl");
+        fs::create_dir_all(thinking_path.parent().unwrap()).unwrap();
+        fs::write(&thinking_path, "{\"text\":\"sidecar\"}\n").unwrap();
 
         manager
             .run_delete(&project, &record.run_id, Arc::new(sink.clone()))
             .unwrap();
 
         assert!(!run_directory.exists());
+        assert!(!thinking_path.exists());
         assert_eq!(
             services.tasks.get(&task.id).unwrap().runs,
             Some(vec!["other-run".into()])
@@ -3575,7 +3575,6 @@ mod tests {
         let failed_run = finish_active(&harness, 1);
         assert_eq!(failed_run.steps.len(), 1);
         let mut failed = files::patch_get(&services, &first_run.run_id, &before.id).unwrap();
-        failed.thinking = Some("old thinking".into());
         failed.input = None;
         failed.files.push(files::PatchFile {
             path: "stale.txt".into(),
@@ -3588,7 +3587,6 @@ mod tests {
             subtask_id: "old-subtask".into(),
             started_at: 1,
             finished_at: Some(2),
-            thinking: Some("step".into()),
             result: None,
             files: Vec::new(),
         });
@@ -3601,6 +3599,8 @@ mod tests {
             .join("patches/1.json");
         fs::write(&path, serde_json::to_vec_pretty(&failed).unwrap()).unwrap();
         remove_patch_input(&harness, &first_run, 1);
+        let thinking_path = path.with_file_name("1.thinking.jsonl");
+        fs::write(&thinking_path, "{\"text\":\"retry data\"}\n").unwrap();
 
         ready_task(&harness);
         let task = services.tasks.get(&harness.task_id).unwrap();
@@ -3642,8 +3642,8 @@ mod tests {
         assert_eq!(reopened.status, files::PatchStatus::Running);
         assert!(reopened.files.is_empty());
         assert!(reopened.steps.is_empty());
-        assert!(reopened.thinking.is_none());
         assert_eq!(reopened.proposed_edit_count, 0);
+        assert!(!thinking_path.exists());
         assert_eq!(
             reopened.input.as_ref().unwrap().task_hash,
             task_hash(&changed_task).unwrap()
@@ -3700,6 +3700,7 @@ mod tests {
             &harness.sink,
         )
         .unwrap();
+        files::append_patch_thinking(&services, &first_run.run_id, "before resume").unwrap();
         finish_active(&harness, 1);
         remove_patch_input(&harness, &first_run, 1);
         ready_task(&harness);
@@ -3729,6 +3730,17 @@ mod tests {
             "initial"
         );
         assert!(files::patch_has_journal(&services, &resumed.run_id, &reopened.id).unwrap());
+        files::append_patch_thinking(&services, &resumed.run_id, "after resume").unwrap();
+        let thinking_path = harness
+            ._root
+            .path()
+            .join(".praide/runs")
+            .join(&resumed.run_id)
+            .join("patches/1.thinking.jsonl");
+        let thinking = fs::read_to_string(thinking_path).unwrap();
+        assert_eq!(thinking.matches("\"text\":").count(), 2);
+        assert!(thinking.contains("before resume"));
+        assert!(thinking.contains("after resume"));
         assert_eq!(reopened.proposed_edit_count, 1);
         assert_eq!(
             reopened.input.as_ref().unwrap().task_hash,
