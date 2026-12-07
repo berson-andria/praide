@@ -75,6 +75,108 @@ struct PatchProposeParams {
     edits: Vec<PatchEdit>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunPatchesParams {
+    #[serde(default)]
+    after: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunSetSummaryParams {
+    text: String,
+    up_to_patch: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PatchThinkingParams {
+    text: String,
+}
+
+fn run_patches(ctx: &RpcContext, params: RunPatchesParams) -> Result<Value, Value> {
+    let after = params.after.unwrap_or(0);
+    let limit = params.limit.unwrap_or(20);
+    if !(1..=50).contains(&limit) {
+        return Err(domain_error(ServiceError::validation(
+            "run.patches limit must be between 1 and 50",
+        )));
+    }
+    let records = files::patch_records(&ctx.project, &ctx.run_id).map_err(domain_error)?;
+    let current = records
+        .iter()
+        .find(|(_, patch)| patch.status == files::PatchStatus::Running)
+        .map(|(index, _)| *index)
+        .ok_or_else(|| domain_error(ServiceError::new(
+            ServiceErrorCode::InvalidTransition,
+            "Run has no current running patch",
+        )))?;
+    let candidates = records
+        .iter()
+        .filter(|(index, _)| *index > after && *index < current)
+        .collect::<Vec<_>>();
+    let more = candidates.len() > limit;
+    let patches = candidates
+        .into_iter()
+        .take(limit)
+        .map(|(index, patch)| {
+            json!({
+                "index": index,
+                "status": patch.status,
+                "attempt": patch.attempt,
+                "input": patch.input,
+                "result": patch.result,
+                "files": patch.files.iter().map(|file| json!({"path":file.path,"op":file.op})).collect::<Vec<_>>(),
+                "steps": patch.steps.iter().map(|step| json!({
+                    "subtaskId":step.subtask_id,
+                    "result":step.result,
+                    "files":step.files.iter().map(|file| json!({"path":file.path,"op":file.op})).collect::<Vec<_>>()
+                })).collect::<Vec<_>>(),
+                "createdAt": patch.created_at,
+                "finishedAt": patch.finished_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"patches":patches,"more":more}))
+}
+
+fn run_set_summary(ctx: &RpcContext, params: RunSetSummaryParams) -> Result<Value, Value> {
+    if params.text.len() > super::MAX_CONVERSATION_SUMMARY_BYTES {
+        return Err(domain_error(ServiceError::validation(
+            "Conversation summary text exceeds 100,000 bytes",
+        )));
+    }
+    let records = files::patch_records(&ctx.project, &ctx.run_id).map_err(domain_error)?;
+    let current = records
+        .iter()
+        .find(|(_, patch)| patch.status == files::PatchStatus::Running)
+        .map(|(index, _)| *index)
+        .ok_or_else(|| domain_error(ServiceError::new(
+            ServiceErrorCode::InvalidTransition,
+            "Run has no current running patch",
+        )))?;
+    if params.up_to_patch == 0
+        || params.up_to_patch >= current
+        || !records.iter().any(|(index, _)| *index == params.up_to_patch)
+    {
+        return Err(domain_error(ServiceError::validation(
+            "upToPatch must name an existing patch strictly below the current patch",
+        )));
+    }
+    let mut record = ctx.record.lock()
+        .map_err(|error| invalid_params(error.to_string()))?;
+    record.conversation_summary = Some(super::ConversationSummary {
+        text: params.text,
+        up_to_patch: params.up_to_patch,
+        updated_at: now_ms(),
+    });
+    super::write_run_record(&ctx.run_directory, &record).map_err(domain_error)?;
+    Ok(json!({}))
+}
+
 #[derive(Debug, Default)]
 pub struct LineBuffer {
     bytes: Vec<u8>,
@@ -263,11 +365,6 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
             }),
         "run.context" => empty_params(&request.params).and_then(|()| {
             let task = ctx.project.tasks.get(&ctx.task_id).map_err(domain_error)?;
-            let attempt = task
-                .runs
-                .as_ref()
-                .and_then(|runs| runs.iter().position(|run_id| run_id == &ctx.run_id))
-                .map_or(1, |index| index + 1);
             let subtasks = task.sub_tasks.unwrap_or_default();
             let done = subtasks
                 .iter()
@@ -282,25 +379,61 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
                 })
                 .map(|item| json!({"id":item.id,"title":item.title,"status":item.status}))
                 .collect::<Vec<_>>();
-            let previous = task
-                .runs
-                .as_ref()
-                .and_then(|runs| runs.iter().position(|run_id| run_id == &ctx.run_id))
-                .and_then(|index| index.checked_sub(1))
-                .and_then(|index| task.runs.as_ref()?.get(index))
-                .and_then(|run_id| previous_run(ctx, run_id));
+            let patches = files::patch_records(&ctx.project, &ctx.run_id).map_err(domain_error)?;
+            let (patch_index, patch) = patches
+                .iter()
+                .find(|(_, patch)| patch.status == files::PatchStatus::Running)
+                .ok_or_else(|| domain_error(ServiceError::new(
+                    ServiceErrorCode::InvalidTransition,
+                    "Run has no current running patch",
+                )))?;
+            let input = patch.input.clone().unwrap_or(files::PatchInput {
+                kind: files::PatchInputKind::Task,
+                text: String::new(),
+                attachments: Vec::new(),
+                task_rev: task.rev,
+                task_hash: String::new(),
+            });
+            let resumed = patch.attempt > 1
+                && files::patch_has_journal(&ctx.project, &ctx.run_id, &patch.id)
+                    .map_err(domain_error)?;
+            let summary = ctx.record.lock()
+                .map_err(|error| invalid_params(error.to_string()))?
+                .conversation_summary
+                .clone();
             let mut result = json!({
                 "runId":ctx.run_id,
                 "taskId":ctx.task_id,
                 "workflow":ctx.workflow,
-                "attempt":attempt,
+                "attempt":patch.attempt,
+                "patch":{
+                    "index":patch_index,
+                    "input":input,
+                    "resumed":resumed,
+                },
+                "patchCount":patches.len(),
                 "resume":{"total":subtasks.len(),"done":done,"pending":pending}
             });
-            if let Some(previous) = previous {
-                result["previous"] = previous;
+            if let Some(summary) = summary {
+                result["summary"] = serde_json::to_value(summary).map_err(|error| {
+                    domain_error(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
+                })?;
             }
             Ok(result)
         }),
+        "run.patches" => serde_json::from_value::<RunPatchesParams>(request.params.clone())
+            .map_err(|error| invalid_params(error.to_string()))
+            .and_then(|params| run_patches(ctx, params)),
+        "run.set_summary" => serde_json::from_value::<RunSetSummaryParams>(request.params.clone())
+            .map_err(|error| invalid_params(error.to_string()))
+            .and_then(|params| run_set_summary(ctx, params)),
+        "patch.thinking" => serde_json::from_value::<PatchThinkingParams>(request.params.clone())
+            .map_err(|error| invalid_params(error.to_string()))
+            .and_then(|params| {
+                files::append_patch_thinking(&ctx.project, &ctx.run_id, &params.text)
+                    .map_err(domain_error)
+                    .map(|()| json!({}))
+            }),
         "step.start" => {
             parse_step_start(&request.params).and_then(|subtask_id| start_step(ctx, subtask_id))
         }
@@ -648,40 +781,6 @@ fn finish_step(
         reason,
     });
     Ok(Value::Null)
-}
-
-fn previous_run(ctx: &RpcContext, run_id: &str) -> Option<Value> {
-    if run_id.is_empty()
-        || run_id.len() > 64
-        || !run_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        return None;
-    }
-    let path = ctx
-        .project
-        .root
-        .join(".praide")
-        .join("runs")
-        .join(run_id)
-        .join("run.json");
-    let previous: super::RunRecord = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    if previous.run_id != run_id {
-        return None;
-    }
-    let outcome = previous.outcome?;
-    let mut result = json!({
-        "runId":previous.run_id,
-        "outcome":serde_json::to_value(outcome).ok()?
-    });
-    if let Some(reason) = previous.reason {
-        result["reason"] = json!(reason);
-    }
-    if let Some(summary) = previous.summary {
-        result["summary"] = json!(summary);
-    }
-    Some(result)
 }
 
 fn proposal_run_context(ctx: &RpcContext) -> super::RunContext {
@@ -1505,9 +1604,11 @@ mod tests {
         task.id = ctx.task_id.clone();
         task.runs = Some(vec![ctx.run_id.clone()]);
         ctx.project.tasks.create(task.clone()).unwrap();
-
         let first_context = dispatch(&ctx, request(1, "run.context", json!({})))["result"].clone();
         assert_eq!(first_context["attempt"], 1);
+        assert_eq!(first_context["patch"]["index"], 1);
+        assert_eq!(first_context["patch"]["input"]["kind"], "task");
+        assert_eq!(first_context["patch"]["resumed"], false);
         assert!(first_context.get("previous").is_none());
 
         ctx.run_id = "retry-run".into();
@@ -1521,6 +1622,24 @@ mod tests {
             serde_json::to_vec(&task).unwrap(),
         )
         .unwrap();
+        let mut retry_patch = files::create_running_patch_at(
+            &ctx.project,
+            &ctx.run_id,
+            &task,
+            1,
+            files::PatchInput {
+                kind: files::PatchInputKind::Task,
+                text: String::new(),
+                attachments: Vec::new(),
+                task_rev: task.rev,
+                task_hash: String::new(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        retry_patch.attempt = 2;
+        let retry_path = ctx.project.root.join(".praide/runs").join(&ctx.run_id).join("patches/1.json");
+        std::fs::write(retry_path, serde_json::to_vec(&retry_patch).unwrap()).unwrap();
         assert_eq!(
             dispatch(&ctx, request(2, "run.context", json!({})))["result"]["attempt"],
             2
@@ -1803,6 +1922,101 @@ mod tests {
     }
 
     #[test]
+    fn conversation_rpc_patches_summary_and_thinking() {
+        let (_directory, ctx) = context();
+        let mut task = TaskItem::new("conversation task");
+        task.id = ctx.task_id.clone();
+        let task = ctx.project.tasks.create(task).unwrap();
+        files::finish_running_patch(
+            &ctx.project,
+            &ctx.run_id,
+            RunOutcome::NeedsReview,
+            None,
+            Some("first response".into()),
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        files::create_running_patch_at(
+            &ctx.project,
+            &ctx.run_id,
+            &task,
+            2,
+            files::PatchInput {
+                kind: files::PatchInputKind::Feedback,
+                text: "feedback secret".into(),
+                attachments: vec![files::PatchAttachment { path: "src/hello.txt".into() }],
+                task_rev: task.rev,
+                task_hash: "hash".into(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+
+        let paged = dispatch(
+            &ctx,
+            request(1, "run.patches", json!({"after":0,"limit":1})),
+        );
+        assert_eq!(paged["error"]["code"], Value::Null);
+        assert_eq!(paged["result"]["patches"][0]["index"], 1);
+        assert_eq!(paged["result"]["more"], false);
+        assert!(paged["result"]["patches"][0].get("thinking").is_none());
+
+        let summary = dispatch(
+            &ctx,
+            request(2, "run.set_summary", json!({"text":"summary secret","upToPatch":1})),
+        );
+        assert_eq!(summary["error"]["code"], Value::Null);
+        let context = dispatch(&ctx, request(3, "run.context", json!({})))[
+            "result"
+        ]
+            .clone();
+        assert_eq!(context["summary"]["text"], "summary secret");
+        assert_eq!(context["summary"]["upToPatch"], 1);
+        assert_eq!(context["patch"]["input"]["kind"], "feedback");
+        assert_eq!(context["patch"]["input"]["text"], "feedback secret");
+
+        files::start_patch_step(
+            &ctx.project,
+            &ctx.run_id,
+            "subtask-1",
+            now_ms(),
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        let before = files::patch_records(&ctx.project, &ctx.run_id).unwrap()
+            .into_iter()
+            .find(|(index, _)| *index == 2)
+            .unwrap()
+            .1
+            .rev;
+        let thinking = dispatch(
+            &ctx,
+            request(4, "patch.thinking", json!({"text":"thinking secret"})),
+        );
+        assert_eq!(thinking["error"]["code"], Value::Null);
+        let after = files::patch_records(&ctx.project, &ctx.run_id).unwrap()
+            .into_iter()
+            .find(|(index, _)| *index == 2)
+            .unwrap()
+            .1
+            .rev;
+        assert_eq!(before, after);
+
+        let thinking_path = ctx.project.root.join(".praide/runs")
+            .join(&ctx.run_id)
+            .join("patches/2.thinking.jsonl");
+        let thinking_file = std::fs::read_to_string(thinking_path).unwrap();
+        assert!(thinking_file.contains("subtask-1"));
+        assert!(!thinking_file.contains("PATCH_TEXT_THAT_MUST_NOT_EXIST"));
+
+        let unknown = dispatch(
+            &ctx,
+            request(5, "patch.thinking", json!({"text":"x","extra":true})),
+        );
+        assert_eq!(unknown["error"]["code"], -32602);
+    }
+
+    #[test]
     fn run_context_reports_resume_and_previous_run() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("task");
@@ -1841,24 +2055,7 @@ mod tests {
                     .unwrap();
             }
         }
-        let statuses = task.sub_tasks.unwrap();
-        let previous_dir = ctx.project.root.join(".praide/runs/previous-run");
-        let previous = super::super::RunRecord {
-            run_id: "previous-run".into(),
-            task_id: ctx.task_id.clone(),
-            workflow: "hello".into(),
-            source: super::super::workflows::WorkflowSource::Project,
-            script_hash: "hash".into(),
-            started_at: 1,
-            ended_at: Some(2),
-            outcome: Some(RunOutcome::Failed),
-            reason: Some("last failure".into()),
-            summary: Some("partial".into()),
-            steps: Vec::new(),
-            task_snapshot: Default::default(),
-            conversation_summary: None,
-        };
-        super::super::write_run_record(&previous_dir, &previous).unwrap();
+        let statuses = task.sub_tasks.clone().unwrap();
 
         let result = dispatch(&ctx, request(1, "run.context", json!({})))["result"].clone();
         assert_eq!(result["resume"]["total"], 4);
@@ -1870,16 +2067,28 @@ mod tests {
                 {"id":statuses[2].id,"title":"step","status":"ready"}
             ])
         );
-        assert_eq!(
-            result["previous"],
-            json!({"runId":"previous-run","outcome":"failed","reason":"last failure","summary":"partial"})
-        );
+        assert!(result.get("previous").is_none());
 
         let mut empty = TaskItem::new("empty");
         empty.id = ctx.task_id.clone();
         empty.runs = None;
         ctx.project.tasks.delete(&ctx.task_id).unwrap();
-        ctx.project.tasks.create(empty).unwrap();
+        let empty = ctx.project.tasks.create(empty).unwrap();
+        files::create_running_patch_at(
+            &ctx.project,
+            &ctx.run_id,
+            &empty,
+            1,
+            files::PatchInput {
+                kind: files::PatchInputKind::Task,
+                text: String::new(),
+                attachments: Vec::new(),
+                task_rev: empty.rev,
+                task_hash: String::new(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
         let result = dispatch(&ctx, request(2, "run.context", json!({})))["result"].clone();
         assert_eq!(result["resume"], json!({"total":0,"done":0,"pending":[]}));
         assert!(result.get("previous").is_none());
@@ -2233,6 +2442,21 @@ mod tests {
             conversation_summary: None,
         };
         super::super::write_run_record(&retry_dir, &retry_record).unwrap();
+        files::create_running_patch_at(
+            &project,
+            retry_id,
+            &retry_task,
+            1,
+            files::PatchInput {
+                kind: files::PatchInputKind::Task,
+                text: String::new(),
+                attachments: Vec::new(),
+                task_rev: retry_task.rev,
+                task_hash: String::new(),
+            },
+            &NoopSink,
+        )
+        .unwrap();
         let retry_context = RpcContext {
             run_id: retry_id.into(),
             task_id: task.id,
@@ -2262,7 +2486,7 @@ mod tests {
                 {"id":step_ids[2],"title":"third","status":"ready"}
             ])
         );
-        assert_eq!(result["previous"]["outcome"], "failed");
+        assert!(result.get("previous").is_none());
         assert_eq!(retry_task.status, TaskStatus::Running);
     }
 

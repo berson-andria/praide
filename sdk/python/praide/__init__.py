@@ -4,9 +4,63 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from typing import Any, TypedDict
 
 __version__ = "0.5.0"
 API_VERSION = 1
+
+
+class PatchAttachment(TypedDict):
+    path: str
+
+
+class PatchInput(TypedDict):
+    kind: str
+    text: str
+    attachments: list[PatchAttachment]
+    taskRev: int
+    taskHash: str
+
+
+class ConversationSummary(TypedDict):
+    text: str
+    upToPatch: int
+    updatedAt: int
+
+
+class StepView(TypedDict, total=False):
+    subtaskId: str
+    result: dict[str, Any] | None
+    files: list[dict[str, str]]
+
+
+class PatchRecordView(TypedDict, total=False):
+    index: int
+    status: str
+    attempt: int
+    input: PatchInput | None
+    result: dict[str, Any] | None
+    files: list[dict[str, str]]
+    steps: list[StepView]
+    createdAt: int
+    finishedAt: int | None
+
+
+class PatchInfo(TypedDict):
+    index: int
+    input: PatchInput
+    resumed: bool
+
+
+class RunContext(TypedDict):
+    runId: str
+    taskId: str
+    workflow: str
+    attempt: int
+    patch: PatchInfo
+    patchCount: int
+    resume: dict[str, Any]
+    summary: ConversationSummary | None
 
 _is_praide_run = "PRAIDE_RUN_ID" in os.environ
 if _is_praide_run:
@@ -201,11 +255,31 @@ class _Patch:
             params["summary"] = summary
         return call("patch.propose", params)
 
+    @staticmethod
+    def thinking(text):
+        return call("patch.thinking", {"text": text})
+
 
 class _Run:
     @staticmethod
     def context():
         return call("run.context")
+
+    @staticmethod
+    def patches(after=0, limit=20):
+        params = {}
+        if after is not None:
+            params["after"] = after
+        if limit is not None:
+            params["limit"] = limit
+        return call("run.patches", params)
+
+    @staticmethod
+    def set_summary(text, up_to_patch):
+        return call(
+            "run.set_summary",
+            {"text": text, "upToPatch": up_to_patch},
+        )
 
     @staticmethod
     def pending_steps():

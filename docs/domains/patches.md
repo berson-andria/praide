@@ -51,6 +51,15 @@ resulting text per `patch.propose` call. A patch allows four calls in total:
 200-edit per-patch limit across processes. Retrying a failed patch without a
 journal resets it; resuming a journaled failed patch preserves it.
 
+Thinking is stored outside patch JSON in
+`.praide/runs/<runId>/patches/<n>.thinking.jsonl`. Each append is one JSON line
+containing `at`, `subtaskId` (null without an open step), and `text`. The
+per-patch file ceiling is 4 MiB; each append is size-checked against the file
+length without changing the patch rev or emitting an event. Thinking is
+display-only and is excluded from `run.context`, `run.patches`, patch summaries,
+events, `run.log`, `trace.jsonl`, and the RPC trace. Retry without a journal
+deletes the thinking file; resume with a journal retains it.
+
 ## 3. Rust
 
 ### Services

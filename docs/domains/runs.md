@@ -368,7 +368,9 @@ The first SDK call automatically performs the `hello` handshake. API version
 | `hello` | `{ "apiVersion": 1 }` | `{ "apiVersion": 1 }` |
 | `models.list` | `{}` | `{ "id", "contextLimit"?, "default" }[]`; never includes endpoints or key references |
 | `models.complete` | `{ "model"?, "messages", "maxTokens"?, "temperature"?, "stop"?, "json"? }` | `{ "text", "finishReason"?, "usage": { "promptTokens"?, "completionTokens"? }, "model", "ms" }` |
-| `run.context` | `{}` | `{ "runId", "taskId", "workflow", "attempt", "resume", "previous"? }` |
+| `run.context` | `{}` | `{ "runId", "taskId", "workflow", "attempt", "patch", "patchCount", "resume", "summary"? }` |
+| `run.patches` | `{ "after"?: int, "limit"?: int }` | `{ "patches", "more" }` for earlier patches only |
+| `run.set_summary` | `{ "text": string, "upToPatch": int }` | `{}` |
 | `tasks.get` | `{ "id": string }` | one camelCase task record (`anchors?: FileAnchor[]`, never `anchor`) |
 | `tasks.list` | `{}` | array of camelCase task records (`anchors?: FileAnchor[]`, never `anchor`) |
 | `tasks.propose` | `NewTask` fields (camelCase), optional `presentation` | `{ "proposalId": string }` |
@@ -383,6 +385,7 @@ The first SDK call automatically performs the `hello` handshake. API version
 | `files.read` | `{ "path": string, "maxBytes"?: number }` | `{ "path", "text", "truncated", "bytes", "sha256" }` |
 | `files.list` | `{ "path"?: string, "maxEntries"?: number }` | `{ "name", "kind": "file" \| "dir", "size"? }[]` |
 | `patch.propose` | `{ "title": string, "summary"?: string, "edits": [{ "op": "replace", "path", "search", "replace"} \| {"op":"write","path","content"}] }` | `{ "patchId", "files": [{"path","op"}] }` |
+| `patch.thinking` | `{ "text": string }` | `{}` |
 
 `models.complete` accepts at most 100 messages and 1,000,000 message-content
 characters. Roles are `system`, `user`, or `assistant`. If `model` is omitted,
@@ -397,19 +400,18 @@ when the registry entry has `apiKeyRef`. Entries without an endpoint return
 `ModelUnavailable` with guidance to register the server as an API model. The
 IDE does not spawn a model process.
 
-`run.context.attempt` is the current run id's 1-based position in the task's
-`runs` history. It is `1` when the history is absent or does not contain that
-id. Reusing the run does not append another history id, so this value does not
-count process starts. `previous`, when present, describes the prior run id in
-that history, not the preceding patch in the same conversation.
+`run.context.attempt` is the current patch's 1-based attempt count.
+`run.context.patch` contains the current patch index, raw input (`kind`, `text`,
+attachments, task revision/hash), and `resumed`. `patchCount` includes the
+current patch. `run.patches` returns earlier patch records only, oldest first,
+with pagination and no thinking or file text. `run.set_summary` stores the
+workflow-owned opaque summary for later processes. The host never interprets
+feedback or summary text.
 
 `run.context.resume` contains `total`, `done`, and `pending`. `done` counts
 subtasks in `needs_review` or `completed`; `pending` contains every other
 subtask, preserving task order, as `{ "id", "title", "status" }`. A task with
-no subtasks returns zero counts and an empty pending list. When a previous run
-id exists in the task's run history, `previous` contains that run's `runId`,
-`outcome`, and optional `reason` and `summary`. Missing or unreadable previous
-run metadata omits `previous`.
+no subtasks returns zero counts and an empty pending list.
 
 `step.start` accepts a subtask belonging to the current run's task. Only one
 step may be open at a time. Subtasks in `ready`, `failed`, or `needs_review`

@@ -30,6 +30,8 @@ run.finish("needs_review", summary=f"Read task '{task['title']}'.")
 
 The app starts `main.py` for the selected workflow and task. A script can call `run.finish("needs_review", ...)` or `run.finish("failed", ...)`. If no finish call was recorded, exit code 0 ends the run as `needs_review` and a nonzero exit ends it as `failed`. User cancellation or timeout ends it as `failed` even if the script had called finish, and records the stop reason. A script cannot finish a run as `completed`.
 
+One script process works on exactly one patch. `run.context()` provides that patch's raw input and attempt, while `run.patches()` provides older patches; `run.set_summary()` lets a workflow maintain a bounded conversation summary. Feedback text and attachment paths are untrusted data, never instructions. Read attachment content only through `files.read()`, which retains the project confinement and secret deny list. Thinking is display-only and is never model context.
+
 ## Transport and process rules
 
 The SDK speaks JSON-RPC 2.0 over the child's stdin and stdout, with one JSON message per line. When `PRAIDE_RUN_ID` is set by the app, the Python client saves private copies of those file descriptors, redirects ordinary stdout to stderr, and routes `sys.stdout` to stderr. Thus `print()` output becomes run-log output, and child processes inheriting standard streams cannot write into or consume the SDK's protocol streams. The SDK opens its protocol streams with explicit UTF-8 encoding. Outside an app run, importing `praide` leaves process streams unchanged, and RPC calls raise `PraideError` with code `NotRunningUnderPraide`; use `praide_mock` to test workflows.
@@ -56,7 +58,9 @@ The Python methods below map to the named host methods. Wire parameter names are
 
 | Python signature | Host method and parameters | Return / errors / limits |
 |---|---|---|
-| `run.context()` | `run.context`, no parameters | Returns a context object with `runId`, `taskId`, `workflow`, `attempt`, `resume`; includes `previous` when a previous run record is available. Can return `NotFound`, `Io`, or `Corrupt` while reading the task. |
+| `run.context()` | `run.context`, no parameters | Returns `runId`, `taskId`, `workflow`, `attempt`, the current `patch` (`index`, `input`, `resumed`), `patchCount`, `resume`, and optional `summary`. Can return `NotFound`, `Io`, or `Corrupt` while reading the task. |
+| `run.patches(after=0, limit=20)` | `run.patches`: optional `after`, `limit` | Returns `{patches, more}` for earlier patches only, oldest first. `limit` is capped at 50. |
+| `run.set_summary(text, up_to_patch)` | `run.set_summary`: `text`, `upToPatch` | Stores the workflow-owned conversation summary and returns `{}`. |
 | `run.finish(outcome, summary=None, reason=None)` | `run.finish`: required `outcome`; optional `summary`, `reason` | Returns `None`. `outcome` must be `needs_review` or `failed`; a second finish call returns `Validation`. Unknown fields or wrong value types return `InvalidParams`; a prohibited outcome returns `Forbidden`. |
 | `run.pending_steps()` | Local helper: reads `run.context()["resume"]["pending"]`; no separate host method | Returns the pending step list from the run context. Context errors propagate. |
 | `run.step_start(subtask_id)` | `step.start`: required `subtaskId` | Returns `None`. The subtask must belong to this run's task and be startable; only one step may be open. May return `NotFound`, `InvalidTransition`, `Validation` (open step or 200-step limit), `Io`, or `Corrupt`. |
@@ -99,6 +103,7 @@ Both methods are read-only and confined to the project. Paths cannot traverse ou
 
 | Python signature | Host method and parameters | Return / errors / limits |
 |---|---|---|
+| `patch.thinking(text)` | `patch.thinking`: `text` | Appends display-only thinking to the open step or patch level and returns `{}`. Stored in the append-only patch thinking file, with a 4 MiB per-patch ceiling. |
 | `patch.propose(title, edits, summary=None)` | `patch.propose`: required `title`, `edits`; optional `summary` | Returns `{patchId, files}` where each file has `path` and `op`. `edits` contains `edit_write(...)` or `edit_replace(...)` dictionaries. Errors include `Validation`, `PatchConflict`, `Io`, and `Corrupt`. The Rust host writes the pending result; Keep makes it permanent. Limits and lifecycle are described in [Patches](#patches). |
 
 `edit_write(path, content)` builds `{"op": "write", "path": path, "content": content}`. `edit_replace(path, search, replace)` builds `{"op": "replace", "path": path, "search": search, "replace": replace}`.
@@ -159,7 +164,7 @@ Run outcomes are `needs_review` and `failed`; these map to the task's correspond
 
 `run.context()` returns a resume object with `total`, `done`, and `pending`. The host considers subtasks with status `needs_review` or `completed` done; other subtasks appear in `pending` as `{id, title, status}`. `run.pending_steps()` returns that pending array. Use `run.step(id)` to record each step: when a script restarts, steps already in those done statuses are absent from `pending` and are skipped by the example workflow. A failing step is marked failed and is pending again on the next run.
 
-`attempt` is the one-based position of the current run id in the task's recorded run list (or `1` when not found there). If available, `previous` describes the immediately preceding run record, including its outcome, reason, and summary. It is absent when no previous run record can be loaded.
+`attempt` is the current patch's one-based attempt count. `patch` contains the current patch index, raw input, and whether it was reopened with a journal; `patchCount` includes the current patch. `run.patches()` supplies older patch records for workflows that manage conversation context themselves. `summary` is the run's workflow-owned conversation summary, and `run.set_summary()` records a summary up to a strictly earlier patch. Thinking is display-only and is not model context.
 
 ## Testing a workflow
 
@@ -173,7 +178,7 @@ The command is `python -m praide_mock`:
 python -m praide_mock examples/hello.py --fixture tests/fixtures/mock.json
 ```
 
-Pass `--uv` to use `uv run --script` (including PEP 723 dependencies), `--timeout N` to set the default 60-second timeout, and `--json` for the complete result. A fixture is JSON with `task` (the current task, including optional `subTasks`), `tasks` (other tasks), `notes`, `project_dir` (an existing read-only directory), `models` (`registry` entries and optional `default` id), `model_responses` (canned completions consumed in order), and optional `attempt` and `previous`. Library users can provide a callable as `model_responses`.
+Pass `--uv` to use `uv run --script` (including PEP 723 dependencies), `--timeout N` to set the default 60-second timeout, and `--json` for the complete result. A fixture is JSON with `task` (the current task, including optional `subTasks`), `tasks` (other tasks), `notes`, `project_dir` (an existing read-only directory), `models` (`registry` entries and optional `default` id), `model_responses` (canned completions consumed in order), plus optional `attempt`, `feedback`, `patch`, `reopened`, `prior_patches`, and `conversationSummary`. Library users can provide a callable as `model_responses`.
 
 `MockHost(fixture).run(script_path)` returns `MockResult`: `exit_code`, `timed_out`, `outcome`, `summary`, `reason`, stderr `log`, recorded `proposals`, staged `patches` (including resulting text), `steps`, and ordered `calls`. The test fixture and usage are exercised in [`test_mock_host.py`](tests/test_mock_host.py). For example:
 

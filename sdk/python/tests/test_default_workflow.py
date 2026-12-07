@@ -354,24 +354,31 @@ class DefaultWorkflowTests(unittest.TestCase):
         self.assertEqual(len(harness.patches), 1)
         self.assertIn("search matched 2 times", harness.completions[2][0][1]["content"])
 
-    def test_previous_run_reason_and_summary_are_in_edit_prompt(self):
+    def test_edit_prompt_runs_with_new_context_shape(self):
         harness = WorkflowHarness(
             replies_for_one_edit(),
             run_context={
                 "taskId": "task-1",
                 "resume": {"pending": []},
-                "previous": {
-                    "outcome": "failed",
-                    "reason": "model timed out",
-                    "summary": "one file remains",
+                "attempt": 2,
+                "patch": {
+                    "index": 2,
+                    "input": {
+                        "kind": "feedback",
+                        "text": "Fix it",
+                        "attachments": [],
+                        "taskRev": 1,
+                        "taskHash": "hash",
+                    },
+                    "resumed": False,
                 },
+                "patchCount": 2,
             },
             file_tree={"feature.py": "old"},
         )
         harness.run_workflow()
         prompt = harness.completions[1][0][1]["content"]
-        self.assertIn("model timed out", prompt)
-        self.assertIn("one file remains", prompt)
+        self.assertIn("feature.py", prompt)
 
     def test_model_errors_have_clear_failure_reasons(self):
         for code, expected in (

@@ -42,12 +42,13 @@ class MockHostTests(unittest.TestCase):
 
     def test_all_methods_and_unknown_method(self):
         host=MockHost(self.fixture)
-        method_params={"hello":{"apiVersion":1},"run.context":{},"tasks.get":{"id":"task-1"},"tasks.list":{},"notes.get":{"id":"n1"},"notes.for_task":{"taskId":"task-1"},"models.list":{},"models.complete":{"messages":[{"role":"user","content":"x"}]},"files.read":{"path":"src/hello.txt"},"files.list":{},"tasks.propose":{"title":"proposed"},"tasks.propose_batch":{"items":[{"key":"a","title":"batch"}]},"tasks.propose_subtasks":{"taskId":"task-1","items":[{"title":"sub"}]},"proposals.list":{},"patch.propose":{"title":"edit","edits":[{"op":"write","path":"new.txt","content":"x"}]},"step.start":{"subtaskId":"s1"},"step.finish":{"subtaskId":"s1","outcome":"needs_review"},"run.finish":{"outcome":"needs_review"}}
+        host.fixture["patches"]=[{"index":1,"status":"applied","attempt":1}]
+        method_params={"hello":{"apiVersion":1},"run.context":{},"run.patches":{"after":0,"limit":20},"run.set_summary":{"text":"summary","upToPatch":1},"patch.thinking":{"text":"thinking"},"tasks.get":{"id":"task-1"},"tasks.list":{},"notes.get":{"id":"n1"},"notes.for_task":{"taskId":"task-1"},"models.list":{},"models.complete":{"messages":[{"role":"user","content":"x"}]},"files.read":{"path":"src/hello.txt"},"files.list":{},"tasks.propose":{"title":"proposed"},"tasks.propose_batch":{"items":[{"key":"a","title":"batch"}]},"tasks.propose_subtasks":{"taskId":"task-1","items":[{"title":"sub"}]},"proposals.list":{},"patch.propose":{"title":"edit","edits":[{"op":"write","path":"new.txt","content":"x"}]},"step.start":{"subtaskId":"s1"},"step.finish":{"subtaskId":"s1","outcome":"needs_review"},"run.finish":{"outcome":"needs_review"}}
         for method,params in method_params.items():
             if method!="hello":host.hello=True
             response=host.handle_line(json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
             with self.subTest(method=method):self.assertIn("result",response,response)
-        self.assertEqual(len([x for x in host.calls]),18)
+        self.assertEqual(len([x for x in host.calls]),21)
         e=host.handle_line('{"jsonrpc":"2.0","id":2,"method":"missing","params":{}}')["error"]
         self.assertEqual(e["code"],-32601)
 

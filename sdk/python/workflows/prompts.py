@@ -5,17 +5,6 @@ def _json_text(value):
     return json.dumps(value, ensure_ascii=True, indent=2)
 
 
-def _previous_text(previous):
-    if not isinstance(previous, dict):
-        return ""
-    fields = [
-        f"Previous run outcome: {previous.get('outcome', 'unknown')}",
-        f"Previous run reason: {previous.get('reason') or '(none)'}",
-        f"Previous run summary: {previous.get('summary') or '(none)'}",
-    ]
-    return "\n".join(fields)
-
-
 def _task_text(task, unit, notes):
     return (
         "Task and unit:\n"
@@ -59,7 +48,6 @@ def edit_messages(
     notes,
     file_records,
     repair_error=None,
-    previous=None,
     has_subtasks=False,
 ):
     actions = (
@@ -93,9 +81,6 @@ def edit_messages(
             f"--- FILE {path} ---\n{record['text']}{truncation}"
         )
     user_parts = [_task_text(task, unit, notes)]
-    previous_text = _previous_text(previous)
-    if previous_text:
-        user_parts.append(previous_text)
     user_parts.append("Files read:\n" + ("\n\n".join(file_texts) or "(none)"))
     if repair_error:
         user_parts.append(

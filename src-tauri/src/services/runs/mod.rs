@@ -233,15 +233,6 @@ pub fn validate_record_text(
             ));
         }
         if patch
-            .thinking
-            .as_ref()
-            .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
-        {
-            return Err(ServiceError::validation(
-                "Patch thinking exceeds 1,000,000 bytes",
-            ));
-        }
-        if patch
             .result
             .as_ref()
             .and_then(|result| result.summary.as_ref())
@@ -252,15 +243,6 @@ pub fn validate_record_text(
             ));
         }
         for step in &patch.steps {
-            if step
-                .thinking
-                .as_ref()
-                .is_some_and(|text| text.len() > MAX_PATCH_STORED_TEXT_BYTES)
-            {
-                return Err(ServiceError::validation(
-                    "Patch step thinking exceeds 1,000,000 bytes",
-                ));
-            }
             if step
                 .result
                 .as_ref()
@@ -432,12 +414,6 @@ mod conversation_record_tests {
         }))
         .unwrap();
 
-        patch.thinking = Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES + 1));
-        assert_eq!(
-            validate_record_text(None, Some(&patch)).unwrap_err().code,
-            ServiceErrorCode::Validation
-        );
-
         patch.thinking = None;
         patch.steps = vec![files::PatchStep {
             subtask_id: "subtask".into(),
@@ -447,10 +423,6 @@ mod conversation_record_tests {
             result: None,
             files: Vec::new(),
         }];
-        assert_eq!(
-            validate_record_text(None, Some(&patch)).unwrap_err().code,
-            ServiceErrorCode::Validation
-        );
 
         patch.steps[0].thinking = Some("x".repeat(MAX_PATCH_STORED_TEXT_BYTES));
         patch.steps[0].result = Some(files::PatchStepResult {
@@ -2199,10 +2171,7 @@ fn write_run_record(directory: &Path, record: &RunRecord) -> Result<(), ServiceE
     validate_record_text(Some(record), None)?;
     fs::create_dir_all(directory)
         .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
-    let bytes = serde_json::to_vec_pretty(record)
-        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
-    fs::write(directory.join("run.json"), bytes)
-        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))
+    files::atomic_json(&directory.join("run.json"), record)
 }
 
 fn fail_running_task(project: &ProjectServices, task_id: &str, reason: &str) {

@@ -54,8 +54,11 @@ Last updated: 2026-12-02
 │       ├── praide_mock/
 │       │   ├── __pycache__/
 │       │   │   ├── __init__.cpython-313.pyc
+│       │   │   ├── __init__.cpython-314.pyc
 │       │   │   ├── __main__.cpython-313.pyc
-│       │   │   └── host.cpython-313.pyc
+│       │   │   ├── __main__.cpython-314.pyc
+│       │   │   ├── host.cpython-313.pyc
+│       │   │   └── host.cpython-314.pyc
 │       │   ├── FIDELITY.md
 │       │   ├── __init__.py
 │       │   ├── __main__.py
@@ -66,15 +69,18 @@ Last updated: 2026-12-02
 │       │   └── steps.py
 │       ├── tests/
 │       │   ├── __pycache__/
+│       │   │   ├── __init__.cpython-314.pyc
 │       │   │   ├── test_default_workflow.cpython-313.pyc
 │       │   │   ├── test_default_workflow.cpython-314.pyc
 │       │   │   ├── test_docs.cpython-313.pyc
 │       │   │   ├── test_docs.cpython-314.pyc
 │       │   │   ├── test_mock_host.cpython-313.pyc
+│       │   │   ├── test_mock_host.cpython-314.pyc
 │       │   │   ├── test_protocol.cpython-313.pyc
 │       │   │   └── test_protocol.cpython-314.pyc
 │       │   ├── fixtures/
 │       │   │   └── mock.json
+│       │   ├── __init__.py
 │       │   ├── test_default_workflow.py
 │       │   ├── test_docs.py
 │       │   ├── test_mock_host.py

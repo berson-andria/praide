@@ -88,7 +88,7 @@ host approximation for testing workflows without the app; it is not bundled.
 
 `hello`, `run.context`, `run.finish`, `tasks.get`, `tasks.list`, `notes.get`,
 `notes.for_task`, `models.list`, `models.complete`, `files.read`, `files.list`,
-`patch.propose`, `step.start`, `step.finish`, `tasks.propose`,
+`run.patches`, `run.set_summary`, `patch.thinking`, `patch.propose`, `step.start`, `step.finish`, `tasks.propose`,
 `tasks.propose_batch`, `tasks.propose_subtasks`, and `proposals.list`.
 
 The SDK raises `PraideError(code, message)` for RPC errors and exits when the

@@ -22,6 +22,9 @@ ALLOW = {
     "models.list",
     "models.complete",
     "run.context",
+    "run.patches",
+    "run.set_summary",
+    "patch.thinking",
     "step.start",
     "step.finish",
     "tasks.get",
@@ -88,6 +91,11 @@ class MockHost:
         self.open_step = None
         self.project = Path(fixture.get("project_dir", ".")).resolve()
         self.run_id = str(uuid.uuid4())
+        self.conversation_summary = (
+            fixture.get("conversationSummary")
+            or fixture.get("conversation_summary")
+        )
+        self.thinking_lines = []
 
     def _error(self, code, message, rpc=-32000):
         raise RpcFault(code, message, rpc)
@@ -147,11 +155,74 @@ class MockHost:
         if m == "run.context":
             subs = self.task.get("subTasks", []) or []
             done = [s for s in subs if s.get("status") in ("needs_review", "completed")]
+            prior = (
+                self.fixture.get("prior_patches")
+                or self.fixture.get("priorPatches")
+                or self.fixture.get("patches")
+                or []
+            )
+            feedback = (
+                self.fixture.get("feedback_patch")
+                or self.fixture.get("feedbackPatch")
+                or self.fixture.get("feedback")
+            )
+            patch_fixture = (
+                self.fixture.get("patch")
+                or self.fixture.get("currentPatch")
+                or {}
+            )
+            if feedback is not None:
+                if isinstance(feedback, dict):
+                    input_value = feedback.get("input") or {
+                        "kind": "feedback",
+                        "text": feedback.get("text", ""),
+                        "attachments": feedback.get("attachments", []),
+                        "taskRev": feedback.get("taskRev", self.task.get("rev", 1)),
+                        "taskHash": feedback.get("taskHash", ""),
+                    }
+                    attempt = feedback.get("attempt", 1)
+                    resumed = feedback.get("resumed", False)
+                    patch_index = feedback.get("index", len(prior) + 1)
+                else:
+                    input_value = {
+                        "kind": "feedback",
+                        "text": str(feedback),
+                        "attachments": [],
+                        "taskRev": self.task.get("rev", 1),
+                        "taskHash": "",
+                    }
+                    attempt = self.fixture.get("attempt", 1)
+                    resumed = bool(self.fixture.get("resumed", False))
+                    patch_index = len(prior) + 1
+            else:
+                input_value = patch_fixture.get("input") or {
+                    "kind": "task",
+                    "text": "",
+                    "attachments": [],
+                    "taskRev": self.task.get("rev", 1),
+                    "taskHash": "",
+                }
+                attempt = patch_fixture.get(
+                    "attempt", self.fixture.get("attempt", 1)
+                )
+                resumed = patch_fixture.get(
+                    "resumed", bool(self.fixture.get("reopened", False))
+                )
+                patch_index = patch_fixture.get(
+                    "index",
+                    self.fixture.get("patchIndex", len(prior) + 1),
+                )
             result = {
                 "runId": self.run_id,
                 "taskId": self.task.get("id", ""),
                 "workflow": "mock",
-                "attempt": self.fixture.get("attempt", 1),
+                "attempt": attempt,
+                "patch": {
+                    "index": patch_index,
+                    "input": input_value,
+                    "resumed": resumed,
+                },
+                "patchCount": len(prior) + 1,
                 "resume": {
                     "total": len(subs),
                     "done": len(done),
@@ -166,9 +237,106 @@ class MockHost:
                     ],
                 },
             }
-            if self.fixture.get("previous") is not None:
-                result["previous"] = self.fixture["previous"]
+            if self.conversation_summary is not None:
+                result["summary"] = self.conversation_summary
             return result
+        if m == "run.patches":
+            fields(["after", "limit"])
+            after = p.get("after", 0)
+            limit = p.get("limit", 20)
+            if (
+                not isinstance(after, int)
+                or isinstance(after, bool)
+                or after < 0
+            ):
+                self._error("InvalidParams", "after must be a non-negative integer", -32602)
+            if (
+                not isinstance(limit, int)
+                or isinstance(limit, bool)
+                or not 1 <= limit <= 50
+            ):
+                self._error("Validation", "limit must be between 1 and 50")
+            prior = (
+                self.fixture.get("prior_patches")
+                or self.fixture.get("priorPatches")
+                or self.fixture.get("patches")
+                or []
+            )
+            current = (
+                self.fixture.get("patchIndex")
+                or self.fixture.get("patch", {}).get("index")
+                or len(prior) + 1
+            )
+            candidates = [
+                patch for patch in prior
+                if isinstance(patch, dict)
+                and patch.get("index", 0) > after
+                and patch.get("index", 0) < current
+            ]
+            selected = candidates[:limit]
+            return {"patches": selected, "more": len(candidates) > len(selected)}
+        if m == "run.set_summary":
+            fields(["text", "upToPatch"], ["text", "upToPatch"])
+            if not isinstance(p["text"], str):
+                self._error("InvalidParams", "text must be a string", -32602)
+            if len(p["text"].encode("utf-8")) > 100000:
+                self._error("Validation", "Conversation summary text exceeds 100,000 bytes")
+            if (
+                not isinstance(p["upToPatch"], int)
+                or isinstance(p["upToPatch"], bool)
+            ):
+                self._error("InvalidParams", "upToPatch must be an integer", -32602)
+            prior = (
+                self.fixture.get("prior_patches")
+                or self.fixture.get("priorPatches")
+                or self.fixture.get("patches")
+                or []
+            )
+            current = (
+                self.fixture.get("patchIndex")
+                or self.fixture.get("patch", {}).get("index")
+                or len(prior) + 1
+            )
+            indexes = {
+                patch.get("index")
+                for patch in prior
+                if isinstance(patch, dict)
+            }
+            if (
+                p["upToPatch"] <= 0
+                or p["upToPatch"] >= current
+                or p["upToPatch"] not in indexes
+            ):
+                self._error(
+                    "Validation",
+                    "upToPatch must name an existing patch strictly below the current patch",
+                )
+            self.conversation_summary = {
+                "text": p["text"],
+                "upToPatch": p["upToPatch"],
+                "updatedAt": int(time.time() * 1000),
+            }
+            return {}
+        if m == "patch.thinking":
+            fields(["text"], ["text"])
+            if not isinstance(p["text"], str) or not p["text"]:
+                self._error("Validation", "patch.thinking text must be non-empty")
+            import json as _json
+            subtask_id = None
+            if self.open_step:
+                subtask_id = self.open_step["subtaskId"]
+            line = _json.dumps(
+                {"at": int(time.time() * 1000), "subtaskId": subtask_id, "text": p["text"]},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8") + b"\n"
+            existing_len = sum(len(_json.dumps(x, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1 for x in self.thinking_lines)
+            if existing_len + len(line) > 4 * 1000000:
+                self._error("Validation", "Patch thinking exceeds 4,000,000 bytes")
+            self.thinking_lines.append(
+                {"at": int(time.time() * 1000), "subtaskId": subtask_id, "text": p["text"]}
+            )
+            return {}
         if m == "tasks.get":
             fields(["id"], ["id"])
             x = next((x for x in self.tasks if x.get("id") == p["id"]), None)

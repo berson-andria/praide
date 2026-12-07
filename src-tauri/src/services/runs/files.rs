@@ -6,7 +6,7 @@ use crate::services::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -136,7 +136,7 @@ pub struct PatchStep {
     pub started_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", skip_serializing)]
     pub thinking: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<PatchStepResult>,
@@ -165,7 +165,7 @@ pub struct Patch {
     pub attempt: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<PatchInput>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", skip_serializing)]
     pub thinking: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<PatchResult>,
@@ -577,7 +577,7 @@ fn text_is_allowed(content: &str) -> bool {
         && content.len() <= MAX_FILE_BYTES as usize
 }
 
-fn atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<(), ServiceError> {
+pub(crate) fn atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<(), ServiceError> {
     let parent = path.parent().unwrap();
     fs::create_dir_all(parent)
         .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
@@ -689,6 +689,19 @@ pub fn reopen_failed_patch(
         patch.steps.clear();
         patch.thinking = None;
         patch.proposed_edit_count = 0;
+        if let Some(index) = path.file_stem().and_then(|stem| stem.to_str()) {
+            let thinking_path = path.with_file_name(format!("{index}.thinking.jsonl"));
+            match fs::remove_file(&thinking_path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(ServiceError::new(
+                        ServiceErrorCode::Io,
+                        error.to_string(),
+                    ));
+                }
+            }
+        }
     }
     patch.rev += 1;
     super::validate_record_text(None, Some(&patch))?;
@@ -731,6 +744,53 @@ fn running_patch_path(
             "Run has no current running patch",
         )
     })
+}
+
+pub fn append_patch_thinking(
+    project: &ProjectServices,
+    run_id: &str,
+    text: &str,
+) -> Result<(), ServiceError> {
+    if text.is_empty() {
+        return Err(ServiceError::validation("patch.thinking text must be non-empty"));
+    }
+    let (_patch, patch_path) = running_patch_path(project, run_id)?;
+    let subtask_id = _patch
+        .steps
+        .iter()
+        .rfind(|step| step.finished_at.is_none())
+        .map(|step| step.subtask_id.clone());
+    let index = patch_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| ServiceError::new(ServiceErrorCode::Corrupt, "Invalid patch index"))?;
+    let thinking_path = patch_path.with_file_name(format!("{index}.thinking.jsonl"));
+    let line = serde_json::to_vec(&serde_json::json!({
+        "at": now_ms(),
+        "subtaskId": subtask_id,
+        "text": text,
+    }))
+    .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    let mut line = line;
+    line.push(b'\n');
+    let existing_len = match fs::metadata(&thinking_path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+    };
+    let ceiling = (super::MAX_PATCH_STORED_TEXT_BYTES * 4) as u64;
+    if existing_len.saturating_add(line.len() as u64) > ceiling {
+        return Err(ServiceError::validation(
+            "Patch thinking exceeds 4,000,000 bytes",
+        ));
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&thinking_path)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    file.write_all(&line)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))
 }
 
 fn persist_running_patch(
@@ -3078,7 +3138,11 @@ mod tests {
                 .collect();
             let loaded: Patch =
                 serde_json::from_value(serde_json::to_value(&patch).unwrap()).unwrap();
-            assert_eq!(loaded.steps, patch.steps);
+            let mut expected = patch.clone();
+            for step in &mut expected.steps {
+                step.thinking = None;
+            }
+            assert_eq!(loaded.steps, expected.steps);
         }
     }
 

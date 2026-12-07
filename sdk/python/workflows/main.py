@@ -176,7 +176,7 @@ def _repair_files(collector, paths, file_budget):
 
 
 def _process_unit(
-    model, model_id, task, unit, task_notes, has_subtasks, previous, budget
+    model, model_id, task, unit, task_notes, has_subtasks, budget
 ):
     seed_paths, notes_text = _seed_paths(task, unit, task_notes)
     collector = context.FileCollector()
@@ -221,7 +221,6 @@ def _process_unit(
             notes_text,
             prompt_files,
             repair_error=repair_error,
-            previous=previous,
             has_subtasks=has_subtasks,
         )
         try:
@@ -289,7 +288,6 @@ def _process_unit(
 def main():
     try:
         run_context = run.context()
-        previous = run_context.get("previous")
         model_info = _default_model(models.list())
         if model_info is None:
             run.finish(
@@ -335,7 +333,6 @@ def main():
                             unit,
                             task_notes,
                             has_subtasks,
-                            previous,
                             budget,
                         )
                         if result["split"]:
@@ -351,7 +348,6 @@ def main():
                         unit,
                         task_notes,
                         has_subtasks,
-                        previous,
                         budget,
                     )
                     if result["split"]:
