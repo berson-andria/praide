@@ -16,6 +16,7 @@ The Tauri commands are:
 | Command | Arguments | Result |
 |---|---|---|
 | `run_start` | `taskId`, `expectedRev`, optional `feedback: { text?, attachments?: [{ path }] }` | run record |
+| `run_plan` | `taskId` | `{ taskId, taskRev, patchCount, lastPatch?, stale, run, feedback }` |
 | `run_cancel` | — | `null` |
 | `run_get` | optional `runId` | with an id, that run record; without one, active run record, last run record, or `null` |
 | `run_list` | `limit` | run records, newest first |
@@ -46,6 +47,37 @@ for the same run id, which is refreshed at run start as well.
 returns `RunActive` while a workflow is starting or active, and emits
 `run:deleted` after removing the run. A journal blocks deletion regardless of
 the patch's status, until the patch is kept or discarded.
+
+`run_start` accepts a task in `ready`, `needs_review`, `completed`, or `failed`
+status. It checks `expectedRev`, runs the shared pure `decide` function,
+validates feedback, and then performs all checks that can fail without side
+effects before its first write: it verifies workflow resolution and project
+trust, confirms that the Python SDK directory is available, and locates the
+`uv` runtime (using the same `uv --version` probe as the eventual spawn). A
+missing `uv` returns `RuntimeUnavailable` with the task's revision, status, and
+events untouched — no run directory is created and no patch file is created or
+changed. For a non-`ready` task, it applies the UI-actor transition to `ready`
+itself and then transitions `ready -> running` in the same call; every refusal
+before or after those writes leaves the task's revision, status, and events
+untouched. The one exception is an OS-level spawn error (the `uv` process
+could not be started despite locating it): the task is failed and the patch
+being started is failed with the reason. `running` returns `RunActive`, and
+`blocked` or an incomplete `dependsOn` returns `InvalidTransition`
+(`Task is not startable`).
+
+`run_plan(taskId)` is a read-only command that calls the same `decide` function
+for plain runs (`feedback = false`) and feedback runs (`feedback = true`) and
+returns `{ taskId, taskRev, patchCount, lastPatch?: { id, index, status,
+attempt, journaled }, stale, run: { allowed, kind?, blocker? }, feedback:
+{ allowed, blocker? } }`. `kind` is `"start"`, `"retry"`, `"resume"`, or
+`"taskChanged"`. `blocker` is `{ code, reason, message }` where `code` and
+`message` match `run_start` and `reason` is one of `"running"`, `"pendingPatch"`,
+`"journaledFailure"`, `"unchanged"`, `"dependency"`, `"noRun"`, or
+`"taskStatus"`. `stale` is true when the last patch's `input.taskHash` exists
+and differs from the current task hash (false with no patch or for a legacy
+patch without a hash). `run_plan` does not check workflow trust, workflow
+choice, the `uv` runtime, or model settings; those stay with `workflow_status`
+and `run_start` errors.
 
 The first successful start for a task creates one run and patch 1 with status
 `running`, attempt 1, and task input before the child is spawned. Its
@@ -542,7 +574,9 @@ Run data is stored under `.praide/runs/<runId>/`:
 
 ### Exit and status rules
 
-After trust and revision checks, the task moves from `ready` to `running`.
+After revision, decision, feedback, and trust checks, a `needs_review`,
+`completed`, or `failed` task is reset to `ready` and the task moves from
+`ready` to `running`.
 `run.finish` stores a requested outcome. The host waits up to five seconds for
 the child to exit, then kills the remaining process tree; the requested
 `needs_review` or `failed` outcome is retained regardless of the process exit

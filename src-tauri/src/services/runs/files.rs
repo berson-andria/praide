@@ -3,13 +3,11 @@ use crate::services::{
     service_error::{now_ms, ChangeEvent, EventSink, ServiceError, ServiceErrorCode},
     storage::ensure_praide_dir,
 };
-use serde::de::Visitor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fmt,
     fs::{self, OpenOptions},
-    io::{self, BufReader, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -287,40 +285,10 @@ struct PatchListFile {
     path: String,
     op: PatchOp,
     #[serde(default)]
-    base_sha256: Option<IgnoredPatchText>,
+    base_sha256: Option<serde::de::IgnoredAny>,
     #[serde(default)]
-    before: Option<IgnoredPatchText>,
-    after: IgnoredPatchText,
-}
-
-#[derive(Debug)]
-struct IgnoredPatchText;
-
-impl<'de> Deserialize<'de> for IgnoredPatchText {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct StringVisitor;
-
-        impl<'de> Visitor<'de> for StringVisitor {
-            type Value = IgnoredPatchText;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a string")
-            }
-
-            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(IgnoredPatchText)
-            }
-
-            fn visit_borrowed_str<E>(self, _: &'de str) -> Result<Self::Value, E> {
-                Ok(IgnoredPatchText)
-            }
-        }
-
-        deserializer.deserialize_str(StringVisitor)
-    }
+    before: Option<serde::de::IgnoredAny>,
+    after: serde::de::IgnoredAny,
 }
 
 impl PatchListRecord {
@@ -1491,9 +1459,8 @@ pub fn patch_list(
         if !numeric_patch_record(&path) {
             continue;
         }
-        if let Ok(file) = fs::File::open(&path) {
-            if let Ok(record) = serde_json::from_reader::<_, PatchListRecord>(BufReader::new(file))
-            {
+        if let Ok(bytes) = fs::read(&path) {
+            if let Ok(record) = serde_json::from_slice::<PatchListRecord>(&bytes) {
                 records.push(record);
             }
         }
@@ -4053,6 +4020,65 @@ mod tests {
                 .unwrap()
                 .summary(true)
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn patch_list_benchmark_100_records_4mib() {
+        // -----------------------------------------------------------------
+        // Fixture: 100 patch records, each with ~4 MiB of `after` text.
+        // Fixture creation is intentionally excluded from all timings.
+        // -----------------------------------------------------------------
+        let directory = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(directory.path());
+        let run_id = "patch-list-bench";
+        let patch_directory_path = patch_directory(project.as_ref(), run_id);
+        fs::create_dir_all(&patch_directory_path).unwrap();
+
+        let large_text = "x".repeat(4 * 1024 * 1024);
+        for index in 1..=100u64 {
+            let mut patch = bare_patch(run_id, &format!("bench-patch-{index}"), &task_id, "bench");
+            patch.status = PatchStatus::Pending;
+            patch.created_at = index;
+            patch.files.push(PatchFile {
+                path: "large.txt".into(),
+                op: PatchOp::Create,
+                base_sha256: None,
+                before: None,
+                after: large_text.clone(),
+            });
+            atomic_json(&patch_directory_path.join(format!("{index}.json")), &patch).unwrap();
+        }
+
+        println!("--- patch_list benchmark (debug build) ---");
+
+        // (a) Old path: full Patch deserialization via patch_records
+        let mut old_times = Vec::with_capacity(3);
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let records = patch_records(project.as_ref(), run_id).unwrap();
+            old_times.push(t.elapsed());
+            assert_eq!(records.len(), 100);
+        }
+        for (i, d) in old_times.iter().enumerate() {
+            println!("  (a) patch_records  run {}: {:.2} ms", i + 1, d.as_secs_f64() * 1000.0);
+        }
+
+        // (b) Current light path: patch_list with PatchListRecord / IgnoredPatchText
+        let mut new_times = Vec::with_capacity(3);
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let summaries = patch_list(project.as_ref(), run_id).unwrap();
+            new_times.push(t.elapsed());
+            assert_eq!(summaries.len(), 100);
+        }
+        for (i, d) in new_times.iter().enumerate() {
+            println!("  (b) patch_list     run {}: {:.2} ms", i + 1, d.as_secs_f64() * 1000.0);
+        }
+
+        let old_avg = old_times.iter().map(|d| d.as_secs_f64()).sum::<f64>() / 3.0 * 1000.0;
+        let new_avg = new_times.iter().map(|d| d.as_secs_f64()).sum::<f64>() / 3.0 * 1000.0;
+        println!("  avg (a): {old_avg:.2} ms  avg (b): {new_avg:.2} ms");
     }
 
     #[test]

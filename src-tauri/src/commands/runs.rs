@@ -3,7 +3,7 @@ use crate::services::{
     project::{ProjectState, TauriEventSink},
     runs::files::RunFeedback,
     runs::workflows::{WorkflowCreated, WorkflowStatus, WorkflowTemplate, WorkflowTrustStatus},
-    runs::{RunManager, RunRecord},
+    runs::{RunManager, RunPlan, RunRecord},
     service_error::ServiceError,
 };
 use serde::Serialize;
@@ -47,6 +47,15 @@ pub async fn run_start(
 #[tauri::command]
 pub async fn run_cancel(runs: State<'_, RunManager>) -> Result<(), ServiceError> {
     runs.run_cancel()
+}
+
+#[tauri::command]
+pub async fn run_plan(
+    task_id: String,
+    projects: State<'_, ProjectState>,
+    runs: State<'_, RunManager>,
+) -> Result<RunPlan, ServiceError> {
+    runs.run_plan(&projects, &task_id)
 }
 
 #[tauri::command]
