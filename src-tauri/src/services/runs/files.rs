@@ -2916,7 +2916,7 @@ mod tests {
                 kind: PatchInputKind::Task,
                 text: String::new(),
                 task_rev: task.rev,
-                task_hash: super::super::task_hash(&task).unwrap(),
+                task_hash: crate::services::runs::plan::task_hash(&task).unwrap(),
                 attachments: Vec::new(),
             };
             create_running_patch_at(project.as_ref(), "patch-limit", &task, index, input, &sink)
@@ -2936,7 +2936,7 @@ mod tests {
                 kind: PatchInputKind::Task,
                 text: String::new(),
                 task_rev: task.rev,
-                task_hash: super::super::task_hash(&task).unwrap(),
+                task_hash: crate::services::runs::plan::task_hash(&task).unwrap(),
                 attachments: Vec::new(),
             },
             &sink,
@@ -3245,7 +3245,7 @@ mod tests {
             kind: PatchInputKind::Task,
             text: String::new(),
             task_rev: task.rev,
-            task_hash: super::super::task_hash(&task).unwrap(),
+            task_hash: crate::services::runs::plan::task_hash(&task).unwrap(),
             attachments: Vec::new(),
         };
         let sink = RecordingSink::default();
@@ -4023,6 +4023,77 @@ mod tests {
     }
 
     #[test]
+    fn patch_list_accepts_create_modify_legacy_and_empty_file_shapes() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(directory.path());
+        let run_id = "patch-list-shapes";
+        let patch_directory = patch_directory(project.as_ref(), run_id);
+        fs::create_dir_all(&patch_directory).unwrap();
+
+        let records = [
+            serde_json::json!({
+                "id": "create-only",
+                "runId": run_id,
+                "taskId": task_id,
+                "status": "applied",
+                "createdAt": 1,
+                "files": [{
+                    "path": "create.txt",
+                    "op": "create",
+                    "after": "created"
+                }]
+            }),
+            serde_json::json!({
+                "id": "modify",
+                "runId": run_id,
+                "taskId": task_id,
+                "status": "applied",
+                "createdAt": 2,
+                "files": [{
+                    "path": "modify.txt",
+                    "op": "modify",
+                    "baseSha256": sha256(b"before"),
+                    "before": "before",
+                    "after": "after"
+                }]
+            }),
+            serde_json::json!({
+                "id": "legacy",
+                "runId": run_id,
+                "taskId": task_id,
+                "status": "applied",
+                "createdAt": 3
+            }),
+            serde_json::json!({
+                "id": "no-files",
+                "runId": run_id,
+                "taskId": task_id,
+                "status": "applied",
+                "createdAt": 4,
+                "files": []
+            }),
+        ];
+        for (index, record) in records.iter().enumerate() {
+            fs::write(
+                patch_directory.join(format!("{}.json", index + 1)),
+                serde_json::to_vec(record).unwrap(),
+            )
+            .unwrap();
+        }
+
+        let summaries = patch_list(project.as_ref(), run_id).unwrap();
+        assert_eq!(summaries.len(), records.len());
+        for id in ["create-only", "modify", "legacy", "no-files"] {
+            let summary = summaries
+                .iter()
+                .find(|summary| summary.id == id)
+                .unwrap_or_else(|| panic!("missing summary for {id}"));
+            let full = patch_get(project.as_ref(), run_id, id).unwrap();
+            assert_eq!(*summary, full.summary(false), "{id}");
+        }
+    }
+
+    #[test]
     #[ignore]
     fn patch_list_benchmark_100_records_4mib() {
         // -----------------------------------------------------------------
@@ -4061,7 +4132,11 @@ mod tests {
             assert_eq!(records.len(), 100);
         }
         for (i, d) in old_times.iter().enumerate() {
-            println!("  (a) patch_records  run {}: {:.2} ms", i + 1, d.as_secs_f64() * 1000.0);
+            println!(
+                "  (a) patch_records  run {}: {:.2} ms",
+                i + 1,
+                d.as_secs_f64() * 1000.0
+            );
         }
 
         // (b) Current light path: patch_list with PatchListRecord / IgnoredPatchText
@@ -4073,7 +4148,11 @@ mod tests {
             assert_eq!(summaries.len(), 100);
         }
         for (i, d) in new_times.iter().enumerate() {
-            println!("  (b) patch_list     run {}: {:.2} ms", i + 1, d.as_secs_f64() * 1000.0);
+            println!(
+                "  (b) patch_list     run {}: {:.2} ms",
+                i + 1,
+                d.as_secs_f64() * 1000.0
+            );
         }
 
         let old_avg = old_times.iter().map(|d| d.as_secs_f64()).sum::<f64>() / 3.0 * 1000.0;

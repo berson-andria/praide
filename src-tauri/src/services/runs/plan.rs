@@ -1,7 +1,4 @@
-use crate::services::{
-    project::ProjectServices,
-    service_error::ServiceError,
-};
+use crate::services::{project::ProjectServices, service_error::ServiceError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -106,16 +103,13 @@ pub fn load_run_decision_context(
     task: &crate::types::task::TaskItem,
     active_run: bool,
 ) -> Result<RunDecisionContext, ServiceError> {
-    let dependency_completed = !task
-        .depends_on
-        .as_ref()
-        .is_some_and(|dependency_id| {
-            project
-                .tasks
-                .get(dependency_id)
-                .map(|dependency| dependency.status != crate::types::task::TaskStatus::Completed)
-                .unwrap_or(true)
-        });
+    let dependency_completed = !task.depends_on.as_ref().is_some_and(|dependency_id| {
+        project
+            .tasks
+            .get(dependency_id)
+            .map(|dependency| dependency.status != crate::types::task::TaskStatus::Completed)
+            .unwrap_or(true)
+    });
     let mut existing_run = super::task_run_record(project, task)?;
     let mut existing_patches = Vec::new();
     if let Some(record) = existing_run.as_ref() {
@@ -130,8 +124,12 @@ pub fn load_run_decision_context(
         }
         _ => false,
     };
-    let task_hash = task_hash(task)
-        .map_err(|error| ServiceError::new(crate::services::service_error::ServiceErrorCode::Io, error.to_string()))?;
+    let task_hash = task_hash(task).map_err(|error| {
+        ServiceError::new(
+            crate::services::service_error::ServiceErrorCode::Io,
+            error.to_string(),
+        )
+    })?;
     Ok(RunDecisionContext {
         active_run,
         dependency_completed,
@@ -156,17 +154,17 @@ pub fn decide(
             message: "A workflow run is already active".into(),
         });
     }
-    if task.status == TaskStatus::Blocked {
-        return Err(RunPlanBlocker {
-            code: crate::services::service_error::ServiceErrorCode::InvalidTransition,
-            reason: RunPlanBlockerReason::TaskStatus,
-            message: "Task is not startable".into(),
-        });
-    }
     if !ctx.dependency_completed {
         return Err(RunPlanBlocker {
             code: crate::services::service_error::ServiceErrorCode::InvalidTransition,
             reason: RunPlanBlockerReason::Dependency,
+            message: "waiting for its dependency to be completed".into(),
+        });
+    }
+    if task.status == TaskStatus::Blocked {
+        return Err(RunPlanBlocker {
+            code: crate::services::service_error::ServiceErrorCode::InvalidTransition,
+            reason: RunPlanBlockerReason::TaskStatus,
             message: "Task is not startable".into(),
         });
     }
@@ -233,7 +231,9 @@ pub fn decide(
                 Err(RunPlanBlocker {
                     code: crate::services::service_error::ServiceErrorCode::Validation,
                     reason: RunPlanBlockerReason::Unchanged,
-                    message: "nothing changed since the last response: send feedback or edit the task".into(),
+                    message:
+                        "nothing changed since the last response: send feedback or edit the task"
+                            .into(),
                 })
             }
         }

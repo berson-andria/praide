@@ -1221,7 +1221,7 @@ mod tests {
                 kind: files::PatchInputKind::Task,
                 text: String::new(),
                 task_rev: task.rev,
-                task_hash: super::super::task_hash(&task).unwrap(),
+                task_hash: crate::services::runs::plan::task_hash(&task).unwrap(),
                 attachments: Vec::new(),
             },
             context.sink.as_ref(),

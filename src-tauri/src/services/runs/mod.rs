@@ -13,15 +13,15 @@ use crate::services::{
 };
 use serde::{Deserialize, Serialize};
 
-// Re-export decision logic types and functions from plan module
-#[allow(unused_imports)]
-pub use plan::{
-    decide, Decision, load_run_decision_context, RunPlan,
-    RunPlanBlocker, RunPlanBlockerReason, RunPlanFeedback, RunPlanKind, RunPlanPatch, RunPlanRun,
-    task_hash,
+pub use plan::RunPlan;
+
+use plan::{
+    decide, load_run_decision_context, Decision, RunPlanBlockerReason, RunPlanFeedback,
+    RunPlanKind, RunPlanPatch, RunPlanRun,
 };
 
 use std::{
+    ffi::OsStr,
     fs::{self, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -446,38 +446,97 @@ fn apply_spawn_environment(command: &mut Command, config: &LaunchConfig) {
         .env("PYTHONUTF8", "1");
 }
 
+fn resolve_uv() -> io::Result<PathBuf> {
+    resolve_in_path_with(
+        "uv",
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("PATHEXT").as_deref(),
+    )
+}
+
+fn resolve_in_path_with(
+    name: &str,
+    path: Option<&OsStr>,
+    pathext: Option<&OsStr>,
+) -> io::Result<PathBuf> {
+    let Some(path) = path else {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "PATH is not set"));
+    };
+    let mut candidates = Vec::new();
+    for directory in std::env::split_paths(path) {
+        #[cfg(windows)]
+        {
+            let extensions = pathext
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
+            if Path::new(name).extension().is_some() {
+                candidates.push(directory.join(name));
+            } else {
+                for extension in extensions.split(';').filter(|value| !value.is_empty()) {
+                    candidates.push(directory.join(format!("{name}{extension}")));
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pathext;
+            candidates.push(directory.join(name));
+        }
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if candidate
+                    .metadata()
+                    .map(|metadata| metadata.permissions().mode() & 0o111 == 0)
+                    .unwrap_or(true)
+                {
+                    continue;
+                }
+            }
+            return Ok(candidate);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("could not find {name} on PATH"),
+    ))
+}
+
+fn uv_command(uv: &Path, config: &LaunchConfig) -> Command {
+    let mut command = Command::new(uv);
+    command
+        .arg("run")
+        .arg("--script")
+        .arg(&config.script)
+        .current_dir(&config.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_spawn_environment(&mut command, config);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+}
+
 impl ChildLauncher for SystemLauncher {
     fn locate(&self) -> io::Result<()> {
-        Command::new("uv")
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .map(|_| ())
+        resolve_uv().map(|_| ())
     }
 
     fn spawn(&self, config: &LaunchConfig) -> io::Result<Box<dyn ChildProcess>> {
-        let mut command = Command::new("uv");
-        command
-            .arg("run")
-            .arg("--script")
-            .arg(&config.script)
-            .current_dir(&config.root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        apply_spawn_environment(&mut command, config);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
+        let uv = resolve_uv()?;
+        let mut command = uv_command(&uv, config);
         let mut child = command.spawn()?;
         #[cfg(windows)]
         let process_tree = match WindowsJob::assign(&child) {
@@ -901,7 +960,8 @@ impl RunManager {
             ));
         }
         let ctx = load_run_decision_context(&project, &current_task, false)?;
-        let decision = decide(&current_task, &ctx, feedback.is_some()).map_err(ServiceError::from)?;
+        let decision =
+            decide(&current_task, &ctx, feedback.is_some()).map_err(ServiceError::from)?;
         let feedback = feedback
             .map(|value| files::validate_feedback(&project.root, value))
             .transpose()?;
@@ -943,7 +1003,7 @@ impl RunManager {
         if let Err(error) = self.inner.launcher.locate() {
             return Err(ServiceError::new(
                 ServiceErrorCode::RuntimeUnavailable,
-                format!("Could not start uv: {error}"),
+                format!("Could not find uv: {error}"),
             ));
         }
         let verified_workflow = workflows::resolve_active_with_dirs(
@@ -969,7 +1029,8 @@ impl RunManager {
             task_hash: task_hash.clone(),
             attachments: Vec::new(),
         };
-        let (run_id, existing_patch, mut append_input, resume_journal) = match decision {            Decision::Start => {
+        let (run_id, existing_patch, mut append_input, resume_journal) = match decision {
+            Decision::Start => {
                 let run_id = uuid::Uuid::new_v4().to_string();
                 (run_id, None, Some((1, task_input.clone())), false)
             }
@@ -1424,13 +1485,16 @@ impl RunManager {
         };
         let task = project.tasks.get(task_id)?;
         let ctx = load_run_decision_context(&project, &task, active_run)?;
-        let last_patch = ctx.existing_patches.last().map(|(index, patch)| RunPlanPatch {
-            id: patch.id.clone(),
-            index: *index,
-            status: patch.status,
-            attempt: patch.attempt,
-            journaled: ctx.last_patch_journaled,
-        });
+        let last_patch = ctx
+            .existing_patches
+            .last()
+            .map(|(index, patch)| RunPlanPatch {
+                id: patch.id.clone(),
+                index: *index,
+                status: patch.status,
+                attempt: patch.attempt,
+                journaled: ctx.last_patch_journaled,
+            });
         let stale = ctx
             .existing_patches
             .last()
@@ -1445,7 +1509,9 @@ impl RunManager {
                     Decision::Resume => RunPlanKind::Resume,
                     Decision::TaskChanged => RunPlanKind::TaskChanged,
                     Decision::AppendFeedback => {
-                        unreachable!("decide with feedback_present=false never returns AppendFeedback")
+                        unreachable!(
+                            "decide with feedback_present=false never returns AppendFeedback"
+                        )
                     }
                 }),
                 blocker: None,
@@ -2397,6 +2463,7 @@ impl RunManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::runs::plan::task_hash;
 
     #[test]
     fn spawn_environment_has_utf8_and_rpc_values() {
@@ -4687,6 +4754,42 @@ mod tests {
     }
 
     #[test]
+    fn missing_sdk_dir_returns_runtime_unavailable_with_task_untouched() {
+        let h = harness(Duration::from_secs(3), false);
+        let empty_manifest = tempdir().unwrap();
+        let manager = RunManager::with_options(
+            Arc::new(FakeLauncher {
+                state: h.fake.clone(),
+            }),
+            Duration::from_secs(3),
+            Some(h._data.path().to_path_buf()),
+            empty_manifest.path().to_path_buf(),
+            None,
+        );
+        let services = h.project.services().unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+        let events_before = h.sink.events().len();
+
+        let error = manager
+            .run_start_with_feedback(
+                &h.project,
+                h.task_id.clone(),
+                task.rev,
+                None,
+                Arc::new(Registry::default()),
+                Arc::new(h.sink.clone()),
+            )
+            .unwrap_err();
+
+        assert_eq!(error.code, ServiceErrorCode::RuntimeUnavailable);
+        let after = services.tasks.get(&h.task_id).unwrap();
+        assert_eq!(after.rev, task.rev, "sdk: rev must not change");
+        assert_eq!(after.status, task.status, "sdk: status must not change");
+        assert_eq!(h.sink.events().len(), events_before, "sdk: no events");
+        assert!(!h._root.path().join(".praide/runs").exists());
+    }
+
+    #[test]
     fn missing_uv_returns_runtime_unavailable_with_task_untouched() {
         // Covers all four accepted-task statuses. For each one the task's rev,
         // status and event list must be unchanged by a failed run_start, and no
@@ -4732,8 +4835,16 @@ mod tests {
             assert_eq!(error.code, ServiceErrorCode::RuntimeUnavailable);
             let task_after = services.tasks.get(&h.task_id).unwrap();
             assert_eq!(task_after.rev, task_before.rev, "ready: rev changed");
-            assert_eq!(task_after.status, TaskStatus::Ready, "ready: status changed");
-            assert_eq!(h.sink.events().len(), events_before, "ready: unexpected events");
+            assert_eq!(
+                task_after.status,
+                TaskStatus::Ready,
+                "ready: status changed"
+            );
+            assert_eq!(
+                h.sink.events().len(),
+                events_before,
+                "ready: unexpected events"
+            );
             assert_eq!(
                 run_dir_snapshot(h._root.path()),
                 snapshot_before,
@@ -4779,7 +4890,11 @@ mod tests {
                 )
                 .unwrap_err();
 
-            assert_eq!(error.code, ServiceErrorCode::RuntimeUnavailable, "needs_review: wrong code");
+            assert_eq!(
+                error.code,
+                ServiceErrorCode::RuntimeUnavailable,
+                "needs_review: wrong code"
+            );
             let task_after = services.tasks.get(&h.task_id).unwrap();
             assert_eq!(task_after.rev, task_before.rev, "needs_review: rev changed");
             assert_eq!(
@@ -4833,7 +4948,11 @@ mod tests {
                 )
                 .unwrap_err();
 
-            assert_eq!(error.code, ServiceErrorCode::RuntimeUnavailable, "completed: wrong code");
+            assert_eq!(
+                error.code,
+                ServiceErrorCode::RuntimeUnavailable,
+                "completed: wrong code"
+            );
             let task_after = services.tasks.get(&h.task_id).unwrap();
             assert_eq!(task_after.rev, task_before.rev, "completed: rev changed");
             assert_eq!(
@@ -5634,13 +5753,17 @@ mod tests {
         assert_eq!(err.code, ServiceErrorCode::StaleRev);
         let after = services.tasks.get(&h.task_id).unwrap();
         assert_eq!(after.rev, current.rev, "stale-rev: rev must not advance");
-        assert_eq!(after.status, TaskStatus::NeedsReview, "stale-rev: status must stay");
+        assert_eq!(
+            after.status,
+            TaskStatus::NeedsReview,
+            "stale-rev: status must stay"
+        );
         assert_eq!(h.sink.events().len(), events_before, "stale-rev: no events");
         assert!(!h._root.path().join(".praide/runs").join("extra").exists());
     }
 
     #[test]
-    fn unchanged_task_with_no_workflow_choice_returns_choice_required_untouched() {
+    fn fresh_task_with_no_entry_and_no_choice_returns_choice_required_untouched() {
         // Fresh task (decide returns Start), but project has no-entry and
         // no remembered choice → WorkflowChoiceRequired, task untouched.
         // Build a harness whose project has a no-entry workflow folder.
@@ -5688,19 +5811,69 @@ mod tests {
         assert_eq!(err.code, ServiceErrorCode::WorkflowChoiceRequired);
         let after = project.services().unwrap().tasks.get(&task.id).unwrap();
         assert_eq!(after.rev, task.rev, "choice-required: rev must not change");
-        assert_eq!(after.status, task.status, "choice-required: status must not change");
-        assert_eq!(sink.events().len(), events_before, "choice-required: no events");
+        assert_eq!(
+            after.status, task.status,
+            "choice-required: status must not change"
+        );
+        assert_eq!(
+            sink.events().len(),
+            events_before,
+            "choice-required: no events"
+        );
     }
 
     #[test]
-    fn pending_patch_with_untrusted_project_workflow_returns_trust_required_untouched() {
-        // A task with a pending patch: decide() would return PatchConflict.
-        // However the trust check fires first (after decide) — wait, the
-        // actual order in start_reserved is: rev check → decide → feedback
-        // validate → workflow resolve → trust check → sdk → uv.
-        // So decide() fires before trust; PatchConflict is returned first.
-        // This test documents the actual order: PatchConflict takes precedence
-        // over TrustRequired when there is a pending patch.
+    fn unchanged_task_with_no_workflow_choice_returns_validation_unchanged_untouched() {
+        // A finished task with an applied patch and a matching task hash is
+        // Validation("unchanged") before workflow resolution, so a no-entry
+        // project with no remembered choice does not produce ChoiceRequired.
+        let h = harness(Duration::from_secs(3), false);
+        start(&h).unwrap();
+        finish_active(&h, 0);
+
+        let workflow_dir = h._root.path().join(".praide/workflows");
+        fs::remove_file(workflow_dir.join(workflows::ENTRY_FILE)).unwrap();
+        fs::write(workflow_dir.join("helper.py"), b"# no entry").unwrap();
+        assert!(h.manager.workflow_status(&h.project).unwrap().needs_choice);
+
+        let services = h.project.services().unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+        let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
+        let blocker = plan.run.blocker.as_ref().unwrap();
+        assert_eq!(blocker.code, ServiceErrorCode::Validation);
+        assert_eq!(blocker.reason, RunPlanBlockerReason::Unchanged);
+
+        let events_before = h.sink.events().len();
+        let err = h
+            .manager
+            .run_start_with_feedback(
+                &h.project,
+                h.task_id.clone(),
+                task.rev,
+                None,
+                Arc::new(Registry::default()),
+                Arc::new(h.sink.clone()),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, ServiceErrorCode::Validation);
+        assert_eq!(
+            err.message,
+            "nothing changed since the last response: send feedback or edit the task"
+        );
+        let after = services.tasks.get(&h.task_id).unwrap();
+        assert_eq!(after.rev, task.rev, "unchanged: rev must not change");
+        assert_eq!(
+            after.status, task.status,
+            "unchanged: status must not change"
+        );
+        assert_eq!(h.sink.events().len(), events_before, "unchanged: no events");
+    }
+
+    #[test]
+    fn pending_patch_with_untrusted_project_workflow_returns_patch_conflict_untouched() {
+        // decide() runs before workflow resolution and trust, so a pending
+        // patch returns PatchConflict even when the project workflow is
+        // untrusted. This pins that precedence.
         let h = harness(Duration::from_secs(3), false);
         let run = start(&h).unwrap();
         let services = h.project.services().unwrap();
@@ -5725,6 +5898,11 @@ mod tests {
         let _ = fs::remove_file(h._data.path().join("workflow-trust.json"));
 
         let task = services.tasks.get(&h.task_id).unwrap();
+        let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
+        let blocker = plan.run.blocker.as_ref().unwrap();
+        assert_eq!(blocker.code, ServiceErrorCode::PatchConflict);
+        assert_eq!(blocker.reason, RunPlanBlockerReason::PendingPatch);
+
         let events_before = h.sink.events().len();
         let err = h
             .manager
@@ -5738,13 +5916,259 @@ mod tests {
             )
             .unwrap_err();
 
-        // decide() returns PatchConflict for a pending patch before the trust check.
-        assert_eq!(err.code, ServiceErrorCode::PatchConflict,
-            "pending patch: decide fires before trust, so PatchConflict wins");
+        assert_eq!(
+            err.code,
+            ServiceErrorCode::PatchConflict,
+            "pending patch: decide fires before trust, so PatchConflict wins"
+        );
         let after = services.tasks.get(&h.task_id).unwrap();
         assert_eq!(after.rev, task.rev, "trust/pending: rev must not change");
-        assert_eq!(after.status, task.status, "trust/pending: status must not change");
-        assert_eq!(h.sink.events().len(), events_before, "trust/pending: no events");
+        assert_eq!(
+            after.status, task.status,
+            "trust/pending: status must not change"
+        );
+        assert_eq!(
+            h.sink.events().len(),
+            events_before,
+            "trust/pending: no events"
+        );
+    }
+
+    #[test]
+    fn fresh_task_with_untrusted_project_workflow_returns_trust_required_untouched() {
+        let h = harness(Duration::from_secs(3), false);
+        let _ = fs::remove_file(h._data.path().join("workflow-trust.json"));
+        let services = h.project.services().unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+
+        let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
+        assert_eq!(plan.run.kind, Some(RunPlanKind::Start));
+        assert!(plan.run.blocker.is_none());
+
+        let events_before = h.sink.events().len();
+        let err = h
+            .manager
+            .run_start_with_feedback(
+                &h.project,
+                h.task_id.clone(),
+                task.rev,
+                None,
+                Arc::new(Registry::default()),
+                Arc::new(h.sink.clone()),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, ServiceErrorCode::TrustRequired);
+        let after = services.tasks.get(&h.task_id).unwrap();
+        assert_eq!(after.rev, task.rev, "untrusted: rev must not change");
+        assert_eq!(
+            after.status, task.status,
+            "untrusted: status must not change"
+        );
+        assert_eq!(h.sink.events().len(), events_before, "untrusted: no events");
+    }
+
+    #[test]
+    fn invalid_feedback_returns_validation_before_workflow_trust() {
+        let h = harness(Duration::from_secs(3), false);
+        start(&h).unwrap();
+        finish_active(&h, 0);
+        let _ = fs::remove_file(h._data.path().join("workflow-trust.json"));
+        let services = h.project.services().unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+
+        let events_before = h.sink.events().len();
+        let err = h
+            .manager
+            .run_start_with_feedback(
+                &h.project,
+                h.task_id.clone(),
+                task.rev,
+                Some(files::RunFeedback {
+                    text: Some(String::new()),
+                    attachments: None,
+                }),
+                Arc::new(Registry::default()),
+                Arc::new(h.sink.clone()),
+            )
+            .unwrap_err();
+        assert_eq!(
+            err.code,
+            ServiceErrorCode::Validation,
+            "feedback validation fires before workflow trust"
+        );
+        assert_eq!(err.message, "Feedback must contain text or attachments");
+        let after = services.tasks.get(&h.task_id).unwrap();
+        assert_eq!(after.rev, task.rev, "feedback: rev must not change");
+        assert_eq!(
+            after.status, task.status,
+            "feedback: status must not change"
+        );
+        assert_eq!(h.sink.events().len(), events_before, "feedback: no events");
+    }
+
+    #[test]
+    fn active_run_on_another_task_returns_run_active_before_stale_rev() {
+        let h = harness(Duration::from_secs(3), false);
+        start(&h).unwrap();
+        let services = h.project.services().unwrap();
+        let other = services
+            .tasks
+            .create(crate::types::task::TaskItem::new("other task"))
+            .unwrap();
+
+        let plan = h.manager.run_plan(&h.project, &other.id).unwrap();
+        let blocker = plan.run.blocker.as_ref().unwrap();
+        assert_eq!(blocker.code, ServiceErrorCode::RunActive);
+        assert_eq!(blocker.reason, RunPlanBlockerReason::Running);
+
+        let events_before = h.sink.events().len();
+        let err = h
+            .manager
+            .run_start_with_feedback(
+                &h.project,
+                other.id.clone(),
+                other.rev.saturating_sub(1),
+                None,
+                Arc::new(Registry::default()),
+                Arc::new(h.sink.clone()),
+            )
+            .unwrap_err();
+        assert_eq!(
+            err.code,
+            ServiceErrorCode::RunActive,
+            "the active-run reservation wins over a stale task revision"
+        );
+        let after = services.tasks.get(&other.id).unwrap();
+        assert_eq!(after.rev, other.rev, "other task: rev must not change");
+        assert_eq!(
+            after.status, other.status,
+            "other task: status must not change"
+        );
+        assert_eq!(
+            h.sink.events().len(),
+            events_before,
+            "other task: no events"
+        );
+    }
+
+    #[test]
+    fn starting_run_on_another_task_returns_run_active_for_plan_and_start() {
+        let h = harness(Duration::from_secs(3), false);
+        let services = h.project.services().unwrap();
+        let other = services
+            .tasks
+            .create(crate::types::task::TaskItem::new("other task"))
+            .unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+        let observed = Arc::new(Mutex::new(None));
+
+        let started = {
+            let observed = observed.clone();
+            h.manager.run_start_with_hooks(
+                &h.project,
+                h.task_id.clone(),
+                task.rev,
+                Arc::new(h.sink.clone()),
+                || Ok(()),
+                || {
+                    let plan = h.manager.run_plan(&h.project, &other.id).unwrap();
+                    let error = h
+                        .manager
+                        .run_start_with_feedback(
+                            &h.project,
+                            other.id.clone(),
+                            other.rev.saturating_sub(1),
+                            None,
+                            Arc::new(Registry::default()),
+                            Arc::new(h.sink.clone()),
+                        )
+                        .unwrap_err();
+                    *observed.lock().unwrap() = Some((plan, error.code));
+                },
+            )
+        };
+        assert!(started.is_ok());
+
+        let (plan, code) = observed.lock().unwrap().take().unwrap();
+        let blocker = plan.run.blocker.as_ref().unwrap();
+        assert_eq!(blocker.code, ServiceErrorCode::RunActive);
+        assert_eq!(blocker.reason, RunPlanBlockerReason::Running);
+        assert_eq!(code, ServiceErrorCode::RunActive);
+        let after = services.tasks.get(&other.id).unwrap();
+        assert_eq!(after.rev, other.rev, "other task: rev must not change");
+        assert_eq!(
+            after.status, other.status,
+            "other task: status must not change"
+        );
+        finish_active(&h, 0);
+    }
+
+    fn write_task_record(h: &Harness, task: &crate::types::task::TaskItem) {
+        let task_path = h
+            ._root
+            .path()
+            .join(".praide/tasks")
+            .join(format!("{}.json", task.id));
+        fs::write(task_path, serde_json::to_vec_pretty(task).unwrap()).unwrap();
+    }
+
+    fn save_task_record(h: &Harness, task: &crate::types::task::TaskItem) {
+        write_task_record(h, task);
+        h.project.services().unwrap().tasks.load().unwrap();
+    }
+
+    #[test]
+    fn blocked_task_with_incomplete_dependency_reports_dependency_before_task_status() {
+        let h = harness(Duration::from_secs(3), false);
+        let services = h.project.services().unwrap();
+        let dependency = services
+            .tasks
+            .create(crate::types::task::TaskItem::new("incomplete dependency"))
+            .unwrap();
+        let mut task = services.tasks.get(&h.task_id).unwrap();
+        task.status = TaskStatus::Blocked;
+        task.depends_on = Some(dependency.id.clone());
+        save_task_record(&h, &task);
+
+        let task = services.tasks.get(&h.task_id).unwrap();
+        let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
+        let blocker = plan.run.blocker.as_ref().unwrap();
+        assert_eq!(blocker.code, ServiceErrorCode::InvalidTransition);
+        assert_eq!(blocker.reason, RunPlanBlockerReason::Dependency);
+        assert_eq!(
+            blocker.message,
+            "waiting for its dependency to be completed"
+        );
+
+        let events_before = h.sink.events().len();
+        let error = start(&h).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::InvalidTransition);
+        assert_eq!(error.message, "waiting for its dependency to be completed");
+        let after = services.tasks.get(&h.task_id).unwrap();
+        assert_eq!(after.rev, task.rev, "dependency: rev must not change");
+        assert_eq!(
+            after.status, task.status,
+            "dependency: status must not change"
+        );
+        assert_eq!(
+            h.sink.events().len(),
+            events_before,
+            "dependency: no events"
+        );
+
+        // taskStatus remains reachable only for a blocked task whose dependency
+        // is already completed or absent (normal reconcile would set it ready).
+        let mut task = task;
+        task.depends_on = None;
+        write_task_record(&h, &task);
+        let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
+        let blocker = plan.run.blocker.as_ref().unwrap();
+        assert_eq!(blocker.code, ServiceErrorCode::InvalidTransition);
+        assert_eq!(blocker.reason, RunPlanBlockerReason::TaskStatus);
+        assert_eq!(blocker.message, "Task is not startable");
+        let error = start(&h).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::InvalidTransition);
+        assert_eq!(error.message, "Task is not startable");
     }
 
     #[derive(Clone, Copy)]
@@ -5772,10 +6196,7 @@ mod tests {
         DiscardedChanged,
     }
 
-    fn setup_matrix_harness(
-        task_state: MatrixTaskState,
-        patch_state: MatrixPatchState,
-    ) -> Harness {
+    fn setup_matrix_harness(task_state: MatrixTaskState, patch_state: MatrixPatchState) -> Harness {
         let h = harness(Duration::from_secs(3), false);
         let services = h.project.services().unwrap();
         let dep_id = if matches!(task_state, MatrixTaskState::DependencyIncomplete) {
@@ -5798,7 +6219,8 @@ mod tests {
                 MatrixPatchState::Running => {}
                 MatrixPatchState::PendingNoJournal => {
                     finish_active(&h, 0);
-                    let mut updated_patch = files::patch_get(&services, &run_id, &patch.id).unwrap();
+                    let mut updated_patch =
+                        files::patch_get(&services, &run_id, &patch.id).unwrap();
                     updated_patch.status = files::PatchStatus::Pending;
                     let patch_path = h
                         ._root
@@ -5806,7 +6228,11 @@ mod tests {
                         .join(".praide/runs")
                         .join(&run_id)
                         .join("patches/1.json");
-                    fs::write(patch_path, serde_json::to_vec_pretty(&updated_patch).unwrap()).unwrap();
+                    fs::write(
+                        patch_path,
+                        serde_json::to_vec_pretty(&updated_patch).unwrap(),
+                    )
+                    .unwrap();
                 }
                 MatrixPatchState::PendingJournal => {
                     files::propose_patch(
@@ -5875,7 +6301,12 @@ mod tests {
                 if current.status == TaskStatus::Running {
                     services
                         .tasks
-                        .set_status(&h.task_id, TaskStatus::NeedsReview, current.rev, Actor::System)
+                        .set_status(
+                            &h.task_id,
+                            TaskStatus::NeedsReview,
+                            current.rev,
+                            Actor::System,
+                        )
                         .unwrap();
                 }
                 let current = services.tasks.get(&h.task_id).unwrap();
@@ -5980,7 +6411,10 @@ mod tests {
         for task_state in task_states {
             for patch_state in patch_states {
                 let h_run = setup_matrix_harness(task_state, patch_state);
-                let plan = h_run.manager.run_plan(&h_run.project, &h_run.task_id).unwrap();
+                let plan = h_run
+                    .manager
+                    .run_plan(&h_run.project, &h_run.task_id)
+                    .unwrap();
                 let before_task = h_run
                     .project
                     .services()
@@ -6100,7 +6534,9 @@ mod tests {
             ChangeEvent::TaskUpdated(t) if t.id == h.task_id && t.status == TaskStatus::Running && t.rev == edited.rev + 2
         )));
         assert_eq!(
-            files::patch_records(&services, &first.run_id).unwrap().len(),
+            files::patch_records(&services, &first.run_id)
+                .unwrap()
+                .len(),
             2
         );
         finish_active(&h, 0);
@@ -6125,7 +6561,9 @@ mod tests {
         assert_eq!(running.status, TaskStatus::Running);
         assert_eq!(running.rev, completed.rev + 2);
         assert_eq!(
-            files::patch_records(&services, &first.run_id).unwrap().len(),
+            files::patch_records(&services, &first.run_id)
+                .unwrap()
+                .len(),
             3
         );
         finish_active(&h, 1);
@@ -6225,97 +6663,286 @@ mod tests {
         assert!(!plan_legacy.stale);
     }
 
-    // ── Point-3: print the five canonical run_plan JSON shapes ───────────────
+    // ── Point-6: uv lookup is a PATH scan, not a process probe ───────────────
+
     #[test]
-    fn run_plan_json_print_five_scenarios() {
-        // Scenario 1: no run (fresh task, task has never started).
+    fn uv_resolution_finds_an_executable_on_path() {
+        let directory = tempdir().unwrap();
+        #[cfg(windows)]
+        let executable = directory.path().join("uv.exe");
+        #[cfg(not(windows))]
+        let executable = directory.path().join("uv");
+        fs::write(&executable, b"").unwrap();
+        #[cfg(unix)]
         {
-            let h = harness(Duration::from_secs(3), false);
-            let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
-            println!("--- scenario 1: no run ---");
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
         }
 
-        // Scenario 2: last patch applied, task unchanged (Unchanged blocker).
-        {
-            let h = harness(Duration::from_secs(3), false);
-            start(&h).unwrap();
-            finish_active(&h, 0);
-            let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
-            println!("--- scenario 2: last patch applied, task unchanged ---");
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
-        }
+        let found = resolve_in_path_with(
+            "uv",
+            Some(directory.path().as_os_str()),
+            Some(OsStr::new(".EXE")),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::canonicalize(found).unwrap(),
+            fs::canonicalize(executable).unwrap()
+        );
+    }
 
-        // Scenario 3: last patch applied, task changed (stale=true, TaskChanged kind).
-        {
-            let h = harness(Duration::from_secs(3), false);
-            start(&h).unwrap();
-            finish_active(&h, 0);
-            let services = h.project.services().unwrap();
-            let task = services.tasks.get(&h.task_id).unwrap();
-            // reset status to ready so update is allowed
-            let task = if task.status != crate::types::task::TaskStatus::Ready {
-                services.tasks.set_status(&h.task_id, crate::types::task::TaskStatus::Ready, task.rev, Actor::Ui).unwrap()
-            } else {
-                task
-            };
-            services.tasks.update(
+    #[test]
+    fn uv_resolution_reports_a_missing_executable() {
+        let directory = tempdir().unwrap();
+        let error = resolve_in_path_with(
+            "uv",
+            Some(directory.path().as_os_str()),
+            Some(OsStr::new(".EXE")),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn spawn_command_uses_the_located_uv_path() {
+        let uv = PathBuf::from("located-bin/uv");
+        let config = LaunchConfig {
+            script: PathBuf::from("main.py"),
+            root: PathBuf::from("project"),
+            sdk_dir: PathBuf::from("sdk/python"),
+            run_id: "run-test".into(),
+        };
+        let command = uv_command(&uv, &config);
+        assert_eq!(command.get_program(), uv.as_os_str());
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                OsStr::new("run"),
+                OsStr::new("--script"),
+                OsStr::new("main.py")
+            ]
+        );
+        assert_eq!(command.get_current_dir(), Some(Path::new("project")));
+    }
+
+    fn placeholder_ids(
+        value: serde_json::Value,
+        task_id: &str,
+        patch_id: Option<&str>,
+    ) -> serde_json::Value {
+        match value {
+            serde_json::Value::String(text) => {
+                let text = text.replace(task_id, "<task>");
+                let text = match patch_id {
+                    Some(patch_id) => text.replace(patch_id, "<patch>"),
+                    None => text,
+                };
+                serde_json::Value::String(text)
+            }
+            serde_json::Value::Array(items) => serde_json::Value::Array(
+                items
+                    .into_iter()
+                    .map(|item| placeholder_ids(item, task_id, patch_id))
+                    .collect(),
+            ),
+            serde_json::Value::Object(entries) => serde_json::Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, item)| (key, placeholder_ids(item, task_id, patch_id)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
+    fn normalized_plan(plan: RunPlan) -> serde_json::Value {
+        let task_id = plan.task_id.clone();
+        let patch_id = plan.last_patch.as_ref().map(|patch| patch.id.clone());
+        placeholder_ids(
+            serde_json::to_value(plan).unwrap(),
+            &task_id,
+            patch_id.as_deref(),
+        )
+    }
+
+    #[test]
+    fn run_plan_json_shapes_five_scenarios() {
+        // Scenario 1: no run.
+        let h = harness(Duration::from_secs(3), false);
+        assert_eq!(
+            normalized_plan(h.manager.run_plan(&h.project, &h.task_id).unwrap()),
+            serde_json::json!({
+                "taskId": "<task>",
+                "taskRev": 1,
+                "patchCount": 0,
+                "stale": false,
+                "run": { "allowed": true, "kind": "start" },
+                "feedback": {
+                    "allowed": false,
+                    "blocker": {
+                        "code": "Validation",
+                        "reason": "noRun",
+                        "message": "Feedback requires an existing run"
+                    }
+                }
+            })
+        );
+
+        // Scenario 2: last patch applied and task unchanged.
+        let h = harness(Duration::from_secs(3), false);
+        start(&h).unwrap();
+        finish_active(&h, 0);
+        assert_eq!(
+            normalized_plan(h.manager.run_plan(&h.project, &h.task_id).unwrap()),
+            serde_json::json!({
+                "taskId": "<task>",
+                "taskRev": 3,
+                "patchCount": 1,
+                "lastPatch": {
+                    "id": "<patch>",
+                    "index": 1,
+                    "status": "applied",
+                    "attempt": 1,
+                    "journaled": false
+                },
+                "stale": false,
+                "run": {
+                    "allowed": false,
+                    "blocker": {
+                        "code": "Validation",
+                        "reason": "unchanged",
+                        "message": "nothing changed since the last response: send feedback or edit the task"
+                    }
+                },
+                "feedback": { "allowed": true }
+            })
+        );
+
+        // Scenario 3: last patch applied and task changed (stale=true).
+        let h = harness(Duration::from_secs(3), false);
+        start(&h).unwrap();
+        finish_active(&h, 0);
+        let services = h.project.services().unwrap();
+        let task = services.tasks.get(&h.task_id).unwrap();
+        let task = if task.status != TaskStatus::Ready {
+            services
+                .tasks
+                .set_status(&h.task_id, TaskStatus::Ready, task.rev, Actor::Ui)
+                .unwrap()
+        } else {
+            task
+        };
+        services
+            .tasks
+            .update(
                 &h.task_id,
                 crate::services::task_service::TaskPatch {
                     title: Some("changed title for stale check".into()),
                     ..Default::default()
                 },
                 task.rev,
-            ).unwrap();
-            let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
-            println!("--- scenario 3: last patch applied, task changed (stale=true) ---");
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
-        }
+            )
+            .unwrap();
+        assert_eq!(
+            normalized_plan(h.manager.run_plan(&h.project, &h.task_id).unwrap()),
+            serde_json::json!({
+                "taskId": "<task>",
+                "taskRev": 5,
+                "patchCount": 1,
+                "lastPatch": {
+                    "id": "<patch>",
+                    "index": 1,
+                    "status": "applied",
+                    "attempt": 1,
+                    "journaled": false
+                },
+                "stale": true,
+                "run": { "allowed": true, "kind": "taskChanged" },
+                "feedback": { "allowed": true }
+            })
+        );
 
         // Scenario 4: last patch failed with a journal.
-        {
-            let h = harness(Duration::from_secs(3), false);
-            let run = start(&h).unwrap();
-            let services = h.project.services().unwrap();
-            let run_dir = h._root.path().join(".praide/runs").join(&run.run_id);
-            files::propose_patch(
-                &services,
-                &run.run_id,
-                &h.task_id,
-                &run_dir,
-                vec![files::PatchEdit::Write {
-                    path: "foo.txt".into(),
-                    content: "journal scenario".into(),
-                }],
-                "journal-patch",
-                None,
-                &h.sink,
-            ).unwrap();
-            finish_active(&h, 1);
-            let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
-            println!("--- scenario 4: last patch failed with journal ---");
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
-        }
+        let h = harness(Duration::from_secs(3), false);
+        let run = start(&h).unwrap();
+        let services = h.project.services().unwrap();
+        let run_dir = h._root.path().join(".praide/runs").join(&run.run_id);
+        files::propose_patch(
+            &services,
+            &run.run_id,
+            &h.task_id,
+            &run_dir,
+            vec![files::PatchEdit::Write {
+                path: "foo.txt".into(),
+                content: "journal scenario".into(),
+            }],
+            "journal-patch",
+            None,
+            &h.sink,
+        )
+        .unwrap();
+        finish_active(&h, 1);
+        assert_eq!(
+            normalized_plan(h.manager.run_plan(&h.project, &h.task_id).unwrap()),
+            serde_json::json!({
+                "taskId": "<task>",
+                "taskRev": 3,
+                "patchCount": 1,
+                "lastPatch": {
+                    "id": "<patch>",
+                    "index": 1,
+                    "status": "failed",
+                    "attempt": 1,
+                    "journaled": true
+                },
+                "stale": false,
+                "run": { "allowed": true, "kind": "resume" },
+                "feedback": {
+                    "allowed": false,
+                    "blocker": {
+                        "code": "PatchConflict",
+                        "reason": "journaledFailure",
+                        "message": "Failed patch <patch> has a journal; keep or discard it before sending feedback"
+                    }
+                }
+            })
+        );
 
-        // Scenario 5: incomplete dependency (run blocked).
-        {
-            let h = harness(Duration::from_secs(3), false);
-            let services = h.project.services().unwrap();
-            let dep = services.tasks.create(
-                crate::types::task::TaskItem::new("incomplete dep")
-            ).unwrap();
-            let task = services.tasks.get(&h.task_id).unwrap();
-            let mut updated = task.clone();
-            updated.depends_on = Some(dep.id.clone());
-            let task_path = h._root.path()
-                .join(".praide/tasks")
-                .join(format!("{}.json", h.task_id));
-            fs::write(&task_path, serde_json::to_vec_pretty(&updated).unwrap()).unwrap();
-            services.tasks.load().unwrap();
-            let plan = h.manager.run_plan(&h.project, &h.task_id).unwrap();
-            println!("--- scenario 5: incomplete dependency ---");
-            println!("{}", serde_json::to_string_pretty(&plan).unwrap());
-        }
+        // Scenario 5: incomplete dependency.
+        let h = harness(Duration::from_secs(3), false);
+        let services = h.project.services().unwrap();
+        let dependency = services
+            .tasks
+            .create(crate::types::task::TaskItem::new("incomplete dep"))
+            .unwrap();
+        let mut task = services.tasks.get(&h.task_id).unwrap();
+        task.depends_on = Some(dependency.id.clone());
+        save_task_record(&h, &task);
+        assert_eq!(
+            normalized_plan(h.manager.run_plan(&h.project, &h.task_id).unwrap()),
+            serde_json::json!({
+                "taskId": "<task>",
+                "taskRev": 2,
+                "patchCount": 0,
+                "stale": false,
+                "run": {
+                    "allowed": false,
+                    "blocker": {
+                        "code": "InvalidTransition",
+                        "reason": "dependency",
+                        "message": "waiting for its dependency to be completed"
+                    }
+                },
+                "feedback": {
+                    "allowed": false,
+                    "blocker": {
+                        "code": "InvalidTransition",
+                        "reason": "dependency",
+                        "message": "waiting for its dependency to be completed"
+                    }
+                }
+            })
+        );
     }
 }
 

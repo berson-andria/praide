@@ -49,21 +49,56 @@ returns `RunActive` while a workflow is starting or active, and emits
 the patch's status, until the patch is kept or discarded.
 
 `run_start` accepts a task in `ready`, `needs_review`, `completed`, or `failed`
-status. It checks `expectedRev`, runs the shared pure `decide` function,
-validates feedback, and then performs all checks that can fail without side
-effects before its first write: it verifies workflow resolution and project
-trust, confirms that the Python SDK directory is available, and locates the
-`uv` runtime (using the same `uv --version` probe as the eventual spawn). A
-missing `uv` returns `RuntimeUnavailable` with the task's revision, status, and
-events untouched — no run directory is created and no patch file is created or
-changed. For a non-`ready` task, it applies the UI-actor transition to `ready`
-itself and then transitions `ready -> running` in the same call; every refusal
-before or after those writes leaves the task's revision, status, and events
-untouched. The one exception is an OS-level spawn error (the `uv` process
-could not be started despite locating it): the task is failed and the patch
-being started is failed with the reason. `running` returns `RunActive`, and
-`blocked` or an incomplete `dependsOn` returns `InvalidTransition`
-(`Task is not startable`).
+status. It reserves the active-run slot, loads the task, checks `expectedRev`,
+runs the shared pure `decide` function, validates feedback, and then performs
+all checks that can fail without side effects before its first write: it
+verifies workflow resolution and project trust, confirms that the Python SDK
+directory is available, and resolves the `uv` executable by scanning `PATH`
+(using `PATHEXT` on Windows) without starting a process. A missing `uv` returns
+`RuntimeUnavailable` with the task's revision, status, and events untouched — no
+run directory is created and no patch file is created or changed. The eventual
+spawn uses the same resolved executable. For a non-`ready` task, it applies the
+UI-actor transition to `ready` itself and then transitions `ready -> running`
+in the same call; every refusal before or after those writes leaves the task's
+revision, status, and events untouched. The one exception is an OS-level spawn
+error (the resolved executable could not be started): the task is failed and
+the patch being started is failed with the reason. `running` returns
+`RunActive`. An incomplete `dependsOn` is checked before `blocked` and returns
+`InvalidTransition` with `waiting for its dependency to be completed`;
+`blocked` returns `InvalidTransition` (`Task is not startable`) only when its
+dependency is completed or absent (normal reconcile turns such a task back to
+`ready`).
+
+### Start-check precedence
+
+An active or starting run is checked before the task is read, so it returns
+`RunActive` even when `expectedRev` is stale. Inside that reservation, slice 3d
+moved task revision, decision, and feedback validation before workflow
+resolution and trust, and moved the SDK and `uv` checks before the first task
+write. The old and current orders are:
+
+| # | Before 3d | Code | Current | Code |
+|---|---|---|---|---|
+| 1 | active or starting run | `RunActive` | active or starting run | `RunActive` |
+| 2 | resolve active workflow | `WorkflowChoiceRequired`, `Validation` | load task | `NotFound` |
+| 3 | require project trust | `TrustRequired` | `expectedRev` | `StaleRev` |
+| 4 | load task | `NotFound` | active run or task `running` | `RunActive` (`running`) |
+| 5 | task must be `ready` | `InvalidTransition` | incomplete `dependsOn` | `InvalidTransition` (`dependency`) |
+| 6 | `expectedRev` | `StaleRev` | task `blocked` | `InvalidTransition` (`taskStatus`) |
+| 7 | incomplete `dependsOn` | `InvalidTransition` | no run with feedback | `Validation` (`noRun`) |
+| 8 | no run with feedback | `Validation` | last patch `running` | `RunActive` (`running`) |
+| 9 | last patch `running` | `RunActive` | last patch `pending` | `PatchConflict` (`pendingPatch`) |
+| 10 | last patch `pending` | `PatchConflict` | failed patch, feedback, journal | `PatchConflict` (`journaledFailure`) |
+| 11 | failed patch, feedback, journal | `PatchConflict` | failed patch without feedback | retry or resume |
+| 12 | failed patch without feedback | retry or resume | applied, discarded, or failed with feedback; unchanged | `Validation` (`unchanged`) |
+| 13 | applied, discarded, or failed with feedback; unchanged | `Validation` (`unchanged`) | applied, discarded, or failed with feedback; changed | `TaskChanged` |
+| 14 | feedback validation | `Validation` | feedback validation | `Validation` |
+| 15 | task hash | `Io` | resolve active workflow | `WorkflowChoiceRequired`, `Validation` |
+| 16 | task writes: reset, `running`, run, patch | — | require project trust | `TrustRequired` |
+| 17 | SDK directory | `RuntimeUnavailable` after writes | SDK directory | `RuntimeUnavailable` |
+| 18 | `uv` locate (process probe) | `RuntimeUnavailable` after writes | `uv` path lookup (no process) | `RuntimeUnavailable` |
+| 19 | re-resolve workflow and trust | `RuntimeUnavailable` after writes | re-resolve workflow and trust | `Validation`, `TrustRequired` |
+| 20 | spawn | spawn error fails task and patch | writes and spawn | spawn error fails task and patch |
 
 `run_plan(taskId)` is a read-only command that calls the same `decide` function
 for plain runs (`feedback = false`) and feedback runs (`feedback = true`) and
@@ -73,7 +108,9 @@ attempt, journaled }, stale, run: { allowed, kind?, blocker? }, feedback:
 `"taskChanged"`. `blocker` is `{ code, reason, message }` where `code` and
 `message` match `run_start` and `reason` is one of `"running"`, `"pendingPatch"`,
 `"journaledFailure"`, `"unchanged"`, `"dependency"`, `"noRun"`, or
-`"taskStatus"`. `stale` is true when the last patch's `input.taskHash` exists
+`"taskStatus"`. `dependency` means an incomplete `dependsOn`; `taskStatus`
+means a `blocked` task without an incomplete dependency. `stale` is true when
+the last patch's `input.taskHash` exists
 and differs from the current task hash (false with no patch or for a legacy
 patch without a hash). `run_plan` does not check workflow trust, workflow
 choice, the `uv` runtime, or model settings; those stay with `workflow_status`
@@ -548,8 +585,10 @@ Events are emitted through the application's event sink:
 
 ### Environment and files
 
-The child is launched as `uv run --script <script>` with the project root as
-its working directory and stdin, stdout, and stderr piped. The host sets:
+The child is launched as `<resolved uv> run --script <script>` with the project
+root as its working directory and stdin, stdout, and stderr piped. The resolved
+path is the same `PATH`/`PATHEXT` lookup used by the pre-write check. The host
+sets:
 
 | Variable | Value |
 |---|---|
@@ -582,8 +621,9 @@ the child to exit, then kills the remaining process tree; the requested
 `needs_review` or `failed` outcome is retained regardless of the process exit
 code. Exit code 0 without `run.finish` sets `needs_review`. A nonzero exit,
 cancellation, 30-minute timeout, project close/switch, SDK API version
-mismatch, or spawn failure sets `failed` with a reason. `uv` startup failures
-return `RuntimeUnavailable`.
+mismatch, or spawn failure sets `failed` with a reason. A missing `uv`
+executable returns `RuntimeUnavailable` before any write; a spawn failure after
+the lookup still fails the task and the patch being started.
 
 Finalization reads the task's current revision and changes its status only if
 it is still `running`; a status changed by the user during execution is not

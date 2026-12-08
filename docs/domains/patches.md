@@ -184,7 +184,10 @@ events contain `id`, `runId`, `taskId`, `rev`, `title`, optional `summary`,
 `status`, `createdAt`, optional `appliedAt`, and `journaled`. `journaled` is
 true exactly when the patch's journal exists as the summary is built; it is not
 stored in the patch record. Old summary payloads without `journaled`
-deserialize as false.
+deserialize as false. `patch_list` ignores file contents and accepts create
+entries without `before`/`baseSha256`, modify entries with them, legacy records
+without a `files` field, and records with an empty `files` array; each returns
+the same summary as the full record.
 
 ### Events
 
