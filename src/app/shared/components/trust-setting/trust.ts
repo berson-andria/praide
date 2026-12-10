@@ -15,6 +15,10 @@ export class TrustSetting {
   private readonly ref = inject<DialogRef>(DialogRef);
   formatBytes = formatBytes;
 
+  async trust() {
+    if (this.workflow.trust()) await this.workflow.approve(this.workflow.trust()!.folderHash);
+  }
+
   cancel() {
     this.ref.close();
   }
