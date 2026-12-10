@@ -47,6 +47,49 @@ export interface WorkflowStatus {
 
 export type PatchStatus = 'running' | 'pending' | 'applied' | 'discarded' | 'failed';
 
+export type RunPlanKind = 'start' | 'retry' | 'resume' | 'taskChanged';
+export type RunPlanBlockerReason =
+  | 'running'
+  | 'pendingPatch'
+  | 'journaledFailure'
+  | 'unchanged'
+  | 'dependency'
+  | 'noRun'
+  | 'taskStatus';
+
+export interface RunPlanBlocker {
+  code: ApiErrorCode;
+  reason: RunPlanBlockerReason;
+  message: string;
+}
+
+export interface RunPlanPatch {
+  id: string;
+  index: number;
+  status: PatchStatus;
+  attempt: number;
+  journaled: boolean;
+}
+
+export interface RunPlan {
+  taskId: string;
+  taskRev: number;
+  patchCount: number;
+  lastPatch?: RunPlanPatch;
+  stale: boolean;
+  run: { allowed: boolean; kind?: RunPlanKind; blocker?: RunPlanBlocker };
+  feedback: { allowed: boolean; blocker?: RunPlanBlocker };
+}
+
+export interface RunFeedbackAttachment {
+  path: string;
+}
+
+export interface RunFeedback {
+  text?: string;
+  attachments?: RunFeedbackAttachment[];
+}
+
 export interface PatchSummary {
   id: string;
   runId: string;

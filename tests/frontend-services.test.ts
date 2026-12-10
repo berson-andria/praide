@@ -24,6 +24,8 @@ import type {
   Patch,
   PatchSummary,
   RunRecord,
+  RunFeedback,
+  RunPlan,
   RunState,
   WorkflowScope,
   WorkflowSourceStatus,
@@ -84,6 +86,14 @@ const runRecord = (runId: string): RunRecord => ({
   endedAt: 2,
   outcome: 'needs_review',
 });
+const runPlan = (taskId = 'task-1'): RunPlan => ({
+  taskId,
+  taskRev: 1,
+  patchCount: 0,
+  stale: false,
+  run: { allowed: true, kind: 'start' },
+  feedback: { allowed: false },
+});
 const patchRecord = (id: string, overrides: Partial<Patch> = {}): Patch => ({
   id,
   runId: 'run-1',
@@ -128,6 +138,7 @@ function makeHarness(
   };
   const api: Partial<WorkApiService> = {
     runStart: async () => ({}) as RunRecord,
+    runPlan: async (taskId: string) => runPlan(taskId),
     ...options.api,
   };
   const activeStatus = computed(
@@ -168,6 +179,74 @@ function makeHarness(
   const taskService = runInInjectionContext(taskInjector, () => new TaskService());
   return { injector, taskStore, runStore, runService, taskService, api, workflows, removedRuns };
 }
+
+test('runStart omits undefined feedback and includes defined feedback in the payload', async () => {
+  const api = new WorkApiService();
+  const calls: unknown[][] = [];
+  (api as unknown as { call: (command: string, args?: Record<string, unknown>) => Promise<unknown> }).call =
+    async (command, args) => {
+      calls.push([command, args]);
+      return {};
+    };
+  const feedback: RunFeedback = { text: 'Please retry this.' };
+
+  await api.runStart('task-1', 7);
+  await api.runStart('task-1', 8, feedback);
+  assert.deepEqual(calls, [
+    ['run_start', { taskId: 'task-1', expectedRev: 7 }],
+    ['run_start', { taskId: 'task-1', expectedRev: 8, feedback }],
+  ]);
+});
+
+test('run forwards feedback to the API', async () => {
+  let received: unknown[] = [];
+  const feedback: RunFeedback = { text: 'Focus on the failing step.' };
+  const harness = makeHarness({
+    api: {
+      runStart: async (...args: unknown[]) => {
+        received = args;
+        return runRecord('run-1');
+      },
+    },
+  });
+
+  await harness.runService.run('task-1', feedback);
+  assert.deepEqual(received, ['task-1', 1, feedback]);
+});
+
+test('run plan cache stores, drops, handles errors, and clears plans', async () => {
+  let response: RunPlan | undefined = runPlan();
+  let failure: unknown;
+  let handled = 0;
+  const harness = makeHarness({
+    api: {
+      runPlan: async () => {
+        if (failure) throw failure;
+        return response!;
+      },
+    },
+  });
+  harness.injector.get(NoticeManager).error = () => { handled++; };
+
+  const saved = await harness.runService.refreshPlan('task-1');
+  assert.deepEqual(saved, runPlan());
+  assert.deepEqual(harness.runService.planFor('task-1')(), runPlan());
+
+  failure = { code: 'NotFound', message: 'missing' };
+  assert.equal(await harness.runService.refreshPlan('task-1'), undefined);
+  assert.equal(harness.runService.planFor('task-1')(), undefined);
+
+  failure = undefined;
+  response = runPlan('task-1');
+  await harness.runService.refreshPlan('task-1');
+  failure = { code: 'Io', message: 'failed to read plan' };
+  assert.equal(await harness.runService.refreshPlan('task-1'), undefined);
+  assert.equal(handled, 1);
+  assert.deepEqual(harness.runService.planFor('task-1')(), runPlan());
+
+  harness.runService.clear();
+  assert.equal(harness.runService.planFor('task-1')(), undefined);
+});
 
 test('availableActions offers cancellation only for the task with the active run', () => {
   const active = { runId: 'run-1', taskId: 'task-1' };

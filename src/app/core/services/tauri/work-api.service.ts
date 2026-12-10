@@ -21,6 +21,8 @@ import type {
   ProposalPayload,
   Patch,
   PatchSummary,
+  RunFeedback,
+  RunPlan,
   RunRecord,
   SourceAction,
   WorkflowScope,
@@ -211,8 +213,14 @@ export class WorkApiService {
   workspaceTrustRevoke() {
     return this.call<void>('workspace_trust_revoke');
   }
-  runStart(taskId: string, expectedRev: number) {
-    return this.call<RunRecord>('run_start', { taskId, expectedRev });
+  runPlan(taskId: string) {
+    return this.call<RunPlan>('run_plan', { taskId });
+  }
+  runStart(taskId: string, expectedRev: number, feedback?: RunFeedback) {
+    return this.call<RunRecord>(
+      'run_start',
+      feedback === undefined ? { taskId, expectedRev } : { taskId, expectedRev, feedback },
+    );
   }
   runCancel() {
     return this.call<void>('run_cancel');

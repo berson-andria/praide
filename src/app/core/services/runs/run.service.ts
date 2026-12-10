@@ -1,7 +1,7 @@
-import { Injectable, computed, inject } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import type { Signal } from '@angular/core';
 import { WorkflowService } from './workflow.service';
-import { RunRecord, WorkflowScope } from '../../../shared/models/agent.model';
+import { RunFeedback, RunPlan, RunRecord, WorkflowScope } from '../../../shared/models/agent.model';
 import { TaskItem } from '../../../feature/tasks/task.service';
 import { NodeStore } from '../../store/node.store';
 import { RunStore } from '../../store/run.store';
@@ -17,6 +17,7 @@ export type RunResult =
 
 @Injectable({ providedIn: 'root' })
 export class RunService {
+  private readonly plans = signal<Record<string, RunPlan>>({});
   private readonly api = inject(WorkApiService);
   private readonly store = inject(RunStore);
   private readonly tasks = inject(TaskStore);
@@ -34,6 +35,34 @@ export class RunService {
 
   logLines(runId: string): Signal<string[]> {
     return this.store.logLines(runId);
+  }
+
+  planFor(taskId: string): Signal<RunPlan | undefined> {
+    return computed(() => this.plans()[taskId]);
+  }
+
+  async refreshPlan(taskId: string): Promise<RunPlan | undefined> {
+    try {
+      const plan = await this.api.runPlan(taskId);
+      this.plans.update((plans) => ({ ...plans, [plan.taskId]: plan }));
+      return plan;
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'NotFound') {
+        this.dropPlan(taskId);
+        return undefined;
+      }
+      await handleApiError(error, this.notices);
+      return undefined;
+    }
+  }
+
+  dropPlan(taskId: string): void {
+    this.plans.update((plans) => {
+      if (!(taskId in plans)) return plans;
+      const next = { ...plans };
+      delete next[taskId];
+      return next;
+    });
   }
 
   attemptCount(task: TaskItem): number {
@@ -115,7 +144,7 @@ export class RunService {
     return null;
   }
 
-  async run(taskId: string): Promise<RunResult | undefined> {
+  async run(taskId: string, feedback?: RunFeedback): Promise<RunResult | undefined> {
     const task = this.tasks.records()[taskId];
     if (!task) {
       await handleApiError(
@@ -126,7 +155,7 @@ export class RunService {
     }
     if (this.runDisabledReason(task) !== null) return undefined;
     try {
-      const run = await this.api.runStart(taskId, task.rev);
+      const run = await this.api.runStart(taskId, task.rev, feedback);
       return { kind: 'started', run };
     } catch (error) {
       if ((error as { code?: string })?.code === 'TrustRequired') {
@@ -199,5 +228,6 @@ export class RunService {
 
   clear(): void {
     this.store.clear();
+    this.plans.set({});
   }
 }
