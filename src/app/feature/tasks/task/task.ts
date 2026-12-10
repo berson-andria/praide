@@ -10,6 +10,7 @@ import {
 } from '@ng-icons/lucide';
 import { TaskService, type TaskItem, type TaskStatus } from '../task.service';
 import { WorkflowService } from '../../../core/services/runs/workflow.service';
+import { EditorCommands } from '../../editor/editor.commands';
 
 @Component({
   selector: 'app-task',
@@ -31,6 +32,7 @@ import { WorkflowService } from '../../../core/services/runs/workflow.service';
 export class Task {
   private readonly taskService = inject(TaskService);
   readonly workflow = inject(WorkflowService);
+  readonly command = inject(EditorCommands);
 
   readonly task = input.required<TaskItem>();
   readonly selected = input(false);
@@ -38,7 +40,9 @@ export class Task {
 
   deleteTask(event: MouseEvent): void {
     event.stopPropagation();
-    this.taskService.delete(this.task().id);
+    this.command.closeTab(this.task().id).then(async (_) => {
+      await this.taskService.delete(this.task().id);
+    });
   }
 
   runTask(event: MouseEvent) {
