@@ -144,8 +144,7 @@ class WorkflowHarness:
                 candidates = [
                     item
                     for item in prior
-                    if item.get("index", 0) > after
-                    and item.get("index", 0) < current
+                    if item.get("index", 0) > after and item.get("index", 0) < current
                 ]
                 return {
                     "patches": candidates[:limit],
@@ -504,8 +503,8 @@ class DefaultWorkflowTests(unittest.TestCase):
             import context as workflow_context
 
             small = workflow_context.budget_for_context(1000)
-            self.assertEqual(small["max_tokens"], 125)
-            self.assertEqual(small["file_chars"], int((1000 - 125) * 3 * 0.60))
+            self.assertEqual(small["max_tokens"], 256)
+            self.assertEqual(small["file_chars"], int((1000 - 256) * 3 * 0.60))
             missing = workflow_context.budget_for_context(None)
             self.assertEqual(missing["context_limit"], 16000)
             self.assertLessEqual(
@@ -590,9 +589,7 @@ class DefaultWorkflowTests(unittest.TestCase):
                 '{"files":[]}',
                 edit("addressed feedback", path="changed-two.py"),
             ],
-            models_list=[
-                {"id": "test-model", "default": True, "contextLimit": 64000}
-            ],
+            models_list=[{"id": "test-model", "default": True, "contextLimit": 64000}],
             task={
                 "id": "task-1",
                 "title": "Implement feature",
@@ -634,7 +631,9 @@ class DefaultWorkflowTests(unittest.TestCase):
         self.assertIn("attachment data", prompt)
         self.assertIn("attached.py", prompt)
         self.assertIn("changed-three.py", prompt)
-        self.assertTrue(harness.finished[0]["summary"].startswith("Feedback addressed:"))
+        self.assertTrue(
+            harness.finished[0]["summary"].startswith("Feedback addressed:")
+        )
 
     def test_denied_missing_and_oversized_attachments_are_one_line_notes(self):
         harness = WorkflowHarness(
@@ -864,18 +863,26 @@ class DefaultWorkflowTests(unittest.TestCase):
             },
             run_context={
                 "taskId": "task-1",
-                "resume": {
-                    "pending": [{"id": "s1", "title": "Implement the step"}]
-                },
+                "resume": {"pending": [{"id": "s1", "title": "Implement the step"}]},
             },
             file_tree={"feature.py": "old"},
         )
         harness.run_workflow()
-        self.assertTrue(any("Starting step: Implement the step" in item for item in harness.thinking))
-        self.assertTrue(any("Selected files: feature.py" in item for item in harness.thinking))
-        self.assertTrue(any("Plan: Change the selected file" in item for item in harness.thinking))
+        self.assertTrue(
+            any(
+                "Starting step: Implement the step" in item for item in harness.thinking
+            )
+        )
+        self.assertTrue(
+            any("Selected files: feature.py" in item for item in harness.thinking)
+        )
+        self.assertTrue(
+            any("Plan: Change the selected file" in item for item in harness.thinking)
+        )
         self.assertTrue(any("Validation repair:" in item for item in harness.thinking))
-        self.assertTrue(any("Preparing final reply" in item for item in harness.thinking))
+        self.assertTrue(
+            any("Preparing final reply" in item for item in harness.thinking)
+        )
         self.assertTrue(all(len(item) <= 500 for item in harness.thinking))
         self.assertFalse(any("old" in item for item in harness.thinking))
 
@@ -904,9 +911,7 @@ class DefaultWorkflowTests(unittest.TestCase):
                 '{"files":[]}',
                 edit("again"),
             ],
-            models_list=[
-                {"id": "test-model", "default": True, "contextLimit": 64000}
-            ],
+            models_list=[{"id": "test-model", "default": True, "contextLimit": 64000}],
             run_context={
                 "taskId": "task-1",
                 "resume": {"pending": []},
@@ -960,9 +965,7 @@ class DefaultWorkflowTests(unittest.TestCase):
         ]
         harness = WorkflowHarness(
             ['{"files":[]}', edit()],
-            models_list=[
-                {"id": "test-model", "default": True, "contextLimit": 64000}
-            ],
+            models_list=[{"id": "test-model", "default": True, "contextLimit": 64000}],
             run_context={
                 "taskId": "task-1",
                 "resume": {"pending": []},
@@ -1023,9 +1026,7 @@ class DefaultWorkflowTests(unittest.TestCase):
                 FakeError("ContextTooLarge", "first request too large"),
                 edit("retry"),
             ],
-            models_list=[
-                {"id": "test-model", "default": True, "contextLimit": 64000}
-            ],
+            models_list=[{"id": "test-model", "default": True, "contextLimit": 64000}],
             run_context={
                 "taskId": "task-1",
                 "resume": {"pending": []},
@@ -1046,7 +1047,9 @@ class DefaultWorkflowTests(unittest.TestCase):
         retry_prompt = harness.completions[2][0][1]["content"]
         self.assertIn(attachment, first_prompt)
         self.assertNotIn(attachment, retry_prompt)
-        self.assertIn("Attachment omitted (too large for current context)", retry_prompt)
+        self.assertIn(
+            "Attachment omitted (too large for current context)", retry_prompt
+        )
         self.assertEqual(harness.requested_paths.count("attached.py"), 1)
 
     def test_second_context_too_large_fails_with_clear_reason(self):

@@ -37,6 +37,7 @@ HISTORY_CHARS = 6000
 ATTACHMENT_CHARS_EACH = 4000
 ATTACHMENT_CHARS_TOTAL = 12000
 THINKING_CALL_CHARS = 500
+MAX_OUTPUT_TOKENS = 16_384
 
 
 def path_key(path):
@@ -111,13 +112,72 @@ def budget_for_context(context_limit):
         if isinstance(context_limit, int) and context_limit > 0
         else 16_000
     )
-    max_tokens = min(1_200, max(1, limit // 8))
+    # Output limits are ceilings, not targets. Reasoning models spend them on
+    # hidden reasoning, so they must not be tiny; a model that still stops at
+    # the limit is retried with a larger one (see complete_with_limit).
+    # The floors keep small output budgets useful; the halves keep a tiny
+    # context from being swallowed by the output limit.
+    max_tokens = min(4_096, max(256, limit // 4), max(1, limit // 2))
+    explore_max_tokens = min(1_024, max(256, limit // 16), max(1, limit // 4))
     remaining_tokens = max(0, limit - max_tokens)
     return {
         "context_limit": limit,
         "max_tokens": max_tokens,
+        "explore_max_tokens": explore_max_tokens,
         "file_chars": int(remaining_tokens * 3 * 0.60),
     }
+
+
+class OutputLimitError(Exception):
+    pass
+
+
+def is_truncated(response, limit):
+    if getattr(response, "finish_reason", None) == "length":
+        return True
+    usage = getattr(response, "usage", None) or {}
+    tokens = usage.get("completionTokens")
+    empty = not (getattr(response, "text", "") or "").strip()
+    return empty and isinstance(tokens, int) and tokens >= limit
+
+
+def next_output_limit(response, limit, context_limit):
+    usage = getattr(response, "usage", None) or {}
+    prompt = usage.get("promptTokens")
+    prompt = prompt if isinstance(prompt, int) else 0
+    ceiling = min(MAX_OUTPUT_TOKENS, context_limit - prompt - 64)
+    proposed = min(limit * 4, ceiling)
+    return proposed if proposed > limit else None
+
+
+def limit_message(response, limit):
+    name = getattr(response, "model", None)
+    who = f"The model {name}" if name else "The model"
+    reason = getattr(response, "finish_reason", None)
+    detail = f" (finishReason: {reason})" if reason else ""
+    return (
+        f"{who} stopped at the output limit ({limit} tokens) before "
+        f"answering{detail}. Reasoning models spend this budget thinking; "
+        "raise the limit or choose another model."
+    )
+
+
+def complete_with_limit(call, limit, context_limit, on_retry=None):
+    """call(max_tokens) returns a ModelResponse. When the model stops at the
+    output limit, retry once with a larger limit; fail with a clear message if
+    that is impossible or also stops at the limit."""
+    response = call(limit)
+    if not is_truncated(response, limit):
+        return response
+    bigger = next_output_limit(response, limit, context_limit)
+    if bigger is None:
+        raise OutputLimitError(limit_message(response, limit))
+    if on_retry is not None:
+        on_retry(limit, bigger)
+    response = call(bigger)
+    if is_truncated(response, bigger):
+        raise OutputLimitError(limit_message(response, bigger))
+    return response
 
 
 class FileCollector:

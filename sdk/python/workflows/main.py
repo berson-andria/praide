@@ -139,6 +139,36 @@ def _repair_records(collector, records, paths, budget_chars):
     return _fit_records(records, unique, budget_chars)
 
 
+def _complete(model, model_id, messages, limit, context_limit, what):
+    try:
+        return context.complete_with_limit(
+            lambda tokens: model.complete(
+                messages, model=model_id, max_tokens=tokens, json=False
+            ),
+            limit,
+            context_limit,
+            on_retry=lambda old, new: conversation_history._thinking(
+                f"Model stopped at the output limit ({old} tokens); "
+                f"retrying {what} with {new} tokens"
+            ),
+        )
+    except context.OutputLimitError as error:
+        raise UnitFailure(str(error)) from error
+
+
+def _explore_optional(*args, **kwargs):
+    # File selection only adds files to the ones already selected, so a failure
+    # here must not fail the run.
+    try:
+        return _explore(*args, **kwargs)
+    except UnitFailure as error:
+        conversation_history._thinking(
+            "File selection failed; continuing with the files already selected: "
+            + str(error)[:200]
+        )
+        return []
+
+
 def _explore(
     extra_model,
     model_id,
@@ -154,8 +184,10 @@ def _explore(
     attachment_notes=(),
     resumed_steps="",
     task_changed=False,
+    context_limit=16_000,
 ):
     repair_error = None
+    previous = None
     for attempt in range(3):
         messages = prompts.explore_messages(
             task,
@@ -164,6 +196,7 @@ def _explore(
             [record["path"] for record in seeds.values()],
             listing,
             repair_error=repair_error,
+            previous=previous,
             history=history,
             feedback=feedback,
             attachments=attachments,
@@ -171,9 +204,15 @@ def _explore(
             resumed_steps=resumed_steps,
             task_changed=task_changed,
         )
-        response = extra_model.complete(
-            messages, model=model_id, max_tokens=max_tokens, json=False
+        response = _complete(
+            extra_model,
+            model_id,
+            messages,
+            max_tokens,
+            context_limit,
+            "file selection",
         )
+        previous = response.text
         try:
             value = parse.first_json_object(response.text)
             if not isinstance(value, dict) or not isinstance(value.get("files"), list):
@@ -301,10 +340,10 @@ def _process_unit(
     listing = context.project_listing()
     context_retried = False
     try:
-        extra_paths = _explore(
+        extra_paths = _explore_optional(
             model,
             model_id,
-            min(256, budget["max_tokens"]),
+            budget.get("explore_max_tokens", budget["max_tokens"]),
             task,
             unit,
             notes_text,
@@ -316,6 +355,7 @@ def _process_unit(
             attachment_notes=visible_attachment_notes,
             resumed_steps=resumed_steps,
             task_changed=task_changed,
+            context_limit=budget.get("context_limit", 16_000),
         )
     except PraideError as error:
         if error.code != "ContextTooLarge":
@@ -352,10 +392,10 @@ def _process_unit(
             attachments,
             visible_attachment_notes,
         )
-        extra_paths = _explore(
+        extra_paths = _explore_optional(
             model,
             model_id,
-            min(256, budget["max_tokens"]),
+            budget.get("explore_max_tokens", budget["max_tokens"]),
             task,
             unit,
             notes_text,
@@ -367,6 +407,7 @@ def _process_unit(
             attachment_notes=visible_attachment_notes,
             resumed_steps=resumed_steps,
             task_changed=task_changed,
+            context_limit=budget.get("context_limit", 16_000),
         )
     already_read = {context.path_key(path) for path in seed_paths}
     extra_paths = [
@@ -397,7 +438,10 @@ def _process_unit(
     repair_error = None
     repair_file_paths = []
     action = None
-    for repair_number in range(3):
+    previous_text = None
+    repair_number = -1
+    while repair_number < 2:
+        repair_number += 1
         reduced_input_budget = budget["file_chars"] // (
             2 if context_retried else 1
         )
@@ -455,6 +499,7 @@ def _process_unit(
             notes_text,
             prompt_files,
             repair_error=repair_error,
+            previous=previous_text,
             has_subtasks=has_subtasks,
             history=history_text,
             feedback=feedback,
@@ -464,11 +509,13 @@ def _process_unit(
             resumed_steps=resumed_steps,
         )
         try:
-            response = model.complete(
+            response = _complete(
+                model,
+                model_id,
                 messages,
-                model=model_id,
-                max_tokens=budget["max_tokens"],
-                json=False,
+                budget["max_tokens"],
+                budget.get("context_limit", 16_000),
+                "edit",
             )
         except PraideError as error:
             if error.code == "ContextTooLarge" and not context_retried:
@@ -479,6 +526,7 @@ def _process_unit(
                 continue
             raise
 
+        previous_text = response.text
         try:
             parsed = parse.first_json_object(response.text)
             action = _action(parsed, has_subtasks)
