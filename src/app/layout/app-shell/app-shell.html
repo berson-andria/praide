@@ -251,7 +251,8 @@
 </header>
 @if (
   (workflowService.trustState() === 'changed' || workflowService.trustState() === 'unreviewed') &&
-  workflowService.active()?.status !== 'no-entry'
+  workflowService.active()?.status !== 'no-entry' &&
+  !hideWarning()
 ) {
   <div class="restricted-mode banner">
     <div class="alert">
@@ -264,7 +265,7 @@
         ><u>Manage</u></a
       >
     </div>
-    <button class="btn-icon" style="margin-left: auto">
+    <button class="btn-icon" style="margin-left: auto" (click)="hideWarning.set(true)">
       <ng-icon name="lucideX" />
     </button>
   </div>
