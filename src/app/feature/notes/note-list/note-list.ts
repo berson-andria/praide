@@ -11,7 +11,6 @@ import { Note } from '../note/note';
 import { NoteAnchor, NoteService } from '../note.service';
 import { TaskService } from '../../tasks/task.service';
 import { NodeStore } from '../../../core/store/node.store';
-import { NoFolder } from '../../../shared/components/unavailable-content/no-folder';
 
 export type NoteFilter = 'all' | 'open' | 'inbox' | 'completed';
 
@@ -19,7 +18,7 @@ export type NoteFilter = 'all' | 'open' | 'inbox' | 'completed';
   selector: 'note-list',
   templateUrl: './note-list.html',
   styleUrl: './note-list.scss',
-  imports: [NoFolder, AutoExpandDirective, NgIcon, Note, MenuDirective],
+  imports: [AutoExpandDirective, NgIcon, Note, MenuDirective],
   providers: [
     provideIcons({
       bootstrapChevronDown,

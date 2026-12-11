@@ -58,9 +58,7 @@
     </div>
   }
   <div class="workspace-content">
-    @if (!nodeStore.rootPath() && !activeTab()) {
-      <no-folder />
-    } @else if (!activeTab()) {
+    @if (!activeTab()) {
       <empty-workspace />
     } @else {
       @switch (activeTab()?.kind) {

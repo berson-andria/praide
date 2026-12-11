@@ -28,7 +28,10 @@ export class ProjectStartupService {
         this.api.launchArgs(),
         this.api.projectHistory(),
       ]);
-      this.history.history.set(snapshot);
+      this.history.history.set({
+        ...snapshot,
+        projects: snapshot.projects.filter((project) => !project.missing),
+      });
 
       const launchFolderExists = args.folder ? await this.fileSystem.pathExists(args.folder) : false;
       const lastProjectExists = snapshot.lastProject

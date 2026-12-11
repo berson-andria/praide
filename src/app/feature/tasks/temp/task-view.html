@@ -179,6 +179,7 @@
                     type="button"
                     class="btn btn--primary"
                     [disabled]="!canStart()"
+                    [attr.title]="startReason()"
                     (click)="start()"
                   >
                     <ng-icon name="lucidePlay" />
@@ -252,39 +253,6 @@
                   <ng-icon name="lucideCheck" />
                 </button>
               }
-              @if (item.status === 'needs_review') {
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label="Send back"
-                  title="Send back"
-                  (click)="perform('sendBack')"
-                >
-                  <ng-icon name="lucideUndo2" />
-                </button>
-              }
-              @if (item.status === 'failed') {
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label="Retry"
-                  title="Retry"
-                  (click)="perform('retry')"
-                >
-                  <ng-icon name="lucideRefreshCw" />
-                </button>
-              }
-              @if (item.status === 'completed') {
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label="Reopen"
-                  title="Reopen"
-                  (click)="perform('reopen')"
-                >
-                  <ng-icon name="lucideRotateCcw" />
-                </button>
-              }
               <button
                 type="button"
                 class="icon-btn"
@@ -309,18 +277,25 @@
           </div>
 
           <footer class="run__foot">
+            @if (runAction(); as action) {
+              <button type="button" class="btn" [disabled]="!canRunAction()" (click)="runAgain()">
+                {{ action }}
+              </button>
+            }
+            @if (replyError(); as error) {
+              <p class="muted" role="alert">{{ error }}</p>
+            }
             <section class="composer composer--feedback" aria-label="Feedback">
               <textarea
                 class="composer__text feedback__text"
                 autoExpand
                 aria-label="Feedback for the agent"
-                [placeholder]="
-                  canSendFeedback() ? 'Send feedback to the agent' : 'Reopen the task to send feedback'
-                "
+                [placeholder]="feedbackPlaceholder()"
                 [disabled]="!canSendFeedback()"
                 [value]="feedbackDraft()"
                 (input)="feedbackDraft.set($any($event.target).value)"
-                (submit)="sendFeedback()"
+                [autoExpandSubmitOnEnter]="false"
+                (keydown.enter)="onFeedbackEnter($event)"
               ></textarea>
               <div class="composer__bar">
                 <div class="composer__tools">

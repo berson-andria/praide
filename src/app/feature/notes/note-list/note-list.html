@@ -1,9 +1,7 @@
 <div class="rail-section" [class.rail-section--active]="layoutService.isRailSectionActive('Notes')">
   <span class="rail-section--header">Notes</span>
   <div class="rail__body">
-    @if (!nodeStore.rootPath()) {
-      <no-folder feature="notes"></no-folder>
-    } @else {
+    @if (nodeStore.rootPath()) {
       @if (noteService.errors().length) {
         <details class="muted">
           <summary>{{ noteService.errors().length }} files could not be loaded</summary>

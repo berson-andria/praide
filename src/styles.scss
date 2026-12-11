@@ -25,6 +25,29 @@ body {
   -webkit-user-select: none;
   user-select: none;
 }
+
+html.windowed-window {
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  background: transparent;
+  clip-path: inset(0 round var(--radius-panel));
+}
+
+body.windowed-window {
+  background: transparent;
+  border-radius: var(--radius-panel);
+  clip-path: inset(0 round var(--radius-panel));
+}
+
+body.windowed-window::after {
+  position: fixed;
+  z-index: 2147483647;
+  inset: var(--border-width-hairline);
+  border: var(--border-width-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-panel);
+  content: '';
+  pointer-events: none;
+}
 .md-ui {
   #app-shell {
     &-header,

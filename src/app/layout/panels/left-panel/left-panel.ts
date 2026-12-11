@@ -16,13 +16,12 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideFiles, lucideListChecks, lucideNotebookPen, lucideGitMerge } from '@ng-icons/lucide';
 import { TabStore } from '../../../core/store/tab.store';
 import { GitService } from '../../../feature/git/services/git.service';
-import { EmptyExplorer } from '../../../feature/explorer/empty-explorer';
 import { NodeStore } from '../../../core/store/node.store';
 
 @Component({
   selector: 'left-panel',
   standalone: true,
-  imports: [ResizeHandle, TaskList, FileTree, NoteList, GitChanges, EmptyExplorer, NgIcon],
+  imports: [ResizeHandle, TaskList, FileTree, NoteList, GitChanges, NgIcon],
   templateUrl: './left-panel.html',
   styleUrl: './left-panel.scss',
   providers: [provideIcons({ lucideFiles, lucideGitMerge, lucideListChecks, lucideNotebookPen })],

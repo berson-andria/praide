@@ -3,14 +3,16 @@
     <span>Source Control</span>
   </div>
   @if (git.unavailable(); as reason) {
-    <git-unavailable
-      [reason]="reason"
-      [message]="git.error()"
-      [busy]="git.busy()"
-      (initialize)="gitClient.init()"
-      (openFolder)="editorCommand.openFolder()"
-      (clone)="gitClient.cloneRepo('')"
-    />
+    @if (reason !== 'no-folder') {
+      <git-unavailable
+        [reason]="reason"
+        [message]="git.error()"
+        [busy]="git.busy()"
+        (initialize)="gitClient.init()"
+        (openFolder)="editorCommand.openFolder()"
+        (clone)="gitClient.cloneRepo('')"
+      />
+    }
   } @else {
     <div class="header change-header" (click)="toggleFocusSection('changes')">
       <div class="title">

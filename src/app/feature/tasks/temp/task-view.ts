@@ -3,11 +3,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   ElementRef,
   inject,
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
@@ -22,15 +24,15 @@ import {
   lucidePanelRight,
   lucidePlay,
   lucidePlus,
-  lucideRefreshCw,
-  lucideRotateCcw,
-  lucideUndo2,
   lucideX,
 } from '@ng-icons/lucide';
 import { TaskAction, TaskService, type TaskItem } from '../task.service';
 import { NoteService } from '../../notes/note.service';
 import { LayoutService } from '../../../core/services/layout.service';
 import { WorkflowService } from '../../../core/services/runs/workflow.service';
+import { RunService } from '../../../core/services/runs/run.service';
+import { PatchService } from '../../../core/services/patches/patch.service';
+import type { RunFeedback } from '../../../shared/models/agent.model';
 import { NodeStore } from '../../../core/store/node.store';
 import { AutoExpandDirective } from '../../../shared/directives/auto-expand';
 import { ResizeHandle } from '../../../shared/components/resize-handle/resize-handle';
@@ -73,9 +75,6 @@ type ViewTransitionDocument = Document & {
       lucidePanelRight,
       lucidePlay,
       lucidePlus,
-      lucideRefreshCw,
-      lucideRotateCcw,
-      lucideUndo2,
       lucideX,
     }),
   ],
@@ -89,6 +88,8 @@ export class TaskView {
   private readonly layoutService = inject(LayoutService);
   readonly taskService = inject(TaskService);
   readonly workflow = inject(WorkflowService);
+  private readonly runService = inject(RunService);
+  private readonly patchService = inject(PatchService);
   readonly nodeStore = inject(NodeStore);
 
   /* ---------- Inputs / outputs ---------- */
@@ -96,7 +97,7 @@ export class TaskView {
   readonly taskId = input<string | undefined>();
   /** Optional: file paths worth anchoring (e.g. file names found in the title). */
   readonly suggestedPaths = input<string[]>([]);
-  /** Feedback typed in the run composer. The run interface is not wired yet. */
+  /** Feedback output is retained for compatibility; the parent does not bind it. */
   readonly feedback = output<string>();
   readonly trustWorkflow = output<void>();
 
@@ -116,23 +117,78 @@ export class TaskView {
       ? (this.taskService.get(id) ?? null)
       : (this.taskInput() ?? this.taskService.selectedTask());
   });
+  readonly hasPatches = computed(() => {
+    const task = this.task();
+    return !!task && (
+      this.patchService.all().some((patch) => patch.taskId === task.id) ||
+      (this.plan()?.patchCount ?? 0) > 0
+    );
+  });
   readonly phase = computed<TaskPhase>(() => {
     const task = this.task();
-    return !task || BRIEF_STATUSES.has(task.status) ? 'brief' : 'run';
+    return !task || (BRIEF_STATUSES.has(task.status) && !this.hasPatches()) ? 'brief' : 'run';
   });
   readonly locked = computed(() => this.task()?.status === 'running');
+  readonly plan = computed(() => {
+    const t = this.task();
+    return t ? this.runService.planOf(t.id) : undefined;
+  });
+  readonly frontBlocker = computed<string | null>(() => {
+    const t = this.task();
+    return t ? this.runService.startBlocker(t) : 'Task not found.';
+  });
+  readonly sending = signal(false);
+  readonly replyError = signal<string | null>(null);
+  readonly startReason = computed(() => {
+    const t = this.task();
+    return t ? this.runService.runDisabledReason(t) : null;
+  });
   readonly canStart = computed(() => {
     const task = this.task();
-    return !!task && this.taskService.canStart(task.id) && task.status !== 'running';
+    return !!task &&
+      this.taskService.canStart(task.id) &&
+      this.runService.canRun(task) &&
+      task.status !== 'running';
   });
   readonly workflowLocked = computed(
     () => this.workflow.trustState() === 'changed' || this.workflow.trustState() === 'unreviewed',
   );
-  readonly canSendFeedback = computed(() => this.task()?.status !== 'completed');
+  readonly canSendFeedback = computed(() =>
+    this.plan()?.feedback.allowed === true && this.frontBlocker() === null && !this.sending(),
+  );
+  readonly feedbackPlaceholder = computed(() => {
+    if (this.canSendFeedback()) return 'Send feedback to the agent';
+    return this.plan()?.feedback.blocker?.message ?? this.frontBlocker() ?? 'Checking…';
+  });
+  readonly runAction = computed<string | null>(() => {
+    const plan = this.plan();
+    if (!plan?.run.allowed) return null;
+    switch (plan.run.kind) {
+      case 'retry': return 'Retry';
+      case 'resume': return 'Resume';
+      case 'taskChanged': return 'Run with updated task';
+      default: return null;
+    }
+  });
+  readonly canRunAction = computed(() =>
+    this.runAction() !== null && this.frontBlocker() === null && !this.sending(),
+  );
 
   /* ---------- Drafts and pickers ---------- */
   private readonly descriptionDraft = signal<{ taskId: string; value: string } | null>(null);
   readonly feedbackDraft = signal('');
+  private readonly planTaskId = computed(() => this.task()?.id);
+
+  constructor() {
+    effect(() => {
+      const id = this.planTaskId();
+      untracked(() => {
+        this.feedbackDraft.set('');
+        this.replyError.set(null);
+        if (id !== undefined) void this.runService.refreshPlan(id);
+      });
+    });
+  }
   readonly showSubtaskInput = signal(false);
   readonly subtaskDraft = signal('');
   readonly showDependencyPicker = signal(false);
@@ -236,11 +292,42 @@ export class TaskView {
     if (task) await this.morph(() => this.taskService.complete(task.id));
   }
 
-  sendFeedback(): void {
-    const text = this.feedbackDraft().trim();
-    if (!text || !this.canSendFeedback()) return;
-    this.feedback.emit(text);
-    this.feedbackDraft.set('');
+  async sendFeedback(): Promise<void> {
+    const text = this.feedbackDraft();
+    if (!text.trim() || !this.canSendFeedback()) return;
+    if (await this.begin({ text })) this.feedbackDraft.set('');
+  }
+
+  async runAgain(): Promise<void> {
+    if (!this.canRunAction()) return;
+    await this.begin();
+  }
+
+  onFeedbackEnter(event: Event): void {
+    const keyEvent = event as KeyboardEvent;
+    if (keyEvent.shiftKey || keyEvent.isComposing) return;
+    keyEvent.preventDefault();
+    void this.sendFeedback();
+  }
+
+  private async begin(feedback?: RunFeedback): Promise<boolean> {
+    if (this.sending()) return false;
+    const task = this.task();
+    if (!task) return false;
+    this.sending.set(true);
+    this.replyError.set(null);
+    try {
+      const result = await this.runService.run(task.id, feedback);
+      if (result?.kind === 'started') return true;
+      if (result?.kind === 'trust-required') {
+        this.replyError.set("Review this project's workflows in Settings first.");
+      } else if (result?.kind === 'choice-required') {
+        this.replyError.set('Choose a workflow source in Settings first.');
+      }
+      return false;
+    } finally {
+      this.sending.set(false);
+    }
   }
 
   /* ---------- Description ---------- */

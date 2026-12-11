@@ -10,8 +10,6 @@ import { Task } from '../task/task';
 import { TabStore } from '../../../core/store/tab.store';
 import { NewTask } from '../new/new-task';
 import { NodeStore } from '../../../core/store/node.store';
-import { EmptyExplorer } from '../../explorer/empty-explorer';
-import { NoFolder } from '../../../shared/components/unavailable-content/no-folder';
 
 @Component({
   selector: 'task-list',
@@ -35,9 +33,7 @@ import { NoFolder } from '../../../shared/components/unavailable-content/no-fold
         }
       </div>
       <div class="rail__body">
-        @if (!nodeStore.rootPath()) {
-          <no-folder feature="tasks" />
-        } @else {
+        @if (nodeStore.rootPath()) {
           <div class="rail__body">
             @if (taskService.errors().length) {
               <details class="muted">
@@ -98,7 +94,7 @@ import { NoFolder } from '../../../shared/components/unavailable-content/no-fold
   `,
   host: { '[style.flex]': 'layoutService.isRailSectionActive("Work")? 1: "none"' },
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgIcon, EmptyTaskList, NoFolder, Task],
+  imports: [NgIcon, EmptyTaskList, Task],
   providers: [provideIcons({ bootstrapChevronDown, bootstrapChevronRight, lucidePlus })],
 })
 export class TaskList {

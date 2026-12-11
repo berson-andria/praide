@@ -79,6 +79,7 @@ Last updated: 2026-12-02
 │       │   │   ├── test_docs.cpython-314.pyc
 │       │   │   ├── test_mock_host.cpython-313.pyc
 │       │   │   ├── test_mock_host.cpython-314.pyc
+│       │   │   ├── test_output_limits.cpython-314.pyc
 │       │   │   ├── test_protocol.cpython-313.pyc
 │       │   │   └── test_protocol.cpython-314.pyc
 │       │   ├── fixtures/
@@ -87,11 +88,13 @@ Last updated: 2026-12-02
 │       │   ├── test_default_workflow.py
 │       │   ├── test_docs.py
 │       │   ├── test_mock_host.py
+│       │   ├── test_output_limits.py
 │       │   └── test_protocol.py
 │       ├── workflows/
 │       │   ├── __pycache__/
 │       │   │   ├── context.cpython-313.pyc
 │       │   │   ├── context.cpython-314.pyc
+│       │   │   ├── history.cpython-313.pyc
 │       │   │   ├── history.cpython-314.pyc
 │       │   │   ├── main.cpython-313.pyc
 │       │   │   ├── main.cpython-314.pyc
@@ -172,6 +175,7 @@ Last updated: 2026-12-02
 │   │   │   │   ├── replace.service.ts
 │   │   │   │   ├── settings-runtime.service.ts
 │   │   │   │   ├── update.service.ts
+│   │   │   │   ├── window-layout.service.ts
 │   │   │   │   └── workspace-state.service.ts
 │   │   │   └── store/
 │   │   │       ├── navigation.store.ts
@@ -249,7 +253,6 @@ Last updated: 2026-12-02
 │   │   │   │   │   │   └── rename-node.ts
 │   │   │   │   │   ├── node-dnd.directive.ts
 │   │   │   │   │   └── node.scss
-│   │   │   │   ├── empty-explorer.ts
 │   │   │   │   ├── tree.html
 │   │   │   │   ├── tree.scss
 │   │   │   │   └── tree.ts
@@ -392,21 +395,24 @@ Last updated: 2026-12-02
 │   │   │   │   ├── app-shell.html
 │   │   │   │   ├── app-shell.scss
 │   │   │   │   └── app-shell.ts
-│   │   │   └── panels/
-│   │   │       ├── bottom-panel/
-│   │   │       │   ├── bottom-panel.html
-│   │   │       │   ├── bottom-panel.scss
-│   │   │       │   └── bottom-panel.ts
-│   │   │       ├── left-panel/
-│   │   │       │   ├── left-panel.html
-│   │   │       │   ├── left-panel.scss
-│   │   │       │   └── left-panel.ts
-│   │   │       └── main/
-│   │   │           ├── empty-workspace.ts
-│   │   │           ├── main-panel.html
-│   │   │           ├── main-panel.scss
-│   │   │           ├── main.ts
-│   │   │           └── no-folder.ts
+│   │   │   ├── panels/
+│   │   │   │   ├── bottom-panel/
+│   │   │   │   │   ├── bottom-panel.html
+│   │   │   │   │   ├── bottom-panel.scss
+│   │   │   │   │   └── bottom-panel.ts
+│   │   │   │   ├── left-panel/
+│   │   │   │   │   ├── left-panel.html
+│   │   │   │   │   ├── left-panel.scss
+│   │   │   │   │   └── left-panel.ts
+│   │   │   │   └── main/
+│   │   │   │       ├── empty-workspace.ts
+│   │   │   │       ├── main-panel.html
+│   │   │   │       ├── main-panel.scss
+│   │   │   │       └── main.ts
+│   │   │   └── welcome/
+│   │   │       ├── welcome.html
+│   │   │       ├── welcome.scss
+│   │   │       └── welcome.ts
 │   │   ├── shared/
 │   │   │   ├── components/
 │   │   │   │   ├── anchor-picker/
@@ -433,8 +439,7 @@ Last updated: 2026-12-02
 │   │   │   │   │   ├── trust.scss
 │   │   │   │   │   └── trust.ts
 │   │   │   │   ├── unavailable-content/
-│   │   │   │   │   ├── git-unavailable.ts
-│   │   │   │   │   └── no-folder.ts
+│   │   │   │   │   └── git-unavailable.ts
 │   │   │   │   ├── file-icon.ts
 │   │   │   │   └── link-file.ts
 │   │   │   ├── directives/

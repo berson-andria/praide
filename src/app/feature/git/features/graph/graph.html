@@ -1,11 +1,13 @@
 <div class="graph">
   @if (git.unavailable(); as reason) {
-    <git-unavailable
-      variant="compact"
-      [reason]="reason"
-      [message]="git.error()"
-      (openSourceControl)="layoutService.toggleRailSection('Changes')"
-    />
+    @if (reason !== 'no-folder') {
+      <git-unavailable
+        variant="compact"
+        [reason]="reason"
+        [message]="git.error()"
+        (openSourceControl)="layoutService.toggleRailSection('Changes')"
+      />
+    }
   } @else {
     <div class="body">
       <div class="list">

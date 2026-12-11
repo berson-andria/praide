@@ -18,9 +18,7 @@
       }
     </div>
   </div>
-  @if (!nodeStore.rootPath()) {
-    <no-folder feature="explorer" (clone)="cloneRepo()" />
-  } @else {
+  @if (nodeStore.rootPath()) {
     <div class="rail__body">
       <div
         class="container"

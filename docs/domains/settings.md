@@ -128,6 +128,11 @@ No store implementation is used: `setting.store.ts` is empty and no
   [settings.service.ts:129](../../src/app/feature/setting/settings.service.ts#L129),
   [settings.service.ts:153](../../src/app/feature/setting/settings.service.ts#L153).
 - `SettingsRuntimeService` applies theme/density and updates log level.
+- `DialogService.openSettingDialog(category?, scope?)` opens Settings with the requested category
+  selected and accepts `user` (global) or `workspace` (project-level) scope. An omitted scope keeps
+  both scopes available. Scoped dialogs show compatible settings, direct writes/resets to that scope,
+  and reset only its overrides. Welcome settings shortcuts use `user` scope. Its Agent workflow
+  actions remain placeholders for future workflow-selection logic.
 - `ModelsSettings` methods save/remove/test models and handle command/fetch
   failures into UI signals [models-settings.ts:124](../../src/app/feature/setting/model-setting/models-settings.ts#L124).
 

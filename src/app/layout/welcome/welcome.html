@@ -1,0 +1,128 @@
+<div
+  class="welcome scrolling-el"
+  [class.is-stuck]="stuck()"
+  (scroll)="onScroll($event)"
+>
+  <header class="hero">
+    <div class="hero__inner">
+      <div class="mark">
+        <img class="mark__img" [src]="iconSrc()" alt="" />
+      </div>
+      <h1 class="hero__title">Open a folder to begin</h1>
+
+      <div class="actions">
+        <button
+          type="button"
+          class="btn btn--primary"
+          aria-label="Open Folder"
+          autofocus
+          (click)="openFolder.emit()"
+        >
+          <ng-icon name="lucideFolderOpen" />
+          <span class="btn__label">Open Folder</span>
+        </button>
+        <button
+          type="button"
+          class="btn"
+          aria-label="Clone Repository"
+          (click)="cloneRepository.emit()"
+        >
+          <ng-icon name="lucideCloudDownload" />
+          <span class="btn__label">Clone Repository</span>
+        </button>
+        <button type="button" class="btn" aria-label="Open File" (click)="openFile.emit()">
+          <ng-icon name="lucideFile" />
+          <span class="btn__label">Open File</span>
+        </button>
+        <button type="button" class="btn" aria-label="New Window" (click)="newWindow.emit()">
+          <ng-icon name="lucideAppWindow" />
+          <span class="btn__label">New Window</span>
+        </button>
+      </div>
+
+      <p class="drop-hint">
+        <ng-icon name="lucideFolderDown" />
+        Or drop a folder anywhere in this window
+      </p>
+    </div>
+  </header>
+
+  <div class="page">
+    <div class="lower" [class.lower--solo]="!recents().length">
+      @if (recents().length) {
+        <section class="panel" aria-labelledby="recent-title">
+          <h2 id="recent-title" class="panel__head">Recent</h2>
+          <ul class="list">
+            @for (recent of recents(); track recent.path) {
+              <li class="row">
+                <button
+                  type="button"
+                  class="row__open"
+                  [attr.title]="recent.path"
+                  (click)="openRecent.emit(recent)"
+                >
+                  <span class="row__avatar" aria-hidden="true">{{ initial(recent) }}</span>
+                  <span class="row__text">
+                    <span class="row__name">{{ displayName(recent) }}</span>
+                    <span class="row__path">{{ recent.path }}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  [attr.aria-label]="'Open ' + displayName(recent) + ' in a new window'"
+                  title="Open in a new window"
+                  (click)="openRecentInNewWindow.emit(recent)"
+                >
+                  <ng-icon name="lucideExternalLink" />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  [attr.aria-label]="'Remove ' + displayName(recent) + ' from recent'"
+                  title="Remove from recent"
+                  (click)="removeRecent.emit(recent)"
+                >
+                  <ng-icon name="lucideX" />
+                </button>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+
+      <section class="settings" aria-labelledby="settings-title">
+        <h2 id="settings-title" class="settings__head">Settings</h2>
+
+        <div class="group" role="group" aria-label="Workflow">
+          <button type="button" class="item" (click)="setDefaultWorkflow()">
+            <ng-icon class="item__icon" name="lucideStar" />
+            <span class="item__text">Set default workflow</span>
+          </button>
+          <button type="button" class="item" (click)="editGlobalWorkflow()">
+            <ng-icon class="item__icon" name="lucideSquarePen" />
+            <span class="item__text">Edit global workflow</span>
+          </button>
+        </div>
+
+        <div class="group">
+          <button type="button" class="item" (click)="openSettings.emit('appearance')">
+            <ng-icon class="item__icon" name="lucidePalette" />
+            <span class="item__text">Appearance</span>
+          </button>
+          <button type="button" class="item" (click)="openSettings.emit('models')">
+            <ng-icon class="item__icon" name="lucideSparkles" />
+            <span class="item__text">Models</span>
+          </button>
+        </div>
+
+        <div class="group">
+          <button type="button" class="item" (click)="openSettings.emit('general')">
+            <ng-icon class="item__icon" name="lucideSettings2" />
+            <span class="item__text">Open settings</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>

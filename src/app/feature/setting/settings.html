@@ -25,15 +25,15 @@
         (click)="onlyModified.set(!onlyModified())"
       >
         Modified
-        @if (settings.modifiedCount() > 0) {
-          <span class="chip__count">{{ settings.modifiedCount() }}</span>
+        @if (visibleModifiedCount() > 0) {
+          <span class="chip__count">{{ visibleModifiedCount() }}</span>
         }
       </button>
       <button
         type="button"
         class="link"
-        [disabled]="settings.modifiedCount() === 0"
-        (click)="settings.resetAll()"
+        [disabled]="visibleModifiedCount() === 0"
+        (click)="settings.resetAll(scope())"
       >
         Reset all
       </button>
@@ -90,7 +90,7 @@
                 </div>
 
                 <div class="row__control">
-                  @if (def.scope === 'both') {
+                  @if (def.scope === 'both' && !scope()) {
                     <div
                       class="segmented"
                       role="group"

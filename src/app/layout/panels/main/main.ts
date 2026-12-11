@@ -16,7 +16,6 @@ import { BottomPanel } from '../bottom-panel/bottom-panel';
 import { EmptyWorkspace } from './empty-workspace';
 import { TabStore, TabContentType } from '../../../core/store/tab.store';
 import { NodeStore } from '../../../core/store/node.store';
-import { NoFolderOpen } from './no-folder';
 import { FileNode } from '../../../core/store/node.state';
 import { EditorService } from '../../../feature/editor/services/editor.service';
 import { EditorCommands } from '../../../feature/editor/editor.commands';
@@ -59,7 +58,6 @@ interface TabView {
     CommonModule,
     BottomPanel,
     EmptyWorkspace,
-    NoFolderOpen,
     Editor,
     NoteView,
     TaskView,

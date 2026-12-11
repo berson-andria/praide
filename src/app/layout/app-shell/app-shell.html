@@ -1,150 +1,151 @@
-<header class="title-bar" id="app-shell-header" data-tauri-drag-region>
-  <div class="title-bar__start" data-tauri-drag-region>
-    <!-- <img src="assets/icon.png" alt="" width="24px" /> -->
-    <button
-      class="title-bar__menu icon-btn"
-      type="button"
-      aria-label="Praide menu"
-      [appMenu]="main_menu"
-      [menuPosition]="'bottom left'"
-    >
-      <ng-icon name="lucideTextAlignJustify" />
-    </button>
-    <ng-template #main_menu>
-      <div class="menu actions-menu" role="menu">
-        <div class="menu-item-group">
-          <button class="menu-item" role="menuitem" (click)="commands.newWindow()">
-            New Window <span class="chip">Ctrl + Shift + N</span>
-          </button>
-          <button class="menu-item" role="menuitem">
-            New Task <span class="chip">Ctrl + Alt + T</span>
-          </button>
-          <button class="menu-item" role="menuitem">
-            New Note <span class="chip">Ctrl + Alt + N</span>
-          </button>
-        </div>
-        <div class="menu-item-group">
-          <button class="menu-item" role="menuitem" (click)="commands.openFolder()">
-            Open Folder... <span class="chip">Ctrl + Shift + O</span>
-          </button>
-          <button class="menu-item" role="menuitem" (click)="openFile()">
-            Open File... <span class="chip">Ctrl + O</span>
-          </button>
-          <button
-            class="menu-item menu-accordion-btn"
-            [appMenu]="history"
-            [menuPosition]="'bottom right'"
-            [disabled]="projectHistory.history().projects.length === 0"
-          >
-            <span>Open Recent</span> <ng-icon name="lucideChevronRight" />
-          </button>
-          <ng-template #history>
-            <div class="menu">
-              <div class="menu-item-group">
-                @for (project of projectHistory.history().projects; track project.path) {
-                  <button class="menu-item" role="menuitem" (click)="openRecent(project.path)">
-                    {{ project.path }}
+@if (nodeStore.rootPath()) {
+  <header class="title-bar" id="app-shell-header" data-tauri-drag-region>
+    <div class="title-bar__start" data-tauri-drag-region>
+      <!-- <img src="assets/icon.png" alt="" width="24px" /> -->
+      <button
+        class="title-bar__menu icon-btn"
+        type="button"
+        aria-label="Praide menu"
+        [appMenu]="main_menu"
+        [menuPosition]="'bottom left'"
+      >
+        <ng-icon name="lucideTextAlignJustify" />
+      </button>
+      <ng-template #main_menu>
+        <div class="menu actions-menu" role="menu">
+          <div class="menu-item-group">
+            <button class="menu-item" role="menuitem" (click)="commands.newWindow()">
+              New Window <span class="chip">Ctrl + Shift + N</span>
+            </button>
+            <button class="menu-item" role="menuitem">
+              New Task <span class="chip">Ctrl + Alt + T</span>
+            </button>
+            <button class="menu-item" role="menuitem">
+              New Note <span class="chip">Ctrl + Alt + N</span>
+            </button>
+          </div>
+          <div class="menu-item-group">
+            <button class="menu-item" role="menuitem" (click)="commands.openFolder()">
+              Open Folder... <span class="chip">Ctrl + Shift + O</span>
+            </button>
+            <button class="menu-item" role="menuitem" (click)="openFile()">
+              Open File... <span class="chip">Ctrl + O</span>
+            </button>
+            <button
+              class="menu-item menu-accordion-btn"
+              [appMenu]="history"
+              [menuPosition]="'bottom right'"
+              [disabled]="projectHistory.history().projects.length === 0"
+            >
+              <span>Open Recent</span> <ng-icon name="lucideChevronRight" />
+            </button>
+            <ng-template #history>
+              <div class="menu">
+                <div class="menu-item-group">
+                  @for (project of projectHistory.history().projects; track project.path) {
+                    <button class="menu-item" role="menuitem" (click)="openRecent(project.path)">
+                      {{ project.path }}
+                    </button>
+                  }
+                </div>
+                <div class="menu-item-group">
+                  <button class="menu-item" role="menuitem" (click)="projectHistory.clear()">
+                    Clear Recent Projects
                   </button>
-                }
+                </div>
               </div>
-              <div class="menu-item-group">
-                <button class="menu-item" role="menuitem" (click)="projectHistory.clear()">
-                  Clear Recent Projects
-                </button>
-              </div>
-            </div>
-          </ng-template>
+            </ng-template>
+          </div>
+          <div class="menu-item-group">
+            <button class="menu-item" role="menuitem" (click)="saveFile()">
+              Save <span class="chip">Ctrl + S</span>
+            </button>
+            <button class="menu-item" role="menuitem">
+              Save All<span class="chip">Ctrl + Alt + S</span>
+            </button>
+            <button class="menu-item" role="menuitem">
+              Save As... <span class="chip">Ctrl + Shift + S</span>
+            </button>
+          </div>
+          <div class="menu-item-group">
+            <button class="menu-item" role="menuitem" (click)="commands.closeFolder()">
+              Close Folder
+            </button>
+            <button class="menu-item" role="menuitem">
+              Setting <span class="chip" (click)="dialogService.openSettingDialog()">Ctrl + ,</span>
+            </button>
+            <button
+              class="menu-item"
+              role="menuitem"
+              (click)="updateService.checkForUpdates('manual')"
+            >
+              Check for updates...
+            </button>
+            <button class="menu-item" role="menuitem" (click)="close()">Exit</button>
+          </div>
         </div>
-        <div class="menu-item-group">
-          <button class="menu-item" role="menuitem" (click)="saveFile()">
-            Save <span class="chip">Ctrl + S</span>
-          </button>
-          <button class="menu-item" role="menuitem">
-            Save All<span class="chip">Ctrl + Alt + S</span>
-          </button>
-          <button class="menu-item" role="menuitem">
-            Save As... <span class="chip">Ctrl + Shift + S</span>
-          </button>
-        </div>
-        <div class="menu-item-group">
-          <button class="menu-item" role="menuitem" (click)="commands.closeFolder()">
-            Close Folder
-          </button>
-          <button class="menu-item" role="menuitem">
-            Setting <span class="chip" (click)="dialogService.openSettingDialog()">Ctrl + ,</span>
-          </button>
-          <button
-            class="menu-item"
-            role="menuitem"
-            (click)="updateService.checkForUpdates('manual')"
-          >
-            Check for updates...
-          </button>
-          <button class="menu-item" role="menuitem" (click)="close()">Exit</button>
-        </div>
-      </div>
-    </ng-template>
-    <button class="icon-btn" (click)="layoutService.toggleLeftPanel()">
-      <ng-icon name="lucidePanelLeft" />
-    </button>
-    <button
-      class="icon-btn"
-      type="button"
-      aria-label="Back"
-      (click)="navigation.back()"
-      [disabled]="!navigation.canBack()"
-    >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+      </ng-template>
+      <button class="icon-btn" (click)="layoutService.toggleLeftPanel()">
+        <ng-icon name="lucidePanelLeft" />
+      </button>
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Back"
+        (click)="navigation.back()"
+        [disabled]="!navigation.canBack()"
       >
-        <path d="M10 3L5 8l5 5" />
-      </svg>
-    </button>
-    <button
-      class="icon-btn"
-      type="button"
-      aria-label="Forward"
-      (click)="navigation.forward()"
-      [disabled]="!navigation.canForward()"
-    >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M10 3L5 8l5 5" />
+        </svg>
+      </button>
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Forward"
+        (click)="navigation.forward()"
+        [disabled]="!navigation.canForward()"
       >
-        <path d="M6 3l5 5-5 5" />
-      </svg>
-    </button>
-    <h3 style="margin: 0; margin-left: 1em; text-wrap: nowrap">
-      {{ nodeStore.rootName() | uppercase }}
-    </h3>
-  </div>
-  <div class="title-bar__middle">
-    <button
-      class="title-bar__search"
-      type="button"
-      aria-label="Search"
-      (click)="dialogService.openSearchDialog()"
-    >
-      <span>Search files, text, tasks, symbols</span>
-      <span class="chip">Ctrl + P</span>
-    </button>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M6 3l5 5-5 5" />
+        </svg>
+      </button>
+      <h3 style="margin: 0; margin-left: 1em; text-wrap: nowrap">
+        {{ nodeStore.rootName() | uppercase }}
+      </h3>
+    </div>
+    <div class="title-bar__middle">
+      <button
+        class="title-bar__search"
+        type="button"
+        aria-label="Search"
+        (click)="dialogService.openSearchDialog()"
+      >
+        <span>Search files, text, tasks, symbols</span>
+        <span class="chip">Ctrl + P</span>
+      </button>
 
-    <!-- <div class="linked-btn chat-actions">
+      <!-- <div class="linked-btn chat-actions">
       <button class="icon-btn main-btn" type="button" (click)="newChat()">
         <ng-icon name="lucideMessagesSquare" />
       </button>
@@ -159,43 +160,221 @@
         <ng-icon name="lucideChevronDown" />
       </button>
     </div> -->
-    <ng-template #chatMenu>
-      <div class="menu actions-menu" role="menu">
-        <div class="menu-item-group">
-          <span class="menu-item-label">Chat history</span>
-          <app-chat-history />
+      <ng-template #chatMenu>
+        <div class="menu actions-menu" role="menu">
+          <div class="menu-item-group">
+            <span class="menu-item-label">Chat history</span>
+            <app-chat-history />
+          </div>
         </div>
-      </div>
-    </ng-template>
-    @if (tabStore.dirtyCount()) {
-      <button
-        class="icon-btn notif highlight-dirty"
-        [class.is-active]="tabStore.highlightDirty()"
-        title="Highlight  Unsaved Files"
-        (click)="tabStore.toggleHighlightDirty()"
-      >
-        <span style="margin-right: 6px">{{ tabStore.dirtyCount() }}</span>
-        <ng-icon name="lucideHighlighter" />
-      </button>
-    }
-  </div>
+      </ng-template>
+      @if (tabStore.dirtyCount()) {
+        <button
+          class="icon-btn notif highlight-dirty"
+          [class.is-active]="tabStore.highlightDirty()"
+          title="Highlight  Unsaved Files"
+          (click)="tabStore.toggleHighlightDirty()"
+        >
+          <span style="margin-right: 6px">{{ tabStore.dirtyCount() }}</span>
+          <ng-icon name="lucideHighlighter" />
+        </button>
+      }
+    </div>
 
-  <div class="title-bar__end" data-tauri-drag-region>
-    <div class="btn-group">
-      <!-- <button class="icon-btn" type="button" aria-label="Notification">
+    <div class="title-bar__end" data-tauri-drag-region>
+      <div class="btn-group">
+        <!-- <button class="icon-btn" type="button" aria-label="Notification">
         <ng-icon name="lucideBell" />
       </button> -->
 
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label="Settings"
+          (click)="dialogService.openSettingDialog()"
+        >
+          <ng-icon name="lucideSettings2" />
+        </button>
+      </div>
+
+      <div class="title-bar__window-controls">
+        <button
+          class="title-bar__window-control"
+          type="button"
+          aria-label="Minimize"
+          (click)="minimize()"
+        >
+          <svg
+            width="10"
+            height="10"
+            viewBox="0 0 10 10"
+            stroke="currentColor"
+            stroke-width="1.2"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M0 5h10" />
+          </svg>
+        </button>
+        <button
+          class="title-bar__window-control"
+          type="button"
+          aria-label="Maximize"
+          (click)="toggleMaximize()"
+        >
+          <svg
+            width="10"
+            height="10"
+            viewBox="0 0 10 10"
+            stroke="currentColor"
+            stroke-width="1.2"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect x=".6" y=".6" width="8.8" height="8.8" />
+          </svg>
+        </button>
+        <button
+          class="title-bar__window-control"
+          type="button"
+          aria-label="Close"
+          (click)="close()"
+        >
+          <svg
+            width="10"
+            height="10"
+            viewBox="0 0 10 10"
+            stroke="currentColor"
+            stroke-width="1.2"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M0 0l10 10M10 0L0 10" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+  @if (
+    (workflowService.trustState() === 'changed' || workflowService.trustState() === 'unreviewed') &&
+    workflowService.active()?.status !== 'no-entry' &&
+    !hideWarning()
+  ) {
+    <div class="restricted-mode banner">
+      <div class="alert">
+        <ng-icon name="lucideLock" />
+        <span>
+          <b>Restricted Mode.</b> Workflows in this project aren’t trusted, so runs are off. Tasks,
+          notes, editing and Git work as usual.
+        </span>
+        <a style="margin-left: var(--space-12); cursor: pointer" (click)="manageTrsut()"
+          ><u>Manage</u></a
+        >
+      </div>
+      <button class="btn-icon" style="margin-left: auto" (click)="hideWarning.set(true)">
+        <ng-icon name="lucideX" />
+      </button>
+    </div>
+  }
+
+  <div class="app-shell__body">
+    <left-panel id="left-panel" />
+    <main-panel />
+  </div>
+
+  <footer class="status-bar" id="app-shell-footer">
+    <div class="status-bar__group">
+      @if (nodeStore.rootPath()) {
+        @if (workflowService.status()?.active) {
+          <button class="workflow">
+            <ng-icon name="lucideWorkflow" />
+            <span>{{
+              workflowService.status()?.active === 'project'
+                ? 'Local'
+                : (workflowService.status()?.active | titlecase)
+            }}</span>
+          </button>
+        }
+        @if (git.isRepo()) {
+          <div class="git-btn-group">
+            <button
+              class="status-bar__item status-bar__item--strong"
+              type="button"
+              aria-label="Switch Branch"
+              title="Switch Branch"
+              (click)="dialogService.openGitBranch()"
+            >
+              <ng-icon name="lucideGitBranch " />
+              <span>{{ currentBranch() }}</span>
+            </button>
+            @if (needsPublish()) {
+              <button
+                class="icon-btn notif"
+                title="Publish branch"
+                aria-label="Publish branch"
+                (click)="publishBranch()"
+              >
+                <ng-icon name="lucideCloudUpload" />
+              </button>
+            }
+            @if (git.status() && (git.status()!.ahead || git.status()!.behind)) {
+              <button
+                class="icon-btn notif"
+                title="Sync changes"
+                aria-label="Sync changes"
+                [disabled]="!git.status()?.upstream"
+                (click)="gitClient.sync()"
+              >
+                <ng-icon name="lucideRefreshCcw" />
+                <span class="hint" style="margin-left: var(--space-6)">
+                  {{ git.status()!.behind }}↓ {{ git.status()!.ahead }}↑
+                </span>
+              </button>
+            }
+            <button
+              class="status-bar__item status-bar__item--strong"
+              type="button"
+              aria-label="Open Git Graph"
+              title="Open Git Graph"
+              (click)="toggleToolkit('Git')"
+            >
+              <ng-icon name="lucideGitGraph" />
+            </button>
+          </div>
+        }
+      }
       <button
-        class="icon-btn"
+        class="status-bar_item status-bar__item--strong"
+        style="display: flex; align-items: center; gap: var(--space-6)"
         type="button"
-        aria-label="Settings"
-        (click)="dialogService.openSettingDialog()"
+        aria-label="Toggle Issues"
+        (click)="toggleToolkit('Problems')"
       >
-        <ng-icon name="lucideSettings2" />
+        <ng-icon name="lucideOctagonX " />
+        <span class="count">{{ counts().error }}</span>
+        <ng-icon name="lucideAlertTriangle " />
+        <span class="count"> {{ counts().warning }}</span>
       </button>
     </div>
 
+    <div class="status-bar__group">
+      @if (monitoring.editorData()) {
+        <button class="status-bar__item status-bar__item--strong">
+          Ln {{ cursorPosition().line }}, Col
+          {{ cursorPosition().col }}
+        </button>
+        <button class="status-bar__item status-bar__item--strong">
+          <ng-icon name="lucideBraces " />
+          <span>{{ monitoring.editorData()?.language | titlecase }}</span>
+        </button>
+      }
+    </div>
+  </footer>
+} @else {
+  <header class="welcome-title-bar" data-tauri-drag-region>
+    <h3 class="welcome-title-bar__title" data-tauri-drag-region>
+      <span>Praide</span><span class="welcome-title-bar__descriptor">- Programmable Agent IDE</span>
+    </h3>
     <div class="title-bar__window-controls">
       <button
         class="title-bar__window-control"
@@ -247,121 +426,17 @@
         </svg>
       </button>
     </div>
-  </div>
-</header>
-@if (
-  (workflowService.trustState() === 'changed' || workflowService.trustState() === 'unreviewed') &&
-  workflowService.active()?.status !== 'no-entry' &&
-  !hideWarning()
-) {
-  <div class="restricted-mode banner">
-    <div class="alert">
-      <ng-icon name="lucideLock" />
-      <span>
-        <b>Restricted Mode.</b> Workflows in this project aren’t trusted, so runs are off. Tasks,
-        notes, editing and Git work as usual.
-      </span>
-      <a style="margin-left: var(--space-12); cursor: pointer" (click)="manageTrsut()"
-        ><u>Manage</u></a
-      >
-    </div>
-    <button class="btn-icon" style="margin-left: auto" (click)="hideWarning.set(true)">
-      <ng-icon name="lucideX" />
-    </button>
-  </div>
+  </header>
+  <app-welcome
+    [recents]="projectHistory.history().projects"
+    (openFolder)="commands.openFolder()"
+    (openFile)="openFile()"
+    (cloneRepository)="cloneRepository()"
+    (newWindow)="commands.newWindow()"
+    (openRecent)="openRecent($event.path)"
+    (openRecentInNewWindow)="openRecentInNewWindow($event.path)"
+    (removeRecent)="removeRecent($event.path)"
+    (openSettings)="openWelcomeSettings($event)"
+  />
 }
-
-<div class="app-shell__body">
-  <left-panel id="left-panel" />
-  <main-panel />
-</div>
-
-<footer class="status-bar" id="app-shell-footer">
-  <div class="status-bar__group">
-    @if (nodeStore.rootPath()) {
-      @if (workflowService.status()?.active) {
-        <button class="workflow">
-          <ng-icon name="lucideWorkflow" />
-          <span>{{
-            workflowService.status()?.active === 'project'
-              ? 'Local'
-              : (workflowService.status()?.active | titlecase)
-          }}</span>
-        </button>
-      }
-      @if (git.isRepo()) {
-        <div class="git-btn-group">
-          <button
-            class="status-bar__item status-bar__item--strong"
-            type="button"
-            aria-label="Switch Branch"
-            title="Switch Branch"
-            (click)="dialogService.openGitBranch()"
-          >
-            <ng-icon name="lucideGitBranch " />
-            <span>{{ currentBranch() }}</span>
-          </button>
-          @if (needsPublish()) {
-            <button
-              class="icon-btn notif"
-              title="Publish branch"
-              aria-label="Publish branch"
-              (click)="publishBranch()"
-            >
-              <ng-icon name="lucideCloudUpload" />
-            </button>
-          }
-          @if (git.status() && (git.status()!.ahead || git.status()!.behind)) {
-            <button
-              class="icon-btn notif"
-              title="Sync changes"
-              aria-label="Sync changes"
-              [disabled]="!git.status()?.upstream"
-              (click)="gitClient.sync()"
-            >
-              <ng-icon name="lucideRefreshCcw" />
-              <span class="hint" style="margin-left: var(--space-6)">
-                {{ git.status()!.behind }}↓ {{ git.status()!.ahead }}↑
-              </span>
-            </button>
-          }
-          <button
-            class="status-bar__item status-bar__item--strong"
-            type="button"
-            aria-label="Open Git Graph"
-            title="Open Git Graph"
-            (click)="toggleToolkit('Git')"
-          >
-            <ng-icon name="lucideGitGraph" />
-          </button>
-        </div>
-      }
-    }
-    <button
-      class="status-bar_item status-bar__item--strong"
-      style="display: flex; align-items: center; gap: var(--space-6)"
-      type="button"
-      aria-label="Toggle Issues"
-      (click)="toggleToolkit('Problems')"
-    >
-      <ng-icon name="lucideOctagonX " />
-      <span class="count">{{ counts().error }}</span>
-      <ng-icon name="lucideAlertTriangle " />
-      <span class="count"> {{ counts().warning }}</span>
-    </button>
-  </div>
-
-  <div class="status-bar__group">
-    @if (monitoring.editorData()) {
-      <button class="status-bar__item status-bar__item--strong">
-        Ln {{ cursorPosition().line }}, Col
-        {{ cursorPosition().col }}
-      </button>
-      <button class="status-bar__item status-bar__item--strong">
-        <ng-icon name="lucideBraces " />
-        <span>{{ monitoring.editorData()?.language | titlecase }}</span>
-      </button>
-    }
-  </div>
-</footer>
 <notice-list></notice-list>

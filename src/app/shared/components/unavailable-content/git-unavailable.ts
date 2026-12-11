@@ -7,13 +7,12 @@ import { GitUnavailableReason } from '../../../feature/git/services/git.service'
  * - hint: the compact variant (passive surfaces). Always a full sentence, never a fragment,
  *   so the panel doesn't look broken or cut off.
  */
-const COPY: Record<GitUnavailableReason, { title: string; description: string; hint: string }> = {
-  'no-folder': {
-    title: 'No folder open',
-    description:
-      'Open a folder to see its changes, or clone a repository to start from an existing project.',
-    hint: 'No folder is open, so there are no commits or branches to show.',
-  },
+type GitUnavailableDisplayReason = Exclude<GitUnavailableReason, 'no-folder'>;
+
+const COPY: Record<
+  GitUnavailableDisplayReason,
+  { title: string; description: string; hint: string }
+> = {
   'no-repo': {
     title: "This folder isn't a Git repository",
     description:
@@ -57,14 +56,6 @@ const COPY: Record<GitUnavailableReason, { title: string; description: string; h
         <div class="s">{{ copy().description }}</div>
 
         @switch (reason()) {
-          @case ('no-folder') {
-            <button class="btn-action full_width" type="button" (click)="openFolder.emit()">
-              Open Folder
-            </button>
-            <button class="btn-primary full_width" type="button" (click)="clone.emit()">
-              Clone Repository
-            </button>
-          }
           @case ('no-repo') {
             <button
               class="btn-action full_width"
@@ -142,7 +133,7 @@ const COPY: Record<GitUnavailableReason, { title: string; description: string; h
   `,
 })
 export class GitUnavailable {
-  readonly reason = input<GitUnavailableReason>('no-repo');
+  readonly reason = input<GitUnavailableDisplayReason>('no-repo');
   readonly variant = input<'full' | 'compact'>('full');
   /** Git's own error text, shown under the explanation when `reason === 'error'`. */
   readonly message = input<string | null>(null);

@@ -98,6 +98,17 @@ the Angular event subscription and refresh (`src/app/core/services/tauri/work-sy
 
 ## 4. Angular
 
+`AppShell` renders `Welcome` as the primary content when `NodeStore.rootPath()` is empty; its
+folder, file, clone, recent-project, new-window, and remove-history actions call the existing
+workspace and history services. `WindowLayoutService` sizes and centers the empty window to 90%
+of the current monitor, and maximizes it when a workspace opens. Both states explicitly leave
+fullscreen mode. The same root-path transition handles closing a folder. The old main-panel
+`NoFolderOpen` content is removed; workspace panels render only while a root is open.
+(`src/app/layout/app-shell/app-shell.ts`, `app-shell.html`,
+`src/app/core/services/window-layout.service.ts`.)
+Tauri file-drop events open the first dropped directory through
+`EditorCommands.openProject`, preserving project-switch checks and unsaved-work handling.
+
 `WorkApiService.projectOpen/projectOpenElsewhere/projectFocusExisting/projectClose/launchArgs/windowNew/projectHistory*`
 wrap project commands and normalize object vs string rejections
 (`src/app/core/services/tauri/work-api.service.ts:41-53`,

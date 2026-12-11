@@ -191,11 +191,11 @@ export class TaskService {
           { action: 'sendBack', enabled: true },
         ];
       case 'failed': {
-        const resumeTask = { ...task, status: 'ready' as const };
+        const planRun = this.runService.planFor(task.id)()?.run;
         const canResume =
-          progress.done > 0 &&
-          progress.pending > 0 &&
-          this.runService.runDisabledReason(resumeTask) === null;
+          planRun?.allowed === true &&
+          planRun.kind === 'resume' &&
+          this.runService.runDisabledReason(task) === null;
         return canResume
           ? [
               { action: 'retry', enabled: true },
@@ -210,8 +210,16 @@ export class TaskService {
     }
   }
   async perform(task: TaskItem, action: TaskAction): Promise<TaskItem | RunResult | void> {
-    if (action === 'run') {
-      if (!this.runService.canRun(task)) return;
+    if (action === 'run' || action === 'resume') {
+      await this.runService.refreshPlan(task.id);
+      if (action === 'run') {
+        if (!this.runService.canRun(task)) return;
+      } else {
+        const currentTask = this.get(task.id) ?? task;
+        if (!this.availableActions(currentTask).some(
+          (item) => item.action === 'resume' && item.enabled,
+        )) return;
+      }
     } else if (
       !this.availableActions(task).some((item) => item.action === action && item.enabled)
     ) {
@@ -222,11 +230,8 @@ export class TaskService {
         return this.start(task.id);
       case 'run':
         return this.runService.run(task.id);
-      case 'resume': {
-        const updated = await this.setStatus(task.id, 'ready');
-        if (!updated) return;
+      case 'resume':
         return this.runService.run(task.id);
-      }
       case 'cancelRun':
         return this.runService.cancel();
       case 'complete':

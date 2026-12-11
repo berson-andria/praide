@@ -1,4 +1,3 @@
-import { GitClient } from './../git/services/git-client.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -29,14 +28,12 @@ import { EditorCommands } from '../editor/editor.commands';
 import { LayoutService } from '../../core/services/layout.service';
 import { TabStore } from '../../core/store/tab.store';
 import { GitService } from '../git/services/git.service';
-import { EmptyExplorer } from './empty-explorer';
-import { NoFolder } from '../../shared/components/unavailable-content/no-folder';
 
 @Component({
   selector: 'file-tree',
   templateUrl: './tree.html',
   styleUrl: './tree.scss',
-  imports: [FileNode, FolderNode, NewNode, NoFolder, CommonModule, NgIcon, CommonModule],
+  imports: [FileNode, FolderNode, NewNode, CommonModule, NgIcon],
   providers: [
     provideIcons({
       lucideFilePlus2,
@@ -54,7 +51,6 @@ import { NoFolder } from '../../shared/components/unavailable-content/no-folder'
 export class FileTree {
   readonly nodeStore = inject(NodeStore);
   readonly git = inject(GitService);
-  readonly gitClient = inject(GitClient);
   readonly tabStore = inject(TabStore);
   readonly commands = inject(EditorCommands);
   keys = inject(KeybindingService);
@@ -91,10 +87,6 @@ export class FileTree {
           })),
         );
     });
-  }
-
-  async cloneRepo() {
-    const r = await this.gitClient.cloneRepo('~/dev');
   }
 
   async autoExpand() {

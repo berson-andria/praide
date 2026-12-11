@@ -9,7 +9,7 @@ import {
 } from '@tauri-apps/plugin-fs';
 import { join } from '@tauri-apps/api/path';
 import { NodeStore } from '../../core/store/node.store';
-import { SETTINGS, SettingDef, SettingValue } from './settings.registry';
+import { SETTINGS, SettingDef, SettingTargetScope, SettingValue } from './settings.registry';
 
 const USER_SETTINGS_FILE = 'settings.json';
 const WORKSPACE_SETTINGS_DIR = '.praide';
@@ -47,6 +47,16 @@ export class SettingsService {
     return computed(() => this.effective(def) as T);
   }
 
+  /** Reads the selected scope; user scope excludes workspace overrides. */
+  getAtScope<T = SettingValue>(key: string, scope?: SettingTargetScope): Signal<T> {
+    const def = this.definition(key);
+    if (!scope || scope === 'workspace') return this.get<T>(key);
+    return computed(() => {
+      const user = this.userValues();
+      return (Object.hasOwn(user, key) ? user[key] : def.default) as T;
+    });
+  }
+
   /** Backwards-friendly alias for call sites that prefer the select terminology. */
   select<T = SettingValue>(key: string): Signal<T> {
     return this.get<T>(key);
@@ -74,18 +84,40 @@ export class SettingsService {
     this.set(key, def.default, scope);
   }
 
-  sourceOf(key: string): 'default' | 'user' | 'workspace' {
+  sourceOf(key: string, scope?: SettingTargetScope): 'default' | 'user' | 'workspace' {
     const def = this.definition(key);
+    if (scope === 'user') return Object.hasOwn(this.userValues(), key) ? 'user' : 'default';
     if (Object.hasOwn(this.workspaceValues(), key)) return 'workspace';
     if (Object.hasOwn(this.userValues(), key)) return 'user';
     return 'default';
   }
 
-  isModified(key: string): boolean {
+  isModified(key: string, scope?: SettingTargetScope): boolean {
+    if (scope) {
+      const values = scope === 'user' ? this.userValues() : this.workspaceValues();
+      return Object.hasOwn(values, key);
+    }
     return this.sourceOf(key) !== 'default';
   }
 
-  resetAll(): void {
+  modifiedCountFor(scope?: SettingTargetScope): number {
+    return this.definitions.filter((def) => {
+      const allowed = !scope || def.scope === 'both' || def.scope === scope;
+      return allowed && this.isModified(def.key, scope);
+    }).length;
+  }
+
+  resetAll(scope?: SettingTargetScope): void {
+    if (scope) {
+      const values = scope === 'user' ? this.userValues : this.workspaceValues;
+      const next = { ...values() };
+      for (const def of this.definitions) {
+        if (def.scope === scope || def.scope === 'both') delete next[def.key];
+      }
+      values.set(next);
+      this.scheduleWrite(scope);
+      return;
+    }
     this.userValues.set({});
     this.workspaceValues.set({});
     this.scheduleWrite('user');

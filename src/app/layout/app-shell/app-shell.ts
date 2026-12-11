@@ -4,6 +4,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   effect,
   inject,
   isDevMode,
@@ -66,6 +67,10 @@ import { NavigationService } from '../../core/services/navigation/navigation.ser
 import { UpdateService } from '../../core/services/update.service';
 import { WorkspaceStateService } from '../../core/services/workspace-state.service';
 import { CommandService } from '../../core/services/command/command.service';
+import { WindowLayoutService } from '../../core/services/window-layout.service';
+import { Welcome } from '../welcome/welcome';
+import type { WelcomeSettingsTarget } from '../welcome/welcome';
+import { FileSystemService } from '../../core/services/file-system/file-system.service';
 
 @Component({
   selector: 'app-shell',
@@ -79,10 +84,12 @@ import { CommandService } from '../../core/services/command/command.service';
     TitleCasePipe,
     MenuDirective,
     NoticeList,
+    Welcome,
   ],
   templateUrl: './app-shell.html',
   styleUrl: './app-shell.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.windowed]': '!isMaximized()' },
   providers: [
     provideIcons({
       lucideTextAlignJustify,
@@ -129,6 +136,9 @@ export class AppShell {
   readonly appCommands = inject(CommandService);
   protected readonly updateService = inject(UpdateService);
   private readonly workspaceState = inject(WorkspaceStateService);
+  private readonly windowLayout = inject(WindowLayoutService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly fileSystem = inject(FileSystemService);
 
   private readonly lsp = inject(LspBridgeService);
 
@@ -172,6 +182,15 @@ export class AppShell {
   constructor() {
     this.currentWindow = getCurrentWindow();
     this.workspaceState.setCloseGuard(() => this.commands.prepareForAppClose());
+    effect(() => {
+      const windowed = !this.isMaximized();
+      document.documentElement.classList.toggle('windowed-window', windowed);
+      document.body.classList.toggle('windowed-window', windowed);
+    });
+    this.destroyRef.onDestroy(() => {
+      document.documentElement.classList.remove('windowed-window');
+      document.body.classList.remove('windowed-window');
+    });
     afterNextRender(() => {
       if (!isDevMode()) void this.updateService.checkForUpdates('startup');
     });
@@ -180,6 +199,17 @@ export class AppShell {
 
       if (root) untracked(() => void this.watcher.start(root));
       else untracked(() => void this.watcher.stop());
+      untracked(() =>
+        void (async () => {
+          if (root) {
+            await this.windowLayout.showWorkspace();
+            this.isMaximized.set(true);
+          } else {
+            await this.windowLayout.showWelcome();
+            this.isMaximized.set(false);
+          }
+        })(),
+      );
     });
     effect(async () => {
       if (!this.workflowService.needsChoice()) return;
@@ -235,6 +265,18 @@ export class AppShell {
       await this.editorService.load();
     });
     this.isMaximized.set(await this.currentWindow.isMaximized());
+    const unlisten = await this.currentWindow.onResized(async () => {
+      this.isMaximized.set(await this.currentWindow.isMaximized());
+    });
+    this.destroyRef.onDestroy(() => unlisten());
+    void this.currentWindow
+      .onDragDropEvent(async (event) => {
+        if (event.payload.type === 'drop') await this.openDroppedFolder(event.payload.paths);
+      })
+      .then((stop) => this.destroyRef.onDestroy(() => stop()))
+      .catch(() => {
+        // Folder drops are available only in the native Tauri window.
+      });
   }
 
   async saveFile() {
@@ -261,7 +303,10 @@ export class AppShell {
     void this.withWindow((w) => w.minimize());
   }
   protected toggleMaximize(): void {
-    void this.withWindow((w) => w.toggleMaximize());
+    void this.withWindow(async (w) => {
+      await w.toggleMaximize();
+      this.isMaximized.set(await w.isMaximized());
+    });
   }
   protected close(): void {
     void this.withWindow((w) => w.close());
@@ -290,6 +335,33 @@ export class AppShell {
 
   protected openRecent(path: string): void {
     void this.commands.openProject(path);
+  }
+
+  protected async cloneRepository(): Promise<void> {
+    const path = await this.gitClient.cloneRepo('~/dev');
+    if (path) await this.commands.openProject(path);
+  }
+
+  protected removeRecent(path: string): void {
+    void this.projectHistory.remove(path);
+  }
+
+  protected openRecentInNewWindow(path: string): void {
+    void this.projectHistory.openInNewWindow(path);
+  }
+
+  protected openWelcomeSettings(target: WelcomeSettingsTarget): void {
+    const category = target === 'general' ? undefined : target;
+    this.dialogService.openSettingDialog(category, 'user');
+  }
+
+  private async openDroppedFolder(paths: string[]): Promise<void> {
+    for (const path of paths) {
+      if ((await this.fileSystem.getNodeKind(path)) === 'folder') {
+        await this.commands.openProject(path);
+        return;
+      }
+    }
   }
 
   private async withWindow(

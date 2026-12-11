@@ -21,9 +21,10 @@
     "windows": [
       {
         "title": "praide",
-        "maximized": true,
+        "width": 1100,
+        "height": 760,
         "decorations": false,
-        "dragDropEnabled": false,
+        "dragDropEnabled": true,
         "shadow": false,
         "transparent": true
       }

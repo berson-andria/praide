@@ -7,7 +7,8 @@ export type SettingType =
   | 'path'
   | 'command';
 
-export type SettingScope = 'user' | 'workspace' | 'both';
+export type SettingTargetScope = 'user' | 'workspace';
+export type SettingScope = SettingTargetScope | 'both';
 export type SettingStatus = 'active' | 'planned';
 export type SettingValue = boolean | number | string | string[] | Record<string, unknown>;
 

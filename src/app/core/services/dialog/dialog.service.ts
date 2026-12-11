@@ -6,6 +6,7 @@ import { DialogConfig } from '@angular/cdk/dialog';
 import { GitBranchComponent } from '../../../feature/git/features/branch/branch';
 import { Search } from '../../../feature/search/search';
 import { Settings } from '../../../feature/setting/settings';
+import type { Section, SettingTargetScope } from '../../../feature/setting/settings.registry';
 
 @Injectable({
   providedIn: 'root',
@@ -34,8 +35,17 @@ export class DialogService {
   openSearchDialog() {
     this.open(Search);
   }
-  openSettingDialog() {
-    this.open(Settings, { width: 'min(92vw, 980px)' });
+  openSettingDialog(category?: Section['id'], scope?: SettingTargetScope) {
+    this.open(Settings, {
+      width: 'min(92vw, 980px)',
+      data:
+        category || scope
+          ? {
+              ...(category ? { initialCategory: category } : {}),
+              ...(scope ? { initialScope: scope } : {}),
+            }
+          : undefined,
+    });
   }
 }
 

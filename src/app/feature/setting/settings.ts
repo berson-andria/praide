@@ -5,10 +5,11 @@ import {
   computed,
   ElementRef,
   inject,
+  OnInit,
   signal,
   viewChild,
 } from '@angular/core';
-import { SECTIONS, Section, SettingDef } from './settings.registry';
+import { SECTIONS, Section, SettingDef, SettingTargetScope } from './settings.registry';
 import { SettingsService } from './settings.service';
 import { ModelsSettings } from './model-setting/models-settings';
 import { WorkflowSettings } from './workflow-settings/workflow-settings';
@@ -27,13 +28,17 @@ interface Group {
   styleUrl: './settings.scss',
   imports: [ModelsSettings, WorkflowSettings, LspSettings],
 })
-export class Settings {
+export class Settings implements OnInit {
   readonly settings = inject(SettingsService);
   readonly categories = SECTIONS;
   readonly query = signal('');
   readonly category = signal<Section['id']>('appearance');
+  initialCategory: Section['id'] = 'appearance';
+  readonly scope = signal<SettingTargetScope | undefined>(undefined);
+  initialScope?: SettingTargetScope;
   readonly onlyModified = signal(false);
   readonly targetScopes = signal<Record<string, 'user' | 'workspace'>>({});
+  readonly visibleModifiedCount = computed(() => this.settings.modifiedCountFor(this.scope()));
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
   private readonly sectionLabels = new Map(SECTIONS.map((section) => [section.id, section.label]));
   readonly isFiltering = computed(() => this.query().trim() !== '' || this.onlyModified());
@@ -41,7 +46,9 @@ export class Settings {
   private readonly filtered = computed(() => {
     const terms = this.query().toLowerCase().split(/\s+/).filter(Boolean);
     return this.settings.definitions.filter((def) => {
-      if (this.onlyModified() && !this.settings.isModified(def.key)) return false;
+      const scope = this.scope();
+      if (scope && def.scope !== scope && def.scope !== 'both') return false;
+      if (this.onlyModified() && !this.settings.isModified(def.key, scope)) return false;
       if (!terms.length) return true;
       return terms.every((term) =>
         [def.label, def.description, def.key].join(' ').toLowerCase().includes(term),
@@ -79,6 +86,11 @@ export class Settings {
     afterNextRender(() => this.searchInput()?.nativeElement.focus());
   }
 
+  ngOnInit(): void {
+    this.category.set(this.initialCategory);
+    this.scope.set(this.initialScope);
+  }
+
   categoryLabel(def: SettingDef): string {
     return this.sectionLabels.get(def.section) ?? def.section;
   }
@@ -109,13 +121,13 @@ export class Settings {
     return `setting-${def.key.replace(/\./g, '-')}`;
   }
   bool(def: SettingDef): boolean {
-    return this.settings.get<boolean>(def.key)();
+    return this.settings.getAtScope<boolean>(def.key, this.scope())();
   }
   num(def: SettingDef): number {
-    return this.settings.get<number>(def.key)();
+    return this.settings.getAtScope<number>(def.key, this.scope())();
   }
   str(def: SettingDef): string {
-    const value = this.settings.get(def.key)();
+    const value = this.settings.getAtScope(def.key, this.scope())();
     return Array.isArray(value) ? value.join(', ') : String(value);
   }
   toggle(def: SettingDef): void {
@@ -146,6 +158,7 @@ export class Settings {
 
   targetScope(def: SettingDef): 'user' | 'workspace' {
     if (def.scope !== 'both') return def.scope;
+    if (this.scope()) return this.scope()!;
     return this.targetScopes()[def.key] ?? 'user';
   }
 
@@ -158,12 +171,12 @@ export class Settings {
   }
 
   sourceLabel(def: SettingDef): string {
-    const source = this.settings.sourceOf(def.key);
+    const source = this.settings.sourceOf(def.key, this.scope());
     return source === 'default' ? 'Default' : source === 'user' ? 'User' : 'Workspace';
   }
 
   stringListValue(def: SettingDef): string {
-    const value = this.settings.get<string[]>(def.key)();
+    const value = this.settings.getAtScope<string[]>(def.key, this.scope())();
     return value.join('\n');
   }
 
