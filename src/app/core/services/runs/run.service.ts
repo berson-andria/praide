@@ -18,6 +18,7 @@ export type RunResult =
 @Injectable({ providedIn: 'root' })
 export class RunService {
   private readonly plans = signal<Record<string, RunPlan>>({});
+  private planGeneration = 0;
   private readonly api = inject(WorkApiService);
   private readonly store = inject(RunStore);
   private readonly tasks = inject(TaskStore);
@@ -41,12 +42,19 @@ export class RunService {
     return computed(() => this.plans()[taskId]);
   }
 
+  planOf(taskId: string): RunPlan | undefined {
+    return this.plans()[taskId];
+  }
+
   async refreshPlan(taskId: string): Promise<RunPlan | undefined> {
+    const generation = this.planGeneration;
     try {
       const plan = await this.api.runPlan(taskId);
+      if (generation !== this.planGeneration) return undefined;
       this.plans.update((plans) => ({ ...plans, [plan.taskId]: plan }));
       return plan;
     } catch (error) {
+      if (generation !== this.planGeneration) return undefined;
       if ((error as { code?: string })?.code === 'NotFound') {
         this.dropPlan(taskId);
         return undefined;
@@ -54,6 +62,14 @@ export class RunService {
       await handleApiError(error, this.notices);
       return undefined;
     }
+  }
+
+  hasPlan(taskId: string): boolean {
+    return taskId in this.plans();
+  }
+
+  cachedPlanTaskIds(): string[] {
+    return Object.keys(this.plans());
   }
 
   dropPlan(taskId: string): void {
@@ -121,12 +137,16 @@ export class RunService {
 
   runDisabledReason(task: TaskItem): string | null {
     if (!this.nodes.rootPath()) return 'Open a project before starting a workflow.';
-    if (task.status !== 'ready') return 'Task is not ready.';
     if (this.isRunning()) return 'Another workflow is running.';
-    const dependency = task.dependsOn ? this.tasks.records()[task.dependsOn] : undefined;
-    if (task.dependsOn && dependency?.status !== 'completed') {
-      return 'Complete the dependency first.';
-    }
+    const plan = this.plans()[task.id];
+    if (!plan) return 'Checking…';
+    if (!plan.run.allowed) return plan.run.blocker?.message ?? 'Run is not available.';
+    return this.startBlocker(task);
+  }
+
+  startBlocker(task: TaskItem): string | null {
+    if (!this.nodes.rootPath()) return 'Open a project before starting a workflow.';
+    if (this.isRunning()) return 'Another workflow is running.';
     const active = this.workflows.active();
     const needsChoice = this.workflows.needsChoice?.() ?? false;
     if (!active && !needsChoice) return 'No workflows are available.';
@@ -153,7 +173,7 @@ export class RunService {
       );
       return undefined;
     }
-    if (this.runDisabledReason(task) !== null) return undefined;
+    if (this.startBlocker(task) !== null) return undefined;
     try {
       const run = await this.api.runStart(taskId, task.rev, feedback);
       return { kind: 'started', run };
@@ -227,6 +247,7 @@ export class RunService {
   }
 
   clear(): void {
+    this.planGeneration++;
     this.store.clear();
     this.plans.set({});
   }

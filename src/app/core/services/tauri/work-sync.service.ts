@@ -49,14 +49,27 @@ export class WorkSyncService {
   private readonly runService = inject(RunService);
   private readonly workflowService = inject(WorkflowService);
   private readonly projectHistory = inject(ProjectHistoryService);
+  private readonly planTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private currentPath: string | null = null;
   private currentLoad: Promise<boolean> = Promise.resolve(false);
   constructor() {
     const eventsReady = subscribeWorkEvents({
       taskCreated: (r) => this.tasks.upsert(r),
-      taskUpdated: (r) => this.tasks.upsert(r),
-      taskReloaded: (r) => this.tasks.reload(r),
-      taskDeleted: (id) => this.tasks.remove(id),
+      taskUpdated: (r) => {
+        this.tasks.upsert(r);
+        this.invalidatePlan(r.id);
+      },
+      taskReloaded: (r) => {
+        this.tasks.reload(r);
+        this.invalidatePlan(r.id);
+      },
+      taskDeleted: (id) => {
+        this.tasks.remove(id);
+        this.runService.dropPlan(id);
+        const timer = this.planTimers.get(id);
+        if (timer) clearTimeout(timer);
+        this.planTimers.delete(id);
+      },
       noteCreated: (r) => this.notes.upsert(r),
       noteUpdated: (r) => this.notes.upsert(r),
       noteReloaded: (r) => this.notes.reload(r),
@@ -67,14 +80,30 @@ export class WorkSyncService {
       },
       proposalUpdated: (r) => this.proposals.upsert(r),
       proposalDeleted: (id) => this.proposals.remove(id),
-      patchCreated: (record) => this.patches.upsert(record),
-      patchUpdated: (record) => this.patches.upsert(record),
-      runStarted: (event) => this.runs.started(event),
+      patchCreated: (record) => {
+        this.patches.upsert(record);
+        this.invalidatePlan(record.taskId);
+      },
+      patchUpdated: (record) => {
+        this.patches.upsert(record);
+        this.invalidatePlan(record.taskId);
+      },
+      runStarted: (event) => {
+        this.runs.started(event);
+        this.invalidatePlan(event.taskId);
+      },
       runLog: (event) => this.runs.append(event),
-      runStep: (event) => this.runs.step(event),
-      runDeleted: (runId) => this.runs.remove(runId),
+      runStep: (event) => {
+        this.runs.step(event);
+        this.invalidatePlan(event.taskId);
+      },
+      runDeleted: (runId) => {
+        this.runs.remove(runId);
+        this.invalidateAllPlans();
+      },
       runFinished: (event) => {
         void refreshFinishedRun(event, this.runs, this.runService);
+        this.invalidatePlan(event.taskId);
       },
       projectReloaded: () => {
         void this.refresh();
@@ -100,9 +129,26 @@ export class WorkSyncService {
     this.notes.clear();
     this.proposals.clear();
     this.patchService.clear();
-    this.runs.clear();
+    this.runService.clear();
+    for (const timer of this.planTimers.values()) clearTimeout(timer);
+    this.planTimers.clear();
     this.workflowService.clear();
     this.currentLoad = this.open(path, eventsReady);
+  }
+
+  private invalidatePlan(taskId: string): void {
+    if (!this.runService.hasPlan(taskId)) return;
+    const existing = this.planTimers.get(taskId);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.planTimers.delete(taskId);
+      if (this.runService.hasPlan(taskId)) void this.runService.refreshPlan(taskId);
+    }, 50);
+    this.planTimers.set(taskId, timer);
+  }
+
+  private invalidateAllPlans(): void {
+    for (const taskId of this.runService.cachedPlanTaskIds()) this.invalidatePlan(taskId);
   }
   private async open(path: string | null, eventsReady: Promise<unknown>): Promise<boolean> {
     try {
