@@ -145,6 +145,8 @@ export class AppShell {
   private pendingWorkflowEntry = signal<string | null>(null);
   private openingWorkflowEntry = false;
 
+  protected hideWarning = signal(false);
+
   isMonacoLoading = signal(true);
   isMaximized = signal(false);
   currentBranch = computed(() => {
