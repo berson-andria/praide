@@ -1,11 +1,12 @@
 import { Injectable, computed, inject } from '@angular/core';
-import type { Patch, PatchSummary } from '../../../shared/models/agent.model';
+import type { Patch, PatchSummary, PatchView } from '../../../shared/models/agent.model';
 import { NoticeManager } from '../notification/notification.service';
 import { handleApiError } from '../tauri/api-error';
 import { WorkApiService } from '../tauri/work-api.service';
 import { PatchStore, patchKey } from '../../store/patch.store';
 
 const PATCH_CACHE_LIMIT = 20;
+const PATCH_VIEW_CACHE_LIMIT = 60;
 
 @Injectable({ providedIn: 'root' })
 export class PatchService {
@@ -13,6 +14,7 @@ export class PatchService {
   private readonly store = inject(PatchStore);
   private readonly notices = inject(NoticeManager);
   private readonly records = new Map<string, Patch>();
+  private readonly views = new Map<string, PatchView>();
 
   readonly all = this.store.all;
   readonly pending = computed(() => this.all().filter((patch) => patch.status === 'pending'));
@@ -47,6 +49,30 @@ export class PatchService {
       this.remember(key, patch);
       this.store.upsert(patch);
       return patch;
+    } catch (error) {
+      await handleApiError(error, this.notices);
+      return undefined;
+    }
+  }
+
+  async view(runId: string, patchId: string, minRev = 0): Promise<PatchView | undefined> {
+    const key = patchKey(runId, patchId);
+    const cached = this.views.get(key);
+    if (cached && cached.rev >= minRev) {
+      this.views.delete(key);
+      this.views.set(key, cached);
+      return cached;
+    }
+    try {
+      const view = await this.api.patchView(runId, patchId);
+      this.views.delete(key);
+      this.views.set(key, view);
+      while (this.views.size > PATCH_VIEW_CACHE_LIMIT) {
+        const oldest = this.views.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        this.views.delete(oldest);
+      }
+      return view;
     } catch (error) {
       await handleApiError(error, this.notices);
       return undefined;
@@ -102,6 +128,7 @@ export class PatchService {
   clear(): void {
     this.store.clear();
     this.records.clear();
+    this.views.clear();
   }
 
   private remember(key: string, patch: Patch): void {

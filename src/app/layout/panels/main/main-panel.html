@@ -63,7 +63,9 @@
     } @else {
       @switch (activeTab()?.kind) {
         @case ('task') {
-          <app-task-view [taskId]="activeTab()?.id" />
+          <app-task-view [taskId]="activeTab()?.id">
+            <task-timeline taskRunStream [taskId]="activeTab()?.id" />
+          </app-task-view>
         }
         @case ('review') {
           <p>task review view</p>

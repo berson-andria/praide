@@ -103,16 +103,56 @@ export interface PatchSummary {
   journaled?: boolean;
 }
 
+export type PatchInputKind = 'task' | 'feedback';
+export interface PatchAttachment { path: string }
+export interface PatchInput {
+  kind: PatchInputKind;
+  text: string;
+  taskRev: number;
+  taskHash: string;
+  attachments: PatchAttachment[];
+}
+export type PatchResultOutcome = 'needs_review' | 'failed';
+export interface PatchResult { outcome: PatchResultOutcome; summary?: string; reason?: string }
+export type PatchOp = 'create' | 'modify';
+export interface PatchStepFile { path: string; op: PatchOp }
+export interface PatchStepResult { outcome: RunOutcome; summary?: string; reason?: string }
+export interface PatchStep {
+  subtaskId: string;
+  startedAt: number;
+  finishedAt?: number;
+  result?: PatchStepResult;
+  files: PatchStepFile[];
+}
+export interface PatchViewFile { path: string; op: PatchOp }
+export interface PatchView extends PatchSummary {
+  attempt: number;
+  input?: PatchInput;
+  result?: PatchResult;
+  finishedAt?: number;
+  files: PatchViewFile[];
+  steps: PatchStep[];
+  proposedEditCount: number;
+  journaled: boolean;
+}
+export interface PatchThinkingEntry { at: number; subtaskId: string | null; text: string }
+export interface PatchThinkingChunk { entries: PatchThinkingEntry[]; nextOffset: number; reset: boolean }
+
 export interface PatchFile {
   path: string;
-  op: 'create' | 'modify';
+  op: PatchOp;
   baseSha256?: string;
   before?: string;
   after: string;
 }
 
 export interface Patch extends PatchSummary {
-  subtaskId?: string;
+  attempt: number;
+  input?: PatchInput;
+  result?: PatchResult;
+  finishedAt?: number;
+  steps: PatchStep[];
+  proposedEditCount: number;
   files: PatchFile[];
 }
 

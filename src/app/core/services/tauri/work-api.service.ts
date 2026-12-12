@@ -21,6 +21,8 @@ import type {
   ProposalPayload,
   Patch,
   PatchSummary,
+  PatchView,
+  PatchThinkingChunk,
   RunFeedback,
   RunPlan,
   RunRecord,
@@ -242,6 +244,12 @@ export class WorkApiService {
   }
   patchGet(runId: string, patchId: string) {
     return this.call<Patch>('patch_get', { runId, patchId });
+  }
+  patchView(runId: string, patchId: string) {
+    return this.call<PatchView>('patch_view', { runId, patchId });
+  }
+  patchThinking(runId: string, patchId: string, offset: number) {
+    return this.call<PatchThinkingChunk>('patch_thinking', { runId, patchId, offset });
   }
   patchApply(runId: string, patchId: string) {
     return this.call<PatchSummary>('patch_apply', { runId, patchId });

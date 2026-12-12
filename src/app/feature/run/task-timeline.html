@@ -1,0 +1,85 @@
+<div class="timeline">
+  @if (items().length === 0) {
+    <p class="muted">No responses yet.</p>
+  } @else {
+    @for (item of items(); track item.patch.id) {
+      <article class="timeline__patch">
+        <header class="timeline__head">
+          <strong>{{ item.label }}</strong>
+          <span class="timeline__status">{{ status(item.patch) }}</span>
+          @if (attempt(item.patch.id) > 1) {
+            <span class="muted">Attempt {{ attempt(item.patch.id) }}</span>
+          }
+        </header>
+
+        @if (views()[item.patch.id]; as view) {
+          @if (view.input?.kind === 'feedback') {
+            <section class="timeline__origin">
+              <strong>Your feedback</strong>
+              <p class="timeline__text">{{ view.input.text }}</p>
+              @if (view.input.attachments.length) {
+                <ul class="timeline__file-list">
+                  @for (attachment of view.input.attachments; track attachment.path) {
+                    <li>{{ attachment.path }}</li>
+                  }
+                </ul>
+              }
+            </section>
+          } @else if (view.input?.kind === 'task') {
+            <p class="muted">{{ item.n === 1 ? 'Started from the task' : 'Rerun with the updated task' }}</p>
+          }
+
+          @if (view.steps.length) {
+            <ol class="timeline__steps">
+              @for (step of view.steps; track $index) {
+                <li class="timeline__step">
+                  <span class="timeline__step-mark" [class.timeline__step-mark--working]="!step.finishedAt"></span>
+                  <div class="timeline__step-body">
+                    <strong>{{ stepTitle(step.subtaskId) }}</strong>
+                    <span class="muted">{{ !step.finishedAt ? 'Working' : (step.result?.outcome === 'failed' ? 'Failed' : 'Done') }}</span>
+                    @if (step.result?.summary) { <p class="timeline__text">{{ step.result.summary }}</p> }
+                    @if (step.result?.reason) { <p class="timeline__error">{{ step.result.reason }}</p> }
+                  </div>
+                </li>
+              }
+            </ol>
+          }
+
+          <p class="timeline__text">{{ view.result?.summary ?? item.patch.summary ?? '' }}</p>
+          @if (view.result?.reason) { <p class="timeline__error">{{ view.result.reason }}</p> }
+
+          @if (view.files.length === 1) {
+            <p class="timeline__file">{{ view.files[0].path }} @if (view.files[0].op === 'create') { <span class="muted">new</span> }</p>
+          } @else if (view.files.length > 1) {
+            <button class="timeline__file-count" type="button" [attr.aria-expanded]="expanded().has(item.patch.id)" (click)="toggleFiles(item.patch.id)">{{ view.files.length }} changed files</button>
+            @if (expanded().has(item.patch.id)) {
+              <ul class="timeline__file-list">
+                @for (file of view.files; track file.path) {
+                  <li>{{ file.path }} @if (file.op === 'create') { <span class="muted">new</span> }</li>
+                }
+              </ul>
+            }
+          }
+        } @else if (item.patch.status === 'running') {
+          <p class="muted">Working…</p>
+        }
+
+        @if (canDecide(item.patch)) {
+          @if (discardConflicts()[item.patch.id]; as conflict) {
+            <div class="timeline__conflict">
+              <p class="timeline__error">{{ conflict }}</p>
+              <button type="button" [disabled]="patchBusy().has(item.patch.id)" (click)="discardPatch(item.patch.runId, item.patch.id, true)">Revert anyway</button>
+              <button type="button" (click)="cancelDiscardConflict(item.patch.id)">Cancel</button>
+            </div>
+          } @else {
+            <div class="timeline__actions">
+              <button type="button" [attr.aria-label]="'Keep ' + item.label" [disabled]="patchBusy().has(item.patch.id)" (click)="keepPatch(item.patch.runId, item.patch.id)">Keep</button>
+              <button type="button" [attr.aria-label]="'Discard ' + item.label" [disabled]="patchBusy().has(item.patch.id)" (click)="discardPatch(item.patch.runId, item.patch.id)">Discard</button>
+            </div>
+          }
+        }
+        @if (patchErrors()[item.patch.id]; as error) { <p class="timeline__error">{{ error }}</p> }
+      </article>
+    }
+  }
+</div>

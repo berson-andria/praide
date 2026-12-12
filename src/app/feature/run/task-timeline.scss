@@ -1,0 +1,75 @@
+:host { display: block; }
+.muted { color: var(--color-text-muted); font-size: var(--font-size-small); }
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+.timeline__patch {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+  min-width: 0;
+  padding-bottom: var(--space-16);
+  border-bottom: 1px solid var(--color-divider);
+}
+.timeline__patch:last-child { padding-bottom: 0; border-bottom: 0; }
+.timeline__head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8); }
+.timeline__status {
+  padding: 1px var(--space-6);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-chip);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-label);
+}
+.timeline__origin { display: flex; flex-direction: column; gap: var(--space-4); }
+.timeline__text {
+  margin: 0;
+  color: var(--color-text-prose);
+  font-size: var(--font-size-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.timeline__steps { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+.timeline__step { display: flex; gap: var(--space-10); padding: var(--space-4) 0; }
+.timeline__step-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border: 1.5px solid var(--color-status-done);
+  border-radius: var(--radius-round);
+}
+.timeline__step-mark--working { border-color: var(--color-status-running); border-style: dashed; }
+.timeline__step-body { display: flex; flex-direction: column; min-width: 0; }
+.timeline__file, .timeline__file-list {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code-sm);
+  overflow-wrap: anywhere;
+}
+.timeline__file-count {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  text-align: left;
+  cursor: pointer;
+}
+.timeline__file-count:hover { color: var(--color-text-primary); }
+.timeline__file-list { padding-left: var(--space-16); }
+.timeline__actions { display: flex; flex-wrap: wrap; gap: var(--space-6); }
+.timeline__error {
+  margin: 0;
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-control);
+  background: var(--color-error-bg);
+  color: var(--color-error-fg);
+  font-size: var(--font-size-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.timeline__conflict { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-6); }
