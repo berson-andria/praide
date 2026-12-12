@@ -69,6 +69,21 @@ export class WorkflowService {
   readonly status = this._status.asReadonly();
   readonly templates = this._templates.asReadonly();
   readonly needsChoice = computed(() => this._status()?.needsChoice ?? false);
+  readonly choice = computed(() => this._status()?.choice ?? null);
+  readonly choiceOptions = computed(() => this._status()?.choiceOptions ?? {
+    project: false,
+    global: false,
+    bundled: false,
+  });
+  readonly activeVia = computed(() => this._status()?.activeVia ?? null);
+  readonly choiceIssue = computed(() => this._status()?.choiceIssue ?? null);
+  readonly canMakeGlobal = computed(() =>
+    this._status()?.sources.find((source) => source.source === 'project')?.status === 'ok' &&
+    this.trustState() === 'trusted',
+  );
+  readonly globalExists = computed(() =>
+    this._status()?.sources.find((source) => source.source === 'global')?.status !== 'empty',
+  );
 
   readonly active = computed(() => {
     const status = this._status();
@@ -112,7 +127,7 @@ export class WorkflowService {
     return request;
   }
 
-  async choose(scope: Exclude<WorkflowScope, 'project'>): Promise<boolean> {
+  async choose(scope: WorkflowScope): Promise<boolean> {
     try {
       await this.api.workflowChoose(scope);
       await this.refresh();
@@ -131,6 +146,17 @@ export class WorkflowService {
     } catch (error) {
       await handleApiError(error, this.notices);
       return false;
+    }
+  }
+
+  async makeGlobal(replace: boolean): Promise<{ replaced: boolean } | undefined> {
+    try {
+      const result = await this.api.workflowMakeGlobal(replace);
+      await this.refresh();
+      return { replaced: result.replaced };
+    } catch (error) {
+      await handleApiError(error, this.notices);
+      return undefined;
     }
   }
 

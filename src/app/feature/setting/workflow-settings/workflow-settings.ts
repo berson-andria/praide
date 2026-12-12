@@ -7,6 +7,8 @@ import { NodeStore } from '../../../core/store/node.store';
 import { DialogService } from '../../../core/services/dialog/dialog.service';
 import { TrustSetting } from '../../../shared/components/trust-setting/trust';
 import { MarkdownView } from '../../../shared/components/markdown-view/markdown-view';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { NoticeManager } from '../../../core/services/notification/notification.service';
 
 @Component({
   selector: 'app-workflow-settings',
@@ -22,6 +24,7 @@ export class WorkflowSettings {
   private readonly editor = inject(EditorCommands);
   private readonly nodes = inject(NodeStore);
   private readonly dialogs = inject(DialogService);
+  private readonly notices = inject(NoticeManager);
 
   readonly selectedTemplate = signal('');
   readonly creating = signal(false);
@@ -32,6 +35,7 @@ export class WorkflowSettings {
   readonly templateErrors = signal<Record<string, string>>({});
   readonly copiedTemplate = signal<string | null>(null);
   readonly copyErrors = signal<Record<string, string>>({});
+  readonly makingGlobal = signal(false);
 
   projectSource(): WorkflowSourceStatus | undefined {
     return this.workflow.status()?.sources.find((source) => source.source === 'project');
@@ -41,18 +45,18 @@ export class WorkflowSettings {
     return this.workflow.status()?.sources.find((source) => source.source === 'bundled');
   }
 
-  canUseWorkflow(scope: 'global' | 'bundled'): boolean {
+  canUseWorkflow(scope: 'project' | 'global' | 'bundled'): boolean {
     const status = this.workflow.status();
-    const source = status?.sources.find((item) => item.source === scope);
-    return (
-      status?.sources.find((source) => source.source === 'project')?.status === 'no-entry' &&
-      status.choiceOptions[scope] &&
-      source?.status === 'ok' &&
-      status.active !== scope
-    );
+    return Boolean(status?.choiceOptions[scope] && status.choice !== scope);
   }
 
-  async useWorkflow(scope: 'global' | 'bundled'): Promise<void> {
+  choiceDisabledReason(scope: 'project' | 'global' | 'bundled'): string {
+    if (this.workflow.choice() === scope) return 'This source is already chosen.';
+    if (!this.workflow.choiceOptions()[scope]) return 'This source is not usable.';
+    return '';
+  }
+
+  async useWorkflow(scope: 'project' | 'global' | 'bundled'): Promise<void> {
     this.message.set(null);
     await this.workflow.choose(scope);
   }
@@ -60,6 +64,36 @@ export class WorkflowSettings {
   async clearChoice(): Promise<void> {
     this.message.set(null);
     await this.workflow.clearChoice();
+  }
+
+  async makeGlobal(): Promise<void> {
+    if (!this.workflow.canMakeGlobal() || this.makingGlobal()) return;
+    const replace = this.workflow.globalExists();
+    if (replace) {
+      const confirmed = await ask(
+        "A global workflow already exists. It will be kept as workflows.previous and replaced by this project's workflow.",
+        {
+          title: 'Replace the global workflow',
+          okLabel: 'Replace',
+          cancelLabel: 'Cancel',
+          kind: 'warning',
+        },
+      );
+      if (!confirmed) return;
+    }
+    this.makingGlobal.set(true);
+    try {
+      const result = await this.workflow.makeGlobal(replace);
+      if (result) this.notices.info("This project's workflow is now the global workflow.");
+    } finally {
+      this.makingGlobal.set(false);
+    }
+  }
+
+  makeGlobalDisabledReason(): string {
+    if (this.workflow.trustState() !== 'trusted') return 'The project workflow is not trusted.';
+    if (this.projectSource()?.status !== 'ok') return 'The project workflow is not usable.';
+    return '';
   }
 
   async createWorkflow(): Promise<void> {

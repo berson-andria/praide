@@ -191,7 +191,7 @@ export class RunService {
 
   async chooseAndRun(
     taskId: string,
-    scope: Exclude<WorkflowScope, 'project'>,
+    scope: WorkflowScope,
   ): Promise<RunResult | undefined> {
     if (!(await this.workflows.choose(scope))) return undefined;
     return this.run(taskId);

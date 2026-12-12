@@ -40,8 +40,9 @@ export interface WorkflowStatus {
   active: WorkflowScope | null;
   sources: WorkflowSourceStatus[];
   needsChoice: boolean;
-  choice: Exclude<WorkflowScope, 'project'> | null;
-  choiceOptions: { bundled: boolean; global: boolean };
+  choice: WorkflowScope | null;
+  choiceIssue?: string;
+  choiceOptions: { project: boolean; bundled: boolean; global: boolean };
   activeVia: 'project' | 'chosen' | 'fallback' | null;
 }
 

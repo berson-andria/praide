@@ -24,28 +24,28 @@ export type NoEntryResult = { kind: 'local'; entryPath: string };
             Praide needs <code>.praide/workflows/main.py</code> to start a run.
           </span>
         </p>
-        <div class="solution">Use another workflow or edit local workflow:</div>
+        @if (workflow.choiceIssue(); as choiceIssue) {
+          <p role="alert">{{ choiceIssue }}</p>
+          <button class="btn-action" (click)="automatic()">Automatic</button>
+        } @else {
+          <div class="solution">Use another workflow or edit local workflow:</div>
+        }
         <div class="options">
           @for (option of workflow.status()?.sources; track $index) {
-            @if (option.status === 'ok') {
-              <div
-                class="option"
-                [class.active]="choice() === option.source"
-                (click)="choseOption(option.source)"
-              >
+            @if (workflow.choiceIssue() ? workflow.choiceOptions()[option.source] : option.status === 'ok') {
+              <button class="option" [class.active]="choice() === option.source"
+                (click)="workflow.choiceIssue() ? chooseSource(option.source) : choseOption(option.source)">
                 <span>{{ option.source | titlecase }}</span>
                 <span class="action">Use</span>
-              </div>
+              </button>
             }
           }
-          <div
-            class="option"
-            [class.active]="choice() === 'project'"
-            (click)="choseOption('project')"
-          >
-            <span>Local</span>
-            <span class="action">Setup (Create & Edit Local workflow)</span>
-          </div>
+          @if (!workflow.choiceIssue() || projectNeedsEntry()) {
+            <button class="option" [class.active]="choice() === 'project'" (click)="choseOption('project')">
+              <span>Local</span>
+              <span class="action">Setup (Create & Edit Local workflow)</span>
+            </button>
+          }
         </div>
       </div>
       <div class="btn-group">
@@ -95,6 +95,11 @@ export type NoEntryResult = { kind: 'local'; entryPath: string };
       padding: var(--space-4);
     }
     .option {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      text-align: left;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -141,6 +146,22 @@ export class NoEntry {
     this.choice.set(option);
   }
 
+  projectNeedsEntry(): boolean {
+    return this.workflow.status()?.sources.some(
+      (source) => source.source === 'project' && source.status === 'no-entry',
+    ) ?? false;
+  }
+
+  async chooseSource(scope: 'project' | 'global' | 'bundled') {
+    await this.workflow.choose(scope);
+    this.ref.close();
+  }
+
+  async automatic() {
+    await this.workflow.clearChoice();
+    this.ref.close();
+  }
+
   async confirm() {
     switch (this.choice()) {
       case 'project':
@@ -158,6 +179,8 @@ export class NoEntry {
         break;
 
       case 'global':
+        await this.workflow.choose('global');
+        this.ref.close();
         break;
 
       case 'bundled':

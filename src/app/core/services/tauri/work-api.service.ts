@@ -188,8 +188,11 @@ export class WorkApiService {
   workflowStatus() {
     return this.call<WorkflowStatus>('workflow_status');
   }
-  workflowChoose(scope: Exclude<WorkflowScope, 'project'>) {
+  workflowChoose(scope: WorkflowScope) {
     return this.call<void>('workflow_choose', { scope });
+  }
+  workflowMakeGlobal(replace = false) {
+    return this.call<{ replaced: boolean; entry: string }>('workflow_make_global', { replace });
   }
   workflowChoiceClear() {
     return this.call<void>('workflow_choice_clear');

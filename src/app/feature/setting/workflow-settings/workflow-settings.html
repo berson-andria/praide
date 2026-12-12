@@ -2,6 +2,13 @@
   <section class="subsection">
     <h4 class="subsection__title">Workflows</h4>
 
+    @if (workflow.choiceIssue(); as choiceIssue) {
+      <p class="row__message" role="alert">{{ choiceIssue }}</p>
+    }
+    @if (workflow.choice() !== null) {
+      <button type="button" class="row__button" (click)="clearChoice()">Automatic</button>
+    }
+
     @if (projectSource(); as project) {
       <div class="row">
         <div class="row__text">
@@ -35,8 +42,14 @@
         </div>
         <div class="row__control">
           @if (workflow.status()?.active === 'project') {
-            <span class="active-badge">Active</span>
+            <span class="active-badge">In use · {{ workflow.activeVia() === 'chosen' ? 'chosen' : 'automatic' }}</span>
           }
+          <button type="button" class="row__button" [disabled]="!canUseWorkflow('project')"
+            [attr.title]="choiceDisabledReason('project')" (click)="useWorkflow('project')">Use this</button>
+          <button type="button" class="row__button" [disabled]="!workflow.canMakeGlobal() || makingGlobal()"
+            [attr.title]="workflow.canMakeGlobal() ? null : makeGlobalDisabledReason()" (click)="makeGlobal()">
+            {{ makingGlobal() ? 'Making global…' : 'Make global' }}
+          </button>
           @if (project.status === 'ok' && project.trusted === false) {
             <button type="button" class="row__button" (click)="openTrustReview()">
               Review trust
@@ -119,10 +132,10 @@
       </div>
       <div class="row__control">
         @if (workflow.status()?.active === 'global') {
-          <span class="active-badge">Active</span>
-        } @else if (canUseWorkflow('global')) {
-          <button type="button" class="row__button" (click)="useWorkflow('global')">Use</button>
+          <span class="active-badge">In use · {{ workflow.activeVia() === 'chosen' ? 'chosen' : 'automatic' }}</span>
         }
+        <button type="button" class="row__button" [disabled]="!canUseWorkflow('global')"
+          [attr.title]="choiceDisabledReason('global')" (click)="useWorkflow('global')">Use this</button>
         <button type="button" class="row__button" disabled>Create</button>
         <span class="coming-soon">Coming soon</span>
       </div>
@@ -152,10 +165,10 @@
         </div>
         <div class="row__control">
           @if (workflow.status()?.active === 'bundled') {
-            <span class="active-badge">Active</span>
-          } @else if (canUseWorkflow('bundled')) {
-            <button type="button" class="row__button" (click)="useWorkflow('bundled')">Use</button>
+            <span class="active-badge">In use · {{ workflow.activeVia() === 'chosen' ? 'chosen' : 'automatic' }}</span>
           }
+          <button type="button" class="row__button" [disabled]="!canUseWorkflow('bundled')"
+            [attr.title]="choiceDisabledReason('bundled')" (click)="useWorkflow('bundled')">Use this</button>
         </div>
       </div>
     }
