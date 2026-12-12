@@ -13,6 +13,7 @@ import {
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
+import { ask } from '@tauri-apps/plugin-dialog';
 import {
   lucideArrowUp,
   lucideCheck,
@@ -139,6 +140,18 @@ export class TaskView {
   });
   readonly sending = signal(false);
   readonly replyError = signal<string | null>(null);
+  readonly lastPatchUndecided = computed<boolean>(() => {
+    const patch = this.plan()?.lastPatch;
+    return !!patch && (patch.status === 'pending' || (patch.status === 'failed' && patch.journaled === true));
+  });
+  readonly discardRerunAction = computed<string | null>(() =>
+    this.plan()?.stale === true && this.lastPatchUndecided()
+      ? 'Discard the response and rerun the task'
+      : null,
+  );
+  readonly canDiscardRerun = computed(() =>
+    this.discardRerunAction() !== null && this.frontBlocker() === null && !this.sending(),
+  );
   readonly startReason = computed(() => {
     const t = this.task();
     return t ? this.runService.runDisabledReason(t) : null;
@@ -303,6 +316,54 @@ export class TaskView {
     await this.begin();
   }
 
+  protected async confirmDiscardRerun(): Promise<boolean> {
+    try {
+      return await ask(
+        "The latest response hasn't been kept or discarded. Rerunning will discard it, undo its changes, and run the task again with your edits.",
+        {
+          title: 'Rerun the task',
+          kind: 'warning',
+          okLabel: 'Discard and rerun',
+          cancelLabel: 'Cancel',
+        },
+      );
+    } catch (error) {
+      this.replyError.set(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
+
+  async discardAndRerun(): Promise<void> {
+    if (!this.canDiscardRerun()) return;
+    const patch = this.plan()?.lastPatch;
+    if (!patch) return;
+    if (!(await this.confirmDiscardRerun())) return;
+
+    this.sending.set(true);
+    this.replyError.set(null);
+    try {
+      const task = this.task();
+      if (!task) return;
+      const runId = this.patchService.all().find(
+        (entry) => entry.id === patch.id && entry.taskId === task.id,
+      )?.runId ?? this.runService.lastRunId(task);
+      if (!runId) {
+        this.replyError.set('Could not find the latest response. Try again.');
+        return;
+      }
+
+      const result = await this.patchService.discard(runId, patch.id, false);
+      if (result === undefined) return;
+      if ('kind' in result) {
+        if (result.kind === 'conflict' || result.kind === 'error') this.replyError.set(result.message);
+        return;
+      }
+      await this.startRun();
+    } finally {
+      this.sending.set(false);
+    }
+  }
+
   onFeedbackEnter(event: Event): void {
     const keyEvent = event as KeyboardEvent;
     if (keyEvent.shiftKey || keyEvent.isComposing) return;
@@ -312,22 +373,26 @@ export class TaskView {
 
   private async begin(feedback?: RunFeedback): Promise<boolean> {
     if (this.sending()) return false;
-    const task = this.task();
-    if (!task) return false;
     this.sending.set(true);
     this.replyError.set(null);
     try {
-      const result = await this.runService.run(task.id, feedback);
-      if (result?.kind === 'started') return true;
-      if (result?.kind === 'trust-required') {
-        this.replyError.set("Review this project's workflows in Settings first.");
-      } else if (result?.kind === 'choice-required') {
-        this.replyError.set('Choose a workflow source in Settings first.');
-      }
-      return false;
+      return await this.startRun(feedback);
     } finally {
       this.sending.set(false);
     }
+  }
+
+  private async startRun(feedback?: RunFeedback): Promise<boolean> {
+    const task = this.task();
+    if (!task) return false;
+    const result = await this.runService.run(task.id, feedback);
+    if (result?.kind === 'started') return true;
+    if (result?.kind === 'trust-required') {
+      this.replyError.set("Review this project's workflows in Settings first.");
+    } else if (result?.kind === 'choice-required') {
+      this.replyError.set('Choose a workflow source in Settings first.');
+    }
+    return false;
   }
 
   /* ---------- Description ---------- */

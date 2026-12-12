@@ -1,7 +1,6 @@
 @if (task(); as item) {
   <div class="task" [attr.data-phase]="phase()">
     @if (phase() === 'brief') {
-      <!-- ============ BRIEF: the composer holds the whole task ============ -->
       <main class="brief scrolling-el">
         <div class="brief__col">
           <div class="state">
@@ -110,7 +109,8 @@
                         <div class="list-row">
                           <span
                             [class]="
-                              'shape shape--' + (subtask.status === 'completed' ? 'completed' : 'ready')
+                              'shape shape--' +
+                              (subtask.status === 'completed' ? 'completed' : 'ready')
                             "
                           ></span>
                           <span class="list-row__text">{{ subtask.title }}</span>
@@ -277,9 +277,24 @@
           </div>
 
           <footer class="run__foot">
+            @if (plan(); as p) {
+              @if (p.stale) {
+                <p class="muted">The latest response is from an earlier version of this task.</p>
+              }
+            }
             @if (runAction(); as action) {
               <button type="button" class="btn" [disabled]="!canRunAction()" (click)="runAgain()">
                 {{ action }}
+              </button>
+            }
+            @if (discardRerunAction(); as label) {
+              <button
+                type="button"
+                class="btn"
+                [disabled]="!canDiscardRerun()"
+                (click)="discardAndRerun()"
+              >
+                {{ label }}
               </button>
             }
             @if (replyError(); as error) {
@@ -311,7 +326,6 @@
                   </button>
                 </div>
                 <div class="composer__go">
-                  <span class="hint">Enter to send</span>
                   <button
                     type="button"
                     class="btn btn--primary btn--icon"
@@ -458,7 +472,9 @@
             @for (subtask of item.subTasks ?? []; track subtask.id) {
               <div class="list-row">
                 <span
-                  [class]="'shape shape--' + (subtask.status === 'completed' ? 'completed' : 'ready')"
+                  [class]="
+                    'shape shape--' + (subtask.status === 'completed' ? 'completed' : 'ready')
+                  "
                 ></span>
                 <span class="list-row__text">{{ subtask.title }}</span>
               </div>
