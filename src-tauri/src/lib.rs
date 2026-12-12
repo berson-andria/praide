@@ -155,6 +155,8 @@ pub fn run() {
             commands::runs::workspace_trust_revoke,
             commands::runs::patch_list,
             commands::runs::patch_get,
+            commands::runs::patch_view,
+            commands::runs::patch_thinking,
             commands::runs::patch_discard,
             commands::runs::patch_apply,
             commands::tasks::task_list,

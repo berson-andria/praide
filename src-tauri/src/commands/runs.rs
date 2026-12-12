@@ -200,6 +200,27 @@ pub async fn patch_get(
 }
 
 #[tauri::command]
+pub async fn patch_view(
+    run_id: String,
+    patch_id: String,
+    projects: State<'_, ProjectState>,
+    runs: State<'_, RunManager>,
+) -> Result<crate::services::runs::files::PatchView, ServiceError> {
+    runs.patch_view(&projects, &run_id, &patch_id)
+}
+
+#[tauri::command]
+pub async fn patch_thinking(
+    run_id: String,
+    patch_id: String,
+    offset: u64,
+    projects: State<'_, ProjectState>,
+    runs: State<'_, RunManager>,
+) -> Result<crate::services::runs::files::PatchThinkingChunk, ServiceError> {
+    runs.patch_thinking(&projects, &run_id, &patch_id, offset)
+}
+
+#[tauri::command]
 pub async fn patch_discard(
     run_id: String,
     patch_id: String,

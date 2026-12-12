@@ -1779,6 +1779,30 @@ impl RunManager {
         crate::services::runs::files::patch_get(projects.services()?.as_ref(), run_id, patch_id)
     }
 
+    pub fn patch_view(
+        &self,
+        projects: &ProjectState,
+        run_id: &str,
+        patch_id: &str,
+    ) -> Result<crate::services::runs::files::PatchView, ServiceError> {
+        crate::services::runs::files::patch_view(projects.services()?.as_ref(), run_id, patch_id)
+    }
+
+    pub fn patch_thinking(
+        &self,
+        projects: &ProjectState,
+        run_id: &str,
+        patch_id: &str,
+        offset: u64,
+    ) -> Result<crate::services::runs::files::PatchThinkingChunk, ServiceError> {
+        crate::services::runs::files::read_patch_thinking(
+            projects.services()?.as_ref(),
+            run_id,
+            patch_id,
+            offset,
+        )
+    }
+
     pub fn patch_discard(
         &self,
         projects: &ProjectState,

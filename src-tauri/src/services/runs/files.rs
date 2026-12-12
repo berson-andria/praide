@@ -122,6 +122,87 @@ pub struct PatchFile {
     pub after: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchViewFile {
+    pub path: String,
+    pub op: PatchOp,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchView {
+    pub id: String,
+    pub run_id: String,
+    pub task_id: String,
+    pub rev: u64,
+    pub attempt: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<PatchInput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<PatchResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub status: PatchStatus,
+    pub created_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applied_at: Option<u64>,
+    pub files: Vec<PatchViewFile>,
+    pub steps: Vec<PatchStep>,
+    pub proposed_edit_count: usize,
+    pub journaled: bool,
+}
+
+impl PatchView {
+    fn from_patch(patch: Patch, journaled: bool) -> Self {
+        Self {
+            id: patch.id,
+            run_id: patch.run_id,
+            task_id: patch.task_id,
+            rev: patch.rev,
+            attempt: patch.attempt,
+            input: patch.input,
+            result: patch.result,
+            finished_at: patch.finished_at,
+            title: patch.title,
+            summary: patch.summary,
+            status: patch.status,
+            created_at: patch.created_at,
+            applied_at: patch.applied_at,
+            files: patch
+                .files
+                .into_iter()
+                .map(|file| PatchViewFile {
+                    path: file.path,
+                    op: file.op,
+                })
+                .collect(),
+            steps: patch.steps,
+            proposed_edit_count: patch.proposed_edit_count,
+            journaled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchThinkingEntry {
+    pub at: u64,
+    pub subtask_id: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchThinkingChunk {
+    pub entries: Vec<PatchThinkingEntry>,
+    pub next_offset: u64,
+    pub reset: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PatchStepFile {
@@ -818,11 +899,7 @@ pub fn append_patch_thinking(
         .iter()
         .rfind(|step| step.finished_at.is_none())
         .map(|step| step.subtask_id.clone());
-    let index = patch_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .ok_or_else(|| ServiceError::new(ServiceErrorCode::Corrupt, "Invalid patch index"))?;
-    let thinking_path = patch_path.with_file_name(format!("{index}.thinking.jsonl"));
+    let thinking_path = patch_thinking_path(&patch_path)?;
     let line = serde_json::to_vec(&serde_json::json!({
         "at": now_ms(),
         "subtaskId": subtask_id,
@@ -1574,6 +1651,71 @@ fn patch_path(
         patch,
         found.ok_or_else(|| ServiceError::new(ServiceErrorCode::NotFound, "Patch not found"))?,
     ))
+}
+
+fn patch_thinking_path(patch_path: &Path) -> Result<PathBuf, ServiceError> {
+    let index = patch_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| ServiceError::new(ServiceErrorCode::Corrupt, "Invalid patch index"))?;
+    Ok(patch_path.with_file_name(format!("{index}.thinking.jsonl")))
+}
+
+pub fn patch_view(
+    project: &ProjectServices,
+    run_id: &str,
+    patch_id: &str,
+) -> Result<PatchView, ServiceError> {
+    let patch = patch_get(project, run_id, patch_id)?;
+    let journaled = patch_has_journal(project, run_id, patch_id)?;
+    Ok(PatchView::from_patch(patch, journaled))
+}
+
+pub fn read_patch_thinking(
+    project: &ProjectServices,
+    run_id: &str,
+    patch_id: &str,
+    offset: u64,
+) -> Result<PatchThinkingChunk, ServiceError> {
+    let (_, record_path) = patch_path(project, run_id, patch_id)?;
+    let path = patch_thinking_path(&record_path)?;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(PatchThinkingChunk {
+                entries: Vec::new(),
+                next_offset: 0,
+                reset: offset > 0,
+            });
+        }
+        Err(error) => return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+    };
+    let reset = offset > bytes.len() as u64;
+    let start = if reset { 0 } else { offset as usize };
+    let mut cursor = start;
+    let mut entries = Vec::new();
+    const PAGE_BYTES: usize = 262_144;
+    while cursor < bytes.len() {
+        let Some(relative_newline) = bytes[cursor..].iter().position(|byte| *byte == b'\n') else {
+            break;
+        };
+        let end = cursor + relative_newline + 1;
+        if end - start > PAGE_BYTES && cursor > start {
+            break;
+        }
+        if let Ok(entry) = serde_json::from_slice::<PatchThinkingEntry>(&bytes[cursor..end - 1]) {
+            entries.push(entry);
+        }
+        cursor = end;
+        if cursor - start >= PAGE_BYTES {
+            break;
+        }
+    }
+    Ok(PatchThinkingChunk {
+        entries,
+        next_offset: cursor as u64,
+        reset,
+    })
 }
 
 pub fn patch_discard(
@@ -2896,6 +3038,247 @@ mod tests {
         task.id = "patch-task".into();
         let task = project.tasks.create(task).unwrap();
         (state, project, task.id)
+    }
+
+    fn thinking_test_fixture() -> (
+        tempfile::TempDir,
+        std::sync::Arc<ProjectServices>,
+        String,
+        PathBuf,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (_state, project, task_id) = test_project(directory.path());
+        create_test_running_patch(project.as_ref(), "reader-run", &task_id).unwrap();
+        let patch = patch_records(project.as_ref(), "reader-run")
+            .unwrap()
+            .remove(0)
+            .1;
+        let path = patch_directory(project.as_ref(), "reader-run").join("1.thinking.jsonl");
+        (directory, project, patch.id, path)
+    }
+
+    fn thinking_line(at: u64, subtask_id: Option<&str>, text: &str) -> Vec<u8> {
+        let mut bytes = serde_json::to_vec(&serde_json::json!({
+            "at": at,
+            "subtaskId": subtask_id,
+            "text": text,
+        }))
+        .unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+
+    #[test]
+    fn patch_view_omits_file_text_and_keeps_record_fields_and_journaled() {
+        let (_directory, project, patch_id, _) = thinking_test_fixture();
+        let (mut patch, record_path) =
+            patch_path(project.as_ref(), "reader-run", &patch_id).unwrap();
+        patch.attempt = 3;
+        patch.input = Some(PatchInput {
+            kind: PatchInputKind::Feedback,
+            text: "feedback".into(),
+            task_rev: 4,
+            task_hash: "hash".into(),
+            attachments: vec![PatchAttachment {
+                path: "input.txt".into(),
+            }],
+        });
+        patch.result = Some(PatchResult {
+            outcome: PatchResultOutcome::NeedsReview,
+            summary: Some("done".into()),
+            reason: None,
+        });
+        patch.steps = vec![serde_json::from_value(serde_json::json!({
+            "subtaskId": "step-1", "startedAt": 5, "files": []
+        }))
+        .unwrap()];
+        patch.files = vec![PatchFile {
+            path: "src/main.rs".into(),
+            op: PatchOp::Modify,
+            base_sha256: Some("base".into()),
+            before: Some("before".into()),
+            after: "after".into(),
+        }];
+        atomic_json(&record_path, &patch).unwrap();
+        fs::write(
+            patch_journal_path(project.as_ref(), "reader-run", &patch_id),
+            "{}",
+        )
+        .unwrap();
+        let view =
+            serde_json::to_value(patch_view(project.as_ref(), "reader-run", &patch_id).unwrap())
+                .unwrap();
+        assert_eq!(
+            view["files"],
+            serde_json::json!([{ "path": "src/main.rs", "op": "modify" }])
+        );
+        assert_eq!(view["steps"][0]["subtaskId"], "step-1");
+        assert_eq!(view["input"]["text"], "feedback");
+        assert_eq!(view["result"]["summary"], "done");
+        assert_eq!(view["attempt"], 3);
+        assert_eq!(view["journaled"], true);
+        assert!(view["files"][0].get("before").is_none());
+        assert!(view["files"][0].get("after").is_none());
+        assert!(view["files"][0].get("baseSha256").is_none());
+    }
+
+    #[test]
+    fn patch_view_unknown_patch_returns_not_found_and_bad_ids_return_validation() {
+        let (_directory, project, patch_id, _) = thinking_test_fixture();
+        assert_eq!(
+            patch_view(project.as_ref(), "reader-run", "missing")
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::NotFound
+        );
+        assert_eq!(
+            patch_view(project.as_ref(), "bad/id", &patch_id)
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::Validation
+        );
+        assert_eq!(
+            patch_view(project.as_ref(), "reader-run", "bad/id")
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::Validation
+        );
+    }
+
+    #[test]
+    fn patch_thinking_missing_file_at_zero_returns_empty_without_reset() {
+        let (_directory, project, patch_id, _) = thinking_test_fixture();
+        let chunk = read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 0).unwrap();
+        assert!(chunk.entries.is_empty());
+        assert_eq!(chunk.next_offset, 0);
+        assert!(!chunk.reset);
+    }
+
+    #[test]
+    fn patch_thinking_reads_entries_with_step_id_and_null() {
+        let (_directory, project, patch_id, path) = thinking_test_fixture();
+        let mut bytes = thinking_line(1, Some("step-1"), "with step");
+        bytes.extend(thinking_line(2, None, "without step"));
+        fs::write(path, bytes).unwrap();
+        let chunk = read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 0).unwrap();
+        assert_eq!(chunk.entries.len(), 2);
+        assert_eq!(chunk.entries[0].subtask_id.as_deref(), Some("step-1"));
+        assert_eq!(chunk.entries[1].subtask_id, None);
+    }
+
+    #[test]
+    fn patch_thinking_continuing_from_next_offset_returns_only_new_lines() {
+        let (_directory, project, patch_id, path) = thinking_test_fixture();
+        let first = thinking_line(1, None, "first");
+        let first_len = first.len() as u64;
+        let mut bytes = first;
+        bytes.extend(thinking_line(2, None, "second"));
+        fs::write(path, bytes).unwrap();
+        assert_eq!(
+            read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 0)
+                .unwrap()
+                .entries
+                .len(),
+            2
+        );
+        let continued =
+            read_patch_thinking(project.as_ref(), "reader-run", &patch_id, first_len).unwrap();
+        assert_eq!(continued.entries.len(), 1);
+        assert_eq!(continued.entries[0].text, "second");
+    }
+
+    #[test]
+    fn patch_thinking_holds_partial_trailing_line_until_newline() {
+        let (_directory, project, patch_id, path) = thinking_test_fixture();
+        let first = thinking_line(1, None, "complete");
+        let mut bytes = first.clone();
+        bytes.extend(br#"{"at":2,"subtaskId":null,"text":"partial"}"#);
+        fs::write(&path, &bytes).unwrap();
+        let chunk = read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 0).unwrap();
+        assert_eq!(chunk.entries.len(), 1);
+        assert_eq!(chunk.next_offset, first.len() as u64);
+        bytes.push(b'\n');
+        fs::write(path, bytes).unwrap();
+        assert_eq!(
+            read_patch_thinking(project.as_ref(), "reader-run", &patch_id, chunk.next_offset)
+                .unwrap()
+                .entries[0]
+                .text,
+            "partial"
+        );
+    }
+
+    #[test]
+    fn patch_thinking_offset_past_end_resets_and_restarts_at_zero() {
+        let (_directory, project, patch_id, path) = thinking_test_fixture();
+        fs::write(path, thinking_line(1, None, "restart")).unwrap();
+        let chunk = read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 999).unwrap();
+        assert!(chunk.reset);
+        assert_eq!(chunk.entries[0].text, "restart");
+    }
+
+    #[test]
+    fn patch_thinking_missing_file_with_nonzero_offset_resets() {
+        let (_directory, project, patch_id, _) = thinking_test_fixture();
+        let chunk = read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 1).unwrap();
+        assert!(chunk.reset);
+        assert!(chunk.entries.is_empty());
+        assert_eq!(chunk.next_offset, 0);
+    }
+
+    #[test]
+    fn patch_thinking_pages_over_262144_bytes_without_loss_or_duplication() {
+        let (_directory, project, patch_id, path) = thinking_test_fixture();
+        let mut bytes = Vec::new();
+        for index in 0..7000 {
+            bytes.extend(thinking_line(index, None, "page"));
+        }
+        assert!(bytes.len() > 262_144);
+        fs::write(path, bytes.clone()).unwrap();
+        let mut offset = 0;
+        let mut received = Vec::new();
+        while offset < bytes.len() as u64 {
+            let chunk =
+                read_patch_thinking(project.as_ref(), "reader-run", &patch_id, offset).unwrap();
+            assert!(chunk.next_offset > offset);
+            offset = chunk.next_offset;
+            received.extend(chunk.entries.into_iter().map(|entry| entry.at));
+        }
+        assert_eq!(received, (0..7000).collect::<Vec<_>>());
+        assert_eq!(offset, bytes.len() as u64);
+    }
+
+    #[test]
+    fn patch_thinking_returns_single_line_longer_than_page_limit() {
+        let (_directory, project, patch_id, path) = thinking_test_fixture();
+        let text = "x".repeat(300_000);
+        let bytes = thinking_line(7, None, &text);
+        fs::write(path, &bytes).unwrap();
+        let chunk = read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 0).unwrap();
+        assert_eq!(chunk.entries.len(), 1);
+        assert_eq!(chunk.entries[0].text.len(), text.len());
+        assert_eq!(chunk.next_offset, bytes.len() as u64);
+    }
+
+    #[test]
+    fn patch_thinking_skips_malformed_line_but_advances_offset() {
+        let (_directory, project, patch_id, path) = thinking_test_fixture();
+        let first = thinking_line(1, None, "valid");
+        let mut bytes = first;
+        bytes.extend(b"not-json\n");
+        bytes.extend(thinking_line(3, None, "also valid"));
+        let expected_len = bytes.len() as u64;
+        fs::write(path, bytes).unwrap();
+        let chunk = read_patch_thinking(project.as_ref(), "reader-run", &patch_id, 0).unwrap();
+        assert_eq!(
+            chunk
+                .entries
+                .iter()
+                .map(|entry| entry.at)
+                .collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert_eq!(chunk.next_offset, expected_len);
     }
 
     #[test]
