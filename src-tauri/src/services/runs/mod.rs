@@ -1867,6 +1867,29 @@ impl RunManager {
         workflows::workflow_choice_clear(&project.root, self.inner.trust_data_dir.as_deref())
     }
 
+    pub fn workflow_make_global(
+        &self,
+        projects: &ProjectState,
+        replace: Option<bool>,
+    ) -> Result<workflows::WorkflowMadeGlobal, ServiceError> {
+        let project = projects.services()?;
+        {
+            let state = self.lock_state()?;
+            if state.starting || state.active.is_some() {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::RunActive,
+                    "Cannot copy workflows while a workflow is starting or active",
+                ));
+            }
+        }
+        workflows::workflow_make_global(
+            &project.root,
+            self.inner.trust_data_dir.as_deref(),
+            self.inner.global_workflows_dir.as_deref(),
+            replace,
+        )
+    }
+
     pub fn workflow_templates(&self) -> Result<Vec<workflows::WorkflowTemplate>, ServiceError> {
         let sdk_dir = sdk_dir(
             cfg!(debug_assertions),
@@ -1910,18 +1933,6 @@ impl RunManager {
             let project = projects.services()?;
             ensure_praide_dir(&project.root)
                 .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
-            let status = workflows::workflow_status_with_dirs(
-                &project.root,
-                self.inner.trust_data_dir.as_deref(),
-                self.inner.global_workflows_dir.as_deref(),
-                self.bundled_workflows_dir().as_deref(),
-            )?;
-            if status.sources[0].status == workflows::WorkflowFolderStatus::Ok {
-                workflows::workflow_choice_clear(
-                    &project.root,
-                    self.inner.trust_data_dir.as_deref(),
-                )?;
-            }
             project.root.clone()
         } else {
             PathBuf::new()
@@ -4565,20 +4576,20 @@ mod tests {
     }
 
     #[test]
-    fn project_workflow_supersedes_and_clears_a_remembered_choice_on_run_start() {
+    fn project_choice_survives_run_start_when_project_becomes_ok() {
         let h = no_entry_harness();
         h.manager.workflow_choose(&h.project, "bundled").unwrap();
         let entry = h._root.path().join(".praide/workflows/main.py");
         fs::write(&entry, "pass").unwrap();
         let status = h.manager.workflow_status(&h.project).unwrap();
-        assert_eq!(status.active, Some(workflows::WorkflowSource::Project));
-        assert_eq!(status.choice, None);
+        assert_eq!(status.active, Some(workflows::WorkflowSource::Bundled));
+        assert_eq!(status.choice, Some(workflows::WorkflowSource::Bundled));
         assert_eq!(
             status.active_via,
-            Some(workflows::WorkflowActiveVia::Project)
+            Some(workflows::WorkflowActiveVia::Chosen)
         );
         let task = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
-        let error = h
+        let record = h
             .manager
             .run_start(
                 &h.project,
@@ -4586,8 +4597,10 @@ mod tests {
                 task.rev,
                 Arc::new(h.sink.clone()),
             )
-            .unwrap_err();
-        assert_eq!(error.code, ServiceErrorCode::TrustRequired);
+            .unwrap();
+        assert_eq!(record.source, workflows::WorkflowSource::Bundled);
+        h.fake.exit_code.store(0, Ordering::SeqCst);
+        let _ = wait_outcome(&h.manager);
         let choices: serde_json::Value =
             serde_json::from_slice(&fs::read(h._data.path().join("workflow-choice.json")).unwrap())
                 .unwrap();
@@ -4598,7 +4611,7 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .to_string();
-        assert!(choices.get(&root_key).is_none());
+        assert_eq!(choices[&root_key]["scope"], "bundled");
         assert_eq!(
             h.project
                 .services()
@@ -4607,8 +4620,84 @@ mod tests {
                 .get(&h.task_id)
                 .unwrap()
                 .status,
-            TaskStatus::Ready
+            TaskStatus::NeedsReview
         );
+    }
+
+    #[test]
+    fn global_choice_overrides_project_and_run_start_uses_global() {
+        let mut h = harness(Duration::from_secs(30), false);
+        let global_parent = tempdir().unwrap();
+        let global = global_parent.path().join("workflows");
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("main.py"), "pass").unwrap();
+        Arc::get_mut(&mut h.manager.inner)
+            .unwrap()
+            .global_workflows_dir = Some(global);
+        h.manager.workflow_choose(&h.project, "global").unwrap();
+        let status = h.manager.workflow_status(&h.project).unwrap();
+        assert_eq!(status.active, Some(workflows::WorkflowSource::Global));
+        assert_eq!(
+            status.active_via,
+            Some(workflows::WorkflowActiveVia::Chosen)
+        );
+        let task = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        let run = h
+            .manager
+            .run_start(&h.project, task.id, task.rev, Arc::new(h.sink.clone()))
+            .unwrap();
+        assert_eq!(run.source, workflows::WorkflowSource::Global);
+        h.fake.exit_code.store(0, Ordering::SeqCst);
+        let _ = wait_outcome(&h.manager);
+    }
+
+    #[test]
+    fn unusable_global_choice_stops_run_start_without_task_changes() {
+        let mut h = harness(Duration::from_secs(30), false);
+        let global_parent = tempdir().unwrap();
+        let global = global_parent.path().join("workflows");
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("main.py"), "pass").unwrap();
+        Arc::get_mut(&mut h.manager.inner)
+            .unwrap()
+            .global_workflows_dir = Some(global.clone());
+        h.manager.workflow_choose(&h.project, "global").unwrap();
+        fs::remove_dir_all(&global).unwrap();
+        let before = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        let status = h.manager.workflow_status(&h.project).unwrap();
+        assert_eq!(status.active, None);
+        assert!(status.needs_choice);
+        assert_eq!(status.choice, None);
+        assert!(status.choice_issue.is_some());
+        let error = h
+            .manager
+            .run_start(
+                &h.project,
+                before.id.clone(),
+                before.rev,
+                Arc::new(h.sink.clone()),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::WorkflowChoiceRequired);
+        let after = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        assert_eq!(after.rev, before.rev);
+        assert_eq!(after.status, before.status);
+    }
+
+    #[test]
+    fn workflow_make_global_refuses_while_run_is_active() {
+        let h = harness(Duration::from_secs(30), false);
+        let task = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        h.manager
+            .run_start(&h.project, task.id, task.rev, Arc::new(h.sink.clone()))
+            .unwrap();
+        let error = h
+            .manager
+            .workflow_make_global(&h.project, None)
+            .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::RunActive);
+        h.fake.exit_code.store(0, Ordering::SeqCst);
+        let _ = wait_outcome(&h.manager);
     }
 
     #[test]

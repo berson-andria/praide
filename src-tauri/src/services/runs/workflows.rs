@@ -110,6 +110,8 @@ pub struct WorkflowStatus {
     pub sources: Vec<WorkflowScopeStatus>,
     pub needs_choice: bool,
     pub choice: Option<WorkflowSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice_issue: Option<String>,
     pub choice_options: WorkflowChoiceOptions,
     pub active_via: Option<WorkflowActiveVia>,
 }
@@ -119,6 +121,7 @@ pub struct WorkflowStatus {
 pub struct WorkflowChoiceOptions {
     pub bundled: bool,
     pub global: bool,
+    pub project: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +135,7 @@ pub enum WorkflowActiveVia {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkflowChoice {
-    scope: WorkflowSource,
+    scope: String,
     chosen_at: u64,
 }
 
@@ -150,6 +153,13 @@ pub struct WorkflowCreated {
     pub source: WorkflowSource,
     pub entry: String,
     pub entry_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowMadeGlobal {
+    pub replaced: bool,
+    pub entry: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,54 +274,69 @@ pub fn workflow_status_with_dirs(
         )?);
     }
     let choices = read_workflow_choice_store(data_dir)?;
-    let stored_choice = choices.get(&trust_key(root)?).map(|choice| choice.scope);
+    let stored_choice =
+        choices
+            .get(&trust_key(root)?)
+            .and_then(|choice| match choice.scope.as_str() {
+                "project" => Some(WorkflowSource::Project),
+                "global" => Some(WorkflowSource::Global),
+                "bundled" => Some(WorkflowSource::Bundled),
+                unknown => {
+                    tauri_plugin_log::log::warn!(
+                        "Ignoring unknown workflow choice scope '{unknown}'"
+                    );
+                    None
+                }
+            });
     let project_status = sources[0].status;
     let global_status = sources[1].status;
     let bundled_status = sources[2].status;
-    let (active, needs_choice, choice, active_via) = match project_status {
-        WorkflowFolderStatus::Ok => (
-            Some(WorkflowSource::Project),
+    let chosen_status = stored_choice.map(|choice| match choice {
+        WorkflowSource::Project => project_status,
+        WorkflowSource::Global => global_status,
+        WorkflowSource::Bundled => bundled_status,
+    });
+    let usable_choice = stored_choice.filter(|_| chosen_status == Some(WorkflowFolderStatus::Ok));
+    let choice_issue = stored_choice.filter(|_| usable_choice.is_none()).map(|choice| {
+        format!("The chosen {} workflow is not available. Choose another source or switch to automatic.", match choice {
+            WorkflowSource::Project => "project",
+            WorkflowSource::Global => "global",
+            WorkflowSource::Bundled => "bundled",
+        })
+    });
+    let (active, needs_choice, choice, active_via) = if let Some(choice) = usable_choice {
+        (
+            Some(choice),
             false,
-            None,
-            Some(WorkflowActiveVia::Project),
-        ),
-        WorkflowFolderStatus::ReservedName => (None, false, None, None),
-        WorkflowFolderStatus::NoEntry => {
-            let choice = match stored_choice {
-                Some(WorkflowSource::Bundled) => Some(WorkflowSource::Bundled),
-                Some(WorkflowSource::Global) if global_status == WorkflowFolderStatus::Ok => {
-                    Some(WorkflowSource::Global)
-                }
-                _ => None,
-            };
-            let active = choice.filter(|choice| {
-                let status = match choice {
-                    WorkflowSource::Global => global_status,
-                    WorkflowSource::Bundled => bundled_status,
-                    WorkflowSource::Project => unreachable!(),
+            Some(choice),
+            Some(WorkflowActiveVia::Chosen),
+        )
+    } else if stored_choice.is_some() {
+        (None, true, None, None)
+    } else {
+        match project_status {
+            WorkflowFolderStatus::Ok => (
+                Some(WorkflowSource::Project),
+                false,
+                None,
+                Some(WorkflowActiveVia::Project),
+            ),
+            WorkflowFolderStatus::ReservedName => (None, false, None, None),
+            WorkflowFolderStatus::NoEntry => (None, true, None, None),
+            WorkflowFolderStatus::Empty => {
+                let fallback = if global_status != WorkflowFolderStatus::Empty {
+                    Some((WorkflowSource::Global, global_status))
+                } else if bundled_status != WorkflowFolderStatus::Empty {
+                    Some((WorkflowSource::Bundled, bundled_status))
+                } else {
+                    None
                 };
-                status == WorkflowFolderStatus::Ok
-            });
-            (
-                active,
-                choice.is_none(),
-                choice,
-                active.map(|_| WorkflowActiveVia::Chosen),
-            )
-        }
-        WorkflowFolderStatus::Empty => {
-            let fallback = if global_status != WorkflowFolderStatus::Empty {
-                Some((WorkflowSource::Global, global_status))
-            } else if bundled_status != WorkflowFolderStatus::Empty {
-                Some((WorkflowSource::Bundled, bundled_status))
-            } else {
-                None
-            };
-            match fallback {
-                Some((source, WorkflowFolderStatus::Ok)) => {
-                    (Some(source), false, None, Some(WorkflowActiveVia::Fallback))
+                match fallback {
+                    Some((source, WorkflowFolderStatus::Ok)) => {
+                        (Some(source), false, None, Some(WorkflowActiveVia::Fallback))
+                    }
+                    _ => (None, false, None, None),
                 }
-                _ => (None, false, None, None),
             }
         }
     };
@@ -320,9 +345,11 @@ pub fn workflow_status_with_dirs(
         sources,
         needs_choice,
         choice,
+        choice_issue,
         choice_options: WorkflowChoiceOptions {
             bundled: true,
             global: global_status == WorkflowFolderStatus::Ok,
+            project: project_status == WorkflowFolderStatus::Ok,
         },
         active_via,
     })
@@ -335,10 +362,13 @@ pub fn resolve_active_with_dirs(
     bundled_dir: Option<&Path>,
 ) -> Result<Workflow, ServiceError> {
     let status = workflow_status_with_dirs(root, data_dir, global_dir, bundled_dir)?;
-    if status.sources[0].status == WorkflowFolderStatus::Ok {
-        workflow_choice_clear(root, data_dir)?;
+    if status.choice_issue.is_some() {
+        return Err(ServiceError::new(
+            ServiceErrorCode::WorkflowChoiceRequired,
+            status.choice_issue.clone().unwrap(),
+        ));
     }
-    if status.sources[0].status == WorkflowFolderStatus::ReservedName {
+    if status.choice.is_none() && status.sources[0].status == WorkflowFolderStatus::ReservedName {
         return Err(scope_validation(&status.sources[0]));
     }
     if status.needs_choice {
@@ -762,6 +792,20 @@ pub fn workflow_choose(
 ) -> Result<(), ServiceError> {
     let source = match scope {
         "bundled" => WorkflowSource::Bundled,
+        "project" => {
+            let status = scope_status(
+                root,
+                WorkflowSource::Project,
+                Some(&root.join(PROJECT_FOLDER)),
+                PROJECT_FOLDER,
+                None,
+                false,
+            )?;
+            if status.status != WorkflowFolderStatus::Ok {
+                return Err(ServiceError::validation("no usable project workflow"));
+            }
+            WorkflowSource::Project
+        }
         "global" => {
             let status = scope_status(
                 root,
@@ -776,7 +820,11 @@ pub fn workflow_choose(
             }
             WorkflowSource::Global
         }
-        _ => return Err(ServiceError::validation("scope must be bundled or global")),
+        _ => {
+            return Err(ServiceError::validation(
+                "scope must be project, global or bundled",
+            ))
+        }
     };
     let _guard = CHOICE_STORE_LOCK
         .lock()
@@ -785,7 +833,12 @@ pub fn workflow_choose(
     store.insert(
         trust_key(root)?,
         WorkflowChoice {
-            scope: source,
+            scope: match source {
+                WorkflowSource::Project => "project",
+                WorkflowSource::Global => "global",
+                WorkflowSource::Bundled => "bundled",
+            }
+            .into(),
             chosen_at: now_ms(),
         },
     );
@@ -801,6 +854,179 @@ pub fn workflow_choice_clear(root: &Path, data_dir: Option<&Path>) -> Result<(),
         write_workflow_choice_store(&store, data_dir)?;
     }
     Ok(())
+}
+
+pub fn workflow_make_global(
+    root: &Path,
+    data_dir: Option<&Path>,
+    global_dir: Option<&Path>,
+    replace: Option<bool>,
+) -> Result<WorkflowMadeGlobal, ServiceError> {
+    workflow_make_global_with_hook(root, data_dir, global_dir, replace, || {})
+}
+
+fn workflow_make_global_with_hook(
+    root: &Path,
+    data_dir: Option<&Path>,
+    global_dir: Option<&Path>,
+    replace: Option<bool>,
+    after_copy: impl FnOnce(),
+) -> Result<WorkflowMadeGlobal, ServiceError> {
+    let project_dir = root.join(PROJECT_FOLDER);
+    let project_status = scope_status(
+        root,
+        WorkflowSource::Project,
+        Some(&project_dir),
+        PROJECT_FOLDER,
+        data_dir,
+        false,
+    )?;
+    if project_status.status != WorkflowFolderStatus::Ok {
+        return Err(ServiceError::validation("no usable project workflow"));
+    }
+    let current = hash_workflows_dir(&project_dir)?;
+    let store = read_trust_store(data_dir)?;
+    let approved_hash = store
+        .get(&trust_key(root)?)
+        .or_else(|| legacy_trust_key(root).ok().and_then(|key| store.get(&key)))
+        .map(TrustEntry::project_trust)
+        .map(|trust| trust.folder_hash);
+    if approved_hash.as_deref() != Some(current.hash.as_str()) {
+        return Err(ServiceError::new(
+            ServiceErrorCode::TrustRequired,
+            "Workflows in this project are not trusted. Review them in Settings.",
+        ));
+    }
+    let global_dir = global_dir.map(Path::to_path_buf).ok_or_else(|| {
+        ServiceError::new(
+            ServiceErrorCode::RuntimeUnavailable,
+            "Could not determine the global workflows directory",
+        )
+    })?;
+    let parent = global_dir.parent().ok_or_else(|| {
+        ServiceError::new(
+            ServiceErrorCode::Io,
+            "Global workflows directory has no parent",
+        )
+    })?;
+    let name = global_dir.file_name().ok_or_else(|| {
+        ServiceError::new(
+            ServiceErrorCode::Io,
+            "Global workflows directory has no name",
+        )
+    })?;
+    let temp = parent.join(format!("workflows.tmp-{}", std::process::id()));
+    let previous = global_dir.with_file_name("workflows.previous");
+    let global_nonempty = scope_status(
+        root,
+        WorkflowSource::Global,
+        Some(&global_dir),
+        GLOBAL_FOLDER,
+        None,
+        false,
+    )?
+    .status
+        != WorkflowFolderStatus::Empty;
+    if global_nonempty && replace != Some(true) {
+        return Err(ServiceError::validation("a global workflow already exists"));
+    }
+    let _ = name;
+    fs::create_dir_all(parent)
+        .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+    remove_workflow_path(&temp)?;
+    let copy_result = (|| {
+        fs::create_dir_all(&temp)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        for entry in walkdir::WalkDir::new(&project_dir)
+            .follow_links(false)
+            .into_iter()
+        {
+            let entry = entry
+                .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+            if entry.path() == project_dir {
+                continue;
+            }
+            let relative = entry
+                .path()
+                .strip_prefix(&project_dir)
+                .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+            if relative
+                .components()
+                .any(|part| part.as_os_str() == "__pycache__")
+                || relative.extension().and_then(|ext| ext.to_str()) == Some("pyc")
+            {
+                continue;
+            }
+            let target = temp.join(relative);
+            let kind = entry.file_type();
+            if kind.is_dir() {
+                fs::create_dir_all(&target)
+                    .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+            } else if kind.is_file() {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(|error| {
+                        ServiceError::new(ServiceErrorCode::Io, error.to_string())
+                    })?;
+                }
+                fs::copy(entry.path(), &target)
+                    .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+            } else {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::Io,
+                    "Workflow folder contains an unsupported entry",
+                ));
+            }
+        }
+        after_copy();
+        let copied = hash_workflows_dir(&temp)?;
+        let current_after = hash_workflows_dir(&project_dir)?;
+        if copied.hash != current.hash
+            || copied.hash != approved_hash.as_deref().unwrap_or_default()
+            || current_after.hash != current.hash
+        {
+            return Err(ServiceError::validation(
+                "the workflow changed while it was copied",
+            ));
+        }
+        Ok(())
+    })();
+    if let Err(error) = copy_result {
+        remove_workflow_path(&temp)?;
+        return Err(error);
+    }
+    let replaced = global_dir.exists();
+    if replaced {
+        remove_workflow_path(&previous).map_err(|error| {
+            let _ = remove_workflow_path(&temp);
+            error
+        })?;
+        fs::rename(&global_dir, &previous).map_err(|error| {
+            let _ = remove_workflow_path(&temp);
+            ServiceError::new(ServiceErrorCode::Io, error.to_string())
+        })?;
+    }
+    if let Err(error) = fs::rename(&temp, &global_dir) {
+        if replaced {
+            let _ = fs::rename(&previous, &global_dir);
+        }
+        let _ = remove_workflow_path(&temp);
+        return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string()));
+    }
+    Ok(WorkflowMadeGlobal {
+        replaced,
+        entry: format!("{GLOBAL_FOLDER}/{ENTRY_FILE}"),
+    })
+}
+
+fn remove_workflow_path(path: &Path) -> Result<(), ServiceError> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+        Ok(metadata) if metadata.file_type().is_dir() => fs::remove_dir_all(path)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+        Ok(_) => fs::remove_file(path)
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string())),
+    }
 }
 
 fn bundled_copy_collisions(source: &Path, destination: &Path) -> Result<Vec<String>, ServiceError> {
@@ -1562,7 +1788,8 @@ mod tests {
                         status.choice_options,
                         WorkflowChoiceOptions {
                             bundled: true,
-                            global: global_state == WorkflowFolderStatus::Ok
+                            global: global_state == WorkflowFolderStatus::Ok,
+                            project: project_state == WorkflowFolderStatus::Ok,
                         }
                     );
                     assert_eq!(
@@ -1603,7 +1830,8 @@ mod tests {
                 "choice": null,
                 "choiceOptions": {
                     "bundled": true,
-                    "global": false
+                    "global": false,
+                    "project": false
                 },
                 "activeVia": null,
                 "sources": [
@@ -1661,7 +1889,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(project_status).unwrap(),
             serde_json::json!({
-                "active": "project",
+                "active": "bundled",
                 "sources": [
                     {
                         "source": "project",
@@ -1689,12 +1917,13 @@ mod tests {
                     }
                 ],
                 "needsChoice": false,
-                "choice": null,
+                "choice": "bundled",
                 "choiceOptions": {
                     "bundled": true,
-                    "global": true
+                    "global": true,
+                    "project": true
                 },
-                "activeVia": "project"
+                "activeVia": "chosen"
             })
         );
 
@@ -1710,7 +1939,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(reserved).unwrap(),
             serde_json::json!({
-                "active": null,
+                "active": "bundled",
                 "sources": [
                     {
                         "source": "project",
@@ -1738,14 +1967,17 @@ mod tests {
                     }
                 ],
                 "needsChoice": false,
-                "choice": null,
+                "choice": "bundled",
                 "choiceOptions": {
                     "bundled": true,
-                    "global": true
+                    "global": true,
+                    "project": false
                 },
-                "activeVia": null
+                "activeVia": "chosen"
             })
         );
+
+        workflow_choice_clear(root.path(), Some(data.path())).unwrap();
 
         fs::remove_dir_all(&project).unwrap();
         let global_fallback = workflow_status_with_dirs(
@@ -2001,7 +2233,8 @@ mod tests {
                 "choice": "bundled",
                 "choiceOptions": {
                     "bundled": true,
-                    "global": true
+                    "global": true,
+                    "project": false
                 },
                 "activeVia": "chosen"
             })
@@ -2073,6 +2306,7 @@ mod tests {
         assert!(removed.needs_choice);
         assert_eq!(removed.choice, None);
         assert_eq!(removed.active, None);
+        assert_eq!(removed.choice_issue.as_deref(), Some("The chosen global workflow is not available. Choose another source or switch to automatic."));
         assert_eq!(
             resolve_active_with_dirs(
                 root.path(),
@@ -2150,7 +2384,8 @@ mod tests {
                 "choice": null,
                 "choiceOptions": {
                     "bundled": true,
-                    "global": false
+                    "global": false,
+                    "project": false
                 },
                 "activeVia": null
             })
@@ -2171,6 +2406,326 @@ mod tests {
                 .code,
             ServiceErrorCode::Validation
         );
+    }
+
+    #[test]
+    fn global_choice_overrides_valid_project_workflow() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let global = tempdir().unwrap();
+        let bundled = tempdir().unwrap();
+        create_entry(&workflow_dir(root.path()), "project");
+        create_entry(global.path(), "global");
+        create_entry(bundled.path(), "bundled");
+        workflow_choose(
+            root.path(),
+            "global",
+            Some(data.path()),
+            Some(global.path()),
+        )
+        .unwrap();
+        let status = workflow_status_with_dirs(
+            root.path(),
+            Some(data.path()),
+            Some(global.path()),
+            Some(bundled.path()),
+        )
+        .unwrap();
+        assert_eq!(status.active, Some(WorkflowSource::Global));
+        assert_eq!(status.active_via, Some(WorkflowActiveVia::Chosen));
+        assert_eq!(
+            resolve_active_with_dirs(
+                root.path(),
+                Some(data.path()),
+                Some(global.path()),
+                Some(bundled.path())
+            )
+            .unwrap()
+            .source,
+            WorkflowSource::Global
+        );
+        workflow_choice_clear(root.path(), Some(data.path())).unwrap();
+        let automatic = workflow_status_with_dirs(
+            root.path(),
+            Some(data.path()),
+            Some(global.path()),
+            Some(bundled.path()),
+        )
+        .unwrap();
+        assert_eq!(automatic.active, Some(WorkflowSource::Project));
+        assert_eq!(automatic.active_via, Some(WorkflowActiveVia::Project));
+    }
+
+    #[test]
+    fn project_choice_resolves_project_over_usable_global() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let global = tempdir().unwrap();
+        create_entry(&workflow_dir(root.path()), "project");
+        create_entry(global.path(), "global");
+        workflow_choose(
+            root.path(),
+            "project",
+            Some(data.path()),
+            Some(global.path()),
+        )
+        .unwrap();
+        let status =
+            workflow_status_with_dirs(root.path(), Some(data.path()), Some(global.path()), None)
+                .unwrap();
+        assert_eq!(status.active, Some(WorkflowSource::Project));
+        assert_eq!(status.active_via, Some(WorkflowActiveVia::Chosen));
+    }
+
+    #[test]
+    fn choosing_project_without_usable_project_workflow_returns_validation() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let error = workflow_choose(root.path(), "project", Some(data.path()), None).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert_eq!(error.message, "no usable project workflow");
+    }
+
+    #[test]
+    fn unusable_project_choice_returns_issue_without_fallback() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let global = tempdir().unwrap();
+        let project = workflow_dir(root.path());
+        create_entry(&project, "project");
+        create_entry(global.path(), "global");
+        workflow_choose(
+            root.path(),
+            "project",
+            Some(data.path()),
+            Some(global.path()),
+        )
+        .unwrap();
+        fs::remove_file(project.join("main.py")).unwrap();
+        let status =
+            workflow_status_with_dirs(root.path(), Some(data.path()), Some(global.path()), None)
+                .unwrap();
+        assert_eq!(status.active, None);
+        assert!(status.needs_choice);
+        assert_eq!(status.choice, None);
+        assert_eq!(status.choice_issue.as_deref(), Some("The chosen project workflow is not available. Choose another source or switch to automatic."));
+        assert_eq!(
+            resolve_active_with_dirs(root.path(), Some(data.path()), Some(global.path()), None)
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::WorkflowChoiceRequired
+        );
+    }
+
+    #[test]
+    fn reserved_project_name_is_overridden_by_usable_global_choice() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let global = tempdir().unwrap();
+        let project = workflow_dir(root.path());
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("praide.py"), "shadow").unwrap();
+        create_entry(global.path(), "global");
+        workflow_choose(
+            root.path(),
+            "global",
+            Some(data.path()),
+            Some(global.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_active_with_dirs(root.path(), Some(data.path()), Some(global.path()), None)
+                .unwrap()
+                .source,
+            WorkflowSource::Global
+        );
+        workflow_choice_clear(root.path(), Some(data.path())).unwrap();
+        assert_eq!(
+            resolve_active_with_dirs(root.path(), Some(data.path()), Some(global.path()), None)
+                .unwrap_err()
+                .code,
+            ServiceErrorCode::Validation
+        );
+    }
+
+    #[test]
+    fn unknown_saved_choice_scope_is_ignored() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let project = workflow_dir(root.path());
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("helper.py"), "keep").unwrap();
+        let key = trust_key(root.path()).unwrap();
+        fs::write(
+            data.path().join(CHOICE_FILE),
+            serde_json::json!({key:{"scope":"future","chosenAt":1}}).to_string(),
+        )
+        .unwrap();
+        let status = workflow_status_with_dirs(root.path(), Some(data.path()), None, None).unwrap();
+        assert!(status.needs_choice);
+        assert_eq!(status.choice, None);
+        assert_eq!(status.choice_issue, None);
+    }
+
+    #[test]
+    fn workflow_make_global_refuses_untrusted_project_and_leaves_global_untouched() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let global = parent.path().join("praide/workflows");
+        create_entry(&workflow_dir(root.path()), "project");
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("keep.txt"), "keep").unwrap();
+        let error = workflow_make_global(root.path(), Some(data.path()), Some(&global), Some(true))
+            .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::TrustRequired);
+        assert_eq!(fs::read(global.join("keep.txt")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn workflow_make_global_refuses_project_without_ok_status() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let global = parent.path().join("praide/workflows");
+        fs::create_dir_all(workflow_dir(root.path())).unwrap();
+        fs::write(workflow_dir(root.path()).join("helper.py"), "x").unwrap();
+        let error =
+            workflow_make_global(root.path(), Some(data.path()), Some(&global), None).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert_eq!(error.message, "no usable project workflow");
+    }
+
+    #[test]
+    fn workflow_make_global_copies_trusted_files_skips_cache_and_preserves_choice() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let global = parent.path().join("praide/workflows");
+        let project = workflow_dir(root.path());
+        create_entry(&project, "project");
+        fs::write(project.join("helper.py"), "helper").unwrap();
+        fs::create_dir_all(project.join("__pycache__")).unwrap();
+        fs::write(project.join("__pycache__/ignored.pyc"), "cache").unwrap();
+        fs::write(project.join("ignored.pyc"), "cache").unwrap();
+        let hash = hash_workflows_dir(&project).unwrap().hash;
+        trust(root.path(), &hash, Some(data.path())).unwrap();
+        workflow_choose(root.path(), "project", Some(data.path()), None).unwrap();
+        let choice_before = fs::read(data.path().join(CHOICE_FILE)).unwrap();
+        let result =
+            workflow_make_global(root.path(), Some(data.path()), Some(&global), None).unwrap();
+        assert!(!result.replaced);
+        assert_eq!(result.entry, "<config dir>/praide/workflows/main.py");
+        assert_eq!(
+            hash_workflows_dir(&project).unwrap().hash,
+            hash_workflows_dir(&global).unwrap().hash
+        );
+        assert!(!global.join("__pycache__").exists());
+        assert!(!global.join("ignored.pyc").exists());
+        assert_eq!(
+            fs::read(data.path().join(CHOICE_FILE)).unwrap(),
+            choice_before
+        );
+    }
+
+    #[test]
+    fn workflow_make_global_replace_keeps_old_folder_as_previous() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let global = parent.path().join("praide/workflows");
+        let project = workflow_dir(root.path());
+        create_entry(&project, "new");
+        let hash = hash_workflows_dir(&project).unwrap().hash;
+        trust(root.path(), &hash, Some(data.path())).unwrap();
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("main.py"), "old").unwrap();
+        let previous = global.with_file_name("workflows.previous");
+        fs::create_dir_all(&previous).unwrap();
+        fs::write(previous.join("stale"), "stale").unwrap();
+        let result =
+            workflow_make_global(root.path(), Some(data.path()), Some(&global), Some(true))
+                .unwrap();
+        assert!(result.replaced);
+        assert_eq!(fs::read(previous.join("main.py")).unwrap(), b"old");
+        assert!(!previous.join("stale").exists());
+        assert_eq!(hash_workflows_dir(&global).unwrap().hash, hash);
+    }
+
+    #[test]
+    fn workflow_make_global_refuses_nonempty_global_without_replace() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let global = parent.path().join("praide/workflows");
+        let project = workflow_dir(root.path());
+        create_entry(&project, "project");
+        let hash = hash_workflows_dir(&project).unwrap().hash;
+        trust(root.path(), &hash, Some(data.path())).unwrap();
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("main.py"), "old").unwrap();
+        let error =
+            workflow_make_global(root.path(), Some(data.path()), Some(&global), Some(false))
+                .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert_eq!(error.message, "a global workflow already exists");
+        assert_eq!(fs::read(global.join("main.py")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn workflow_make_global_verification_failure_cleans_temp_and_leaves_global_untouched() {
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let global = parent.path().join("praide/workflows");
+        let project = workflow_dir(root.path());
+        create_entry(&project, "trusted");
+        let hash = hash_workflows_dir(&project).unwrap().hash;
+        trust(root.path(), &hash, Some(data.path())).unwrap();
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("keep.txt"), "old").unwrap();
+        let project_entry = project.join(ENTRY_FILE);
+        let error = workflow_make_global_with_hook(
+            root.path(),
+            Some(data.path()),
+            Some(&global),
+            Some(true),
+            || fs::write(project_entry, "changed during copy").unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert_eq!(error.message, "the workflow changed while it was copied");
+        assert_eq!(fs::read(global.join("keep.txt")).unwrap(), b"old");
+        assert!(!parent
+            .path()
+            .join("praide")
+            .join(format!("workflows.tmp-{}", std::process::id()))
+            .exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workflow_make_global_symlink_failure_leaves_global_and_temp_untouched() {
+        use std::os::unix::fs::symlink;
+        let root = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let global = parent.path().join("praide/workflows");
+        let project = workflow_dir(root.path());
+        create_entry(&project, "project");
+        symlink("missing.py", project.join("linked.py")).unwrap();
+        let hash = hash_workflows_dir(&project).unwrap().hash;
+        trust(root.path(), &hash, Some(data.path())).unwrap();
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("keep"), "old").unwrap();
+        let error = workflow_make_global(root.path(), Some(data.path()), Some(&global), Some(true))
+            .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Io);
+        assert_eq!(fs::read(global.join("keep")).unwrap(), b"old");
+        assert!(!parent
+            .path()
+            .join(format!("workflows.tmp-{}", std::process::id()))
+            .exists());
     }
 
     #[test]

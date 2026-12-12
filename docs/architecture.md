@@ -201,3 +201,4 @@ finishes as applied.
   material and does no summarization.
 - Task `rev` as staleness signal -> `taskHash` of the input fields: `rev`
   changes on every status and step update.
+- Hierarchy decides the active workflow, a choice only for no-entry projects -> an explicit per-project choice always overrides the hierarchy: the user controls which workflow runs, and an unusable choice is an error, never a silent fallback.

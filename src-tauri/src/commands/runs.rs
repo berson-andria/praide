@@ -125,6 +125,15 @@ pub async fn workflow_choice_clear(
 }
 
 #[tauri::command]
+pub async fn workflow_make_global(
+    replace: Option<bool>,
+    projects: State<'_, ProjectState>,
+    runs: State<'_, RunManager>,
+) -> Result<crate::services::runs::workflows::WorkflowMadeGlobal, ServiceError> {
+    runs.workflow_make_global(&projects, replace)
+}
+
+#[tauri::command]
 pub async fn workflow_templates(
     runs: State<'_, RunManager>,
 ) -> Result<Vec<WorkflowTemplate>, ServiceError> {
