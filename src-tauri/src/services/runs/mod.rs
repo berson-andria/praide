@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 pub use plan::RunPlan;
 
 use plan::{
-    decide, load_run_decision_context, Decision, RunPlanBlockerReason, RunPlanFeedback,
-    RunPlanKind, RunPlanPatch, RunPlanRun,
+    decide, load_run_decision_context, Decision, RunPlanFeedback, RunPlanKind, RunPlanPatch,
+    RunPlanRun,
 };
 
 use std::{
@@ -2554,7 +2554,7 @@ impl RunManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::runs::plan::task_hash;
+    use crate::services::runs::plan::{task_hash, RunPlanBlockerReason};
 
     #[test]
     fn spawn_environment_has_utf8_and_rpc_values() {
