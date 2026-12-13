@@ -1,0 +1,132 @@
+:host {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workflow-picker {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4) var(--space-8);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: var(--space-10) 0;
+}
+
+.section:not(:last-child) {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.section-label {
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-8);
+  color: var(--color-text-faint);
+  text-transform: uppercase;
+}
+
+.lg-btn {
+  width: 100%;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--space-4);
+  text-align: left;
+  cursor: pointer;
+}
+
+.lg-btn:hover:not(:disabled) {
+  background-color: var(--color-surface-raised);
+}
+
+.lg-btn:disabled {
+  color: var(--color-text-faint);
+  cursor: default;
+}
+
+.workflow-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  margin-bottom: var(--space-8);
+  overflow: hidden;
+}
+
+.workflow-row--active {
+  background-color: var(--color-surface-raised);
+}
+
+.global-btn {
+  margin: calc(var(--space-4) * -1) 0 var(--space-8);
+}
+
+.workflow-row__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.workflow-row__detail {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: var(--font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status,
+.active {
+  padding: var(--space-2) var(--space-6);
+  border-radius: var(--radius-chip);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.status--ready {
+  color: var(--color-status-running);
+}
+
+.create-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+}
+
+.create-row select {
+  min-width: 0;
+  flex: 1;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  color: var(--color-text-primary);
+  background: var(--color-surface-raised);
+}
+
+.create-row select:focus-visible,
+.lg-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.hint {
+  padding: var(--space-10) var(--space-8);
+  color: var(--color-text-faint);
+}
+
+@media (max-width: 520px) {
+  .create-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

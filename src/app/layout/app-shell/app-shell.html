@@ -285,63 +285,61 @@
   <footer class="status-bar" id="app-shell-footer">
     <div class="status-bar__group">
       @if (nodeStore.rootPath()) {
-        @if (workflowService.status()?.active) {
-          <button class="workflow">
-            <ng-icon name="lucideWorkflow" />
-            <span>{{
-              workflowService.status()?.active === 'project'
-                ? 'Local'
-                : (workflowService.status()?.active | titlecase)
-            }}</span>
+        <button class="workflow" type="button" (click)="dialogService.openWorkflowPicker()">
+          <ng-icon name="lucideWorkflow" />
+          <span>{{
+            workflowService.status()?.active === 'project'
+              ? 'Local'
+              : (workflowService.status()?.active | titlecase) || 'Workflow'
+          }}</span>
+        </button>
+      }
+      @if (git.isRepo()) {
+        <div class="git-btn-group">
+          <button
+            class="status-bar__item status-bar__item--strong"
+            type="button"
+            aria-label="Switch Branch"
+            title="Switch Branch"
+            (click)="dialogService.openGitBranch()"
+          >
+            <ng-icon name="lucideGitBranch " />
+            <span>{{ currentBranch() }}</span>
           </button>
-        }
-        @if (git.isRepo()) {
-          <div class="git-btn-group">
+          @if (needsPublish()) {
             <button
-              class="status-bar__item status-bar__item--strong"
-              type="button"
-              aria-label="Switch Branch"
-              title="Switch Branch"
-              (click)="dialogService.openGitBranch()"
+              class="icon-btn notif"
+              title="Publish branch"
+              aria-label="Publish branch"
+              (click)="publishBranch()"
             >
-              <ng-icon name="lucideGitBranch " />
-              <span>{{ currentBranch() }}</span>
+              <ng-icon name="lucideCloudUpload" />
             </button>
-            @if (needsPublish()) {
-              <button
-                class="icon-btn notif"
-                title="Publish branch"
-                aria-label="Publish branch"
-                (click)="publishBranch()"
-              >
-                <ng-icon name="lucideCloudUpload" />
-              </button>
-            }
-            @if (git.status() && (git.status()!.ahead || git.status()!.behind)) {
-              <button
-                class="icon-btn notif"
-                title="Sync changes"
-                aria-label="Sync changes"
-                [disabled]="!git.status()?.upstream"
-                (click)="gitClient.sync()"
-              >
-                <ng-icon name="lucideRefreshCcw" />
-                <span class="hint" style="margin-left: var(--space-6)">
-                  {{ git.status()!.behind }}↓ {{ git.status()!.ahead }}↑
-                </span>
-              </button>
-            }
+          }
+          @if (git.status() && (git.status()!.ahead || git.status()!.behind)) {
             <button
-              class="status-bar__item status-bar__item--strong"
-              type="button"
-              aria-label="Open Git Graph"
-              title="Open Git Graph"
-              (click)="toggleToolkit('Git')"
+              class="icon-btn notif"
+              title="Sync changes"
+              aria-label="Sync changes"
+              [disabled]="!git.status()?.upstream"
+              (click)="gitClient.sync()"
             >
-              <ng-icon name="lucideGitGraph" />
+              <ng-icon name="lucideRefreshCcw" />
+              <span class="hint" style="margin-left: var(--space-6)">
+                {{ git.status()!.behind }}↓ {{ git.status()!.ahead }}↑
+              </span>
             </button>
-          </div>
-        }
+          }
+          <button
+            class="status-bar__item status-bar__item--strong"
+            type="button"
+            aria-label="Open Git Graph"
+            title="Open Git Graph"
+            (click)="toggleToolkit('Git')"
+          >
+            <ng-icon name="lucideGitGraph" />
+          </button>
+        </div>
       }
       <button
         class="status-bar_item status-bar__item--strong"

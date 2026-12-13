@@ -6,6 +6,7 @@ import { DialogConfig } from '@angular/cdk/dialog';
 import { GitBranchComponent } from '../../../feature/git/features/branch/branch';
 import { Search } from '../../../feature/search/search';
 import { Settings } from '../../../feature/setting/settings';
+import { WorkflowPicker } from '../../../feature/setting/workflow-picker/workflow-picker';
 import type { Section, SettingTargetScope } from '../../../feature/setting/settings.registry';
 
 @Injectable({
@@ -30,6 +31,10 @@ export class DialogService {
 
   openGitBranch() {
     this.open(GitBranchComponent);
+  }
+
+  openWorkflowPicker() {
+    this.open(WorkflowPicker, { width: 'min(92vw, 680px)' });
   }
 
   openSearchDialog() {

@@ -66,7 +66,7 @@ operations; Python workflows communicate with Rust over JSON-RPC.
 Each workflow scope has a single `main.py` entry: project
 `.praide/workflows/main.py`, the global workflow under the platform config
 directory, or Praide's bundled default at `sdk/python/workflows/main.py`. A
-valid project workflow takes precedence; when a project workflow folder has
+valid project workflow takes precedence unless you choose another source for the project; when a project workflow folder has
 files but no `main.py`, Rust requires a source choice and remembers it for that
 project. The choice dialog is present but incomplete. Project workflow trust is
 reviewed in Settings, covers the whole folder, and is stored in app data rather

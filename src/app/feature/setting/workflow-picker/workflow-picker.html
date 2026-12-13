@@ -1,0 +1,74 @@
+<div class="workflow-picker">
+  @if (!workflow.status()) {
+    <div class="hint section">Loading workflows…</div>
+  } @else {
+    <section class="section">
+      <div class="section-label"><span>Choose workflow</span></div>
+      @for (item of availableSources(); track item.scope) {
+        @if (sourceStatus(item.scope); as source) {
+          <button
+            type="button"
+            class="lg-btn workflow-row"
+            [disabled]="busy()"
+            [class.workflow-row--active]="workflow.status()?.active === item.scope"
+            (click)="choose(item.scope)"
+          >
+            <span class="workflow-row__heading">
+              <span>{{ item.label }}</span>
+              <span class="status" [class.status--ready]="source.status === 'ok'">{{ source.status }}</span>
+              @if (workflow.status()?.active === item.scope) {
+                <span class="active">In use</span>
+              }
+            </span>
+            @if (source.message) {
+              <span class="workflow-row__detail">{{ source.message }}</span>
+            }
+            <span class="workflow-row__detail">{{ source.entry ?? source.folder }}</span>
+          </button>
+          @if (item.scope === 'project') {
+            <button
+              type="button"
+              class="lg-btn global-btn"
+              [disabled]="!workflow.canMakeGlobal() || busy()"
+              [attr.title]="workflow.canMakeGlobal() ? null : makeGlobalDisabledReason()"
+              (click)="makeGlobal()"
+            >
+              {{ busy() ? 'Setting as global…' : 'Set as global' }}
+            </button>
+          }
+        }
+      } @empty {
+        <div class="hint">No other available workflows.</div>
+      }
+    </section>
+
+    @if (hasNoLocalWorkflow) {
+      <section class="section">
+        <div class="section-label"><span>Create local workflow</span></div>
+        <div class="create-row">
+          <select
+            aria-label="Workflow template"
+            [value]="selectedTemplate()"
+            [disabled]="busy()"
+            (change)="selectTemplate($event)"
+          >
+            <option value="">Choose a template</option>
+            @for (template of workflow.templates(); track template.id) {
+              <option [value]="template.id">{{ template.title }}</option>
+            }
+            <option value="bundled">Bundled copy</option>
+          </select>
+          <button
+            type="button"
+            class="lg-btn"
+            [disabled]="!selectedTemplate() || busy()"
+            (click)="createLocal()"
+          >
+            {{ busy() ? 'Creating…' : 'Create local workflow' }}
+          </button>
+        </div>
+      </section>
+    }
+    @if (message()) { <div class="hint section" role="status">{{ message() }}</div> }
+  }
+</div>
