@@ -42,11 +42,10 @@
 }
 
 .accordion {
-  width: 12px;
   font-weight: 600;
   ng-icon {
-    font-size: 11px;
-    color: white;
+    font-size: 12px;
+    color: var(--color-text-secondary);
   }
 }
 .is-ignored {

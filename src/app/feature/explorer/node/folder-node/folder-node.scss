@@ -5,9 +5,6 @@
 /* Sticky behavior parameters */
 .node-row.folder.is-open {
   position: sticky;
-  /* 'top' and 'z-index' are handled via dynamic template [ngStyle] bindings */
-  border-bottom: 1px solid rgba(0, 0, 0, 0.03);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
   &:hover {
     background-color: var(--color-surface-hover) !important;
   }

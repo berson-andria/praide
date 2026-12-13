@@ -1,74 +1,172 @@
-<div class="workflow-picker">
+<div class="picker" (keydown)="onKeydown($event)">
+  <header class="picker__head">
+    <h2 class="label">Workflow</h2>
+    <kbd class="kbd">Esc</kbd>
+  </header>
+
   @if (!workflow.status()) {
-    <div class="hint section">Loading workflows…</div>
+    <!-- Loading -->
+    <div class="picker__body" aria-busy="true">
+      <div class="label label--pad">Choose workflow</div>
+      @for (width of [40, 34]; track width) {
+        <div class="skeleton" aria-hidden="true">
+          <span class="skeleton__bar" [style.width.%]="width"></span>
+          <span class="skeleton__bar skeleton__bar--soft" [style.width.%]="width - 15"></span>
+        </div>
+      }
+      <p class="status" role="status">Loading workflows…</p>
+    </div>
   } @else {
-    <section class="section">
-      <div class="section-label"><span>Choose workflow</span></div>
-      @for (item of availableSources(); track item.scope) {
-        @if (sourceStatus(item.scope); as source) {
-          <button
-            type="button"
-            class="lg-btn workflow-row"
-            [disabled]="busy()"
-            [class.workflow-row--active]="workflow.status()?.active === item.scope"
-            (click)="choose(item.scope)"
-          >
-            <span class="workflow-row__heading">
-              <span>{{ item.label }}</span>
-              <span class="status" [class.status--ready]="source.status === 'ok'">{{ source.status }}</span>
-              @if (workflow.status()?.active === item.scope) {
-                <span class="active">In use</span>
-              }
-            </span>
-            @if (source.message) {
-              <span class="workflow-row__detail">{{ source.message }}</span>
+    <div class="picker__body">
+      <!-- Action: promote the local workflow -->
+      @if (showMakeGlobal()) {
+        <button
+          type="button"
+          class="pick action"
+          data-nav
+          [disabled]="!workflow.canMakeGlobal() || busy()"
+          [attr.aria-describedby]="
+            !workflow.canMakeGlobal() && makeGlobalDisabledReason() ? 'global-reason' : null
+          "
+          (click)="makeGlobal()"
+        >
+          @if (action() === 'global') {
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Setting as global…</span>
+          } @else {
+            <ng-icon class="action__icon" name="lucideArrowUpToLine" />
+            <span>Set local workflow as global…</span>
+            @if (workflow.globalExists()) {
+              <span class="action__hint">Asks before replacing</span>
             }
-            <span class="workflow-row__detail">{{ source.entry ?? source.folder }}</span>
-          </button>
-          @if (item.scope === 'project') {
+          }
+        </button>
+        @if (!workflow.canMakeGlobal() && makeGlobalDisabledReason()) {
+          <p class="why" id="global-reason">{{ makeGlobalDisabledReason() }}</p>
+        }
+        <div class="divider"></div>
+      }
+
+      <!-- Sources -->
+      <div class="label label--pad" id="sources-label">Choose workflow</div>
+      <div role="group" aria-labelledby="sources-label">
+        @for (item of availableSources(); track item.scope) {
+          @if (sourceStatus(item.scope); as source) {
+            <div class="source" [class.source--bad]="isUntrusted(item.scope)">
+              <button
+                type="button"
+                class="pick source__pick"
+                data-nav
+                [disabled]="busy()"
+                [attr.aria-current]="isActive(item.scope) ? 'true' : null"
+                (click)="choose(item.scope)"
+              >
+                <ng-icon class="source__icon" [name]="icons[item.scope]" />
+                <span class="source__main">
+                  <span class="source__top">
+                    <span class="source__name">{{ item.label }}</span>
+                    <span class="state" [class.state--bad]="isUntrusted(item.scope)">
+                      <span class="state__dot"></span>{{ statusLabel(item.scope, source.status) }}
+                    </span>
+                    @if (isActive(item.scope)) {
+                      <span class="use"><ng-icon name="lucideCheck" />In use</span>
+                    }
+                  </span>
+                  <span class="source__detail">{{ source.entry ?? source.folder }}</span>
+                </span>
+              </button>
+
+              <!-- Outside the row button on purpose: a button cannot contain another button. -->
+              @if (isUntrusted(item.scope) || rowMessage(item.scope, source)) {
+                <div class="source__alert">
+                  @if (rowMessage(item.scope, source); as text) {
+                    <span class="source__msg">{{ text }}</span>
+                  }
+                  @if (isUntrusted(item.scope)) {
+                    <button
+                      type="button"
+                      class="link"
+                      data-nav
+                      [disabled]="busy()"
+                      (click)="trustWorkflow()"
+                    >
+                      Trust workflow
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          }
+        } @empty {
+          <p class="empty">No other available workflows.</p>
+        }
+      </div>
+
+      <!-- Create a local workflow from a template -->
+      @if (hasNoLocalWorkflow) {
+        <div class="divider"></div>
+        <div class="label label--pad" id="template-label">Create local workflow</div>
+        <div role="radiogroup" aria-labelledby="template-label">
+          @for (template of workflow.templates(); track template.id) {
             <button
               type="button"
-              class="lg-btn global-btn"
-              [disabled]="!workflow.canMakeGlobal() || busy()"
-              [attr.title]="workflow.canMakeGlobal() ? null : makeGlobalDisabledReason()"
-              (click)="makeGlobal()"
+              class="pick option"
+              role="radio"
+              data-nav
+              [disabled]="busy()"
+              [attr.aria-checked]="selectedTemplate() === template.id"
+              (click)="selectTemplate(template.id)"
             >
-              {{ busy() ? 'Setting as global…' : 'Set as global' }}
+              <span class="radio" [class.radio--on]="selectedTemplate() === template.id"></span>
+              <span class="option__main">
+                <span class="option__title">{{ template.title }}</span>
+                @if (templateDescription(template); as text) {
+                  <span class="option__desc">{{ text }}</span>
+                }
+              </span>
             </button>
           }
-        }
-      } @empty {
-        <div class="hint">No other available workflows.</div>
-      }
-    </section>
-
-    @if (hasNoLocalWorkflow) {
-      <section class="section">
-        <div class="section-label"><span>Create local workflow</span></div>
-        <div class="create-row">
-          <select
-            aria-label="Workflow template"
-            [value]="selectedTemplate()"
-            [disabled]="busy()"
-            (change)="selectTemplate($event)"
-          >
-            <option value="">Choose a template</option>
-            @for (template of workflow.templates(); track template.id) {
-              <option [value]="template.id">{{ template.title }}</option>
-            }
-            <option value="bundled">Bundled copy</option>
-          </select>
           <button
             type="button"
-            class="lg-btn"
-            [disabled]="!selectedTemplate() || busy()"
-            (click)="createLocal()"
+            class="pick option"
+            role="radio"
+            data-nav
+            [disabled]="busy()"
+            [attr.aria-checked]="selectedTemplate() === 'bundled'"
+            (click)="selectTemplate('bundled')"
           >
-            {{ busy() ? 'Creating…' : 'Create local workflow' }}
+            <span class="radio" [class.radio--on]="selectedTemplate() === 'bundled'"></span>
+            <span class="option__main">
+              <span class="option__title">Bundled copy</span>
+              <span class="option__desc">A copy of the bundled workflow</span>
+            </span>
           </button>
         </div>
-      </section>
-    }
-    @if (message()) { <div class="hint section" role="status">{{ message() }}</div> }
+      }
+
+      @if (message()) {
+        <p class="status" role="status">{{ message() }}</p>
+      }
+    </div>
+
+    <footer class="picker__foot">
+      @if (hasNoLocalWorkflow) {
+        <span>Creates the workflow inside this project</span>
+        <button
+          type="button"
+          class="btn btn--primary"
+          [disabled]="!selectedTemplate() || busy()"
+          (click)="createLocal()"
+        >
+          {{ action() === 'create' ? 'Creating…' : 'Create local workflow' }}
+        </button>
+      } @else {
+        <span class="keys">
+          <span><kbd class="kbd">↑</kbd> <kbd class="kbd">↓</kbd> Navigate</span>
+          <span><kbd class="kbd">Enter</kbd> Choose</span>
+        </span>
+        <span>Esc to close</span>
+      }
+    </footer>
   }
 </div>

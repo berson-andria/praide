@@ -1,132 +1,353 @@
+// Workflow picker. The dialog panel supplies background, border, radius and shadow (as for the
+// branch picker); this file only lays out and styles what goes inside it. Tokens only.
+
 :host {
   display: block;
   width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
+  color: var(--color-text-primary);
+  font: var(--font-weight-regular) var(--font-size-ui) / var(--line-height-ui) var(--font-sans);
 }
 
-.workflow-picker {
-  box-sizing: border-box;
+.picker {
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
   min-height: 0;
-  overflow: auto;
-  padding: var(--space-4) var(--space-8);
+
+  &__head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    height: 40px;
+    padding: 0 var(--space-16);
+    border-bottom: 1px solid var(--color-divider);
+  }
+  &__body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--space-4) 0;
+  }
+  &__foot {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-8) var(--space-12);
+    min-height: 44px;
+    padding: var(--space-8) var(--space-16);
+    border-top: 1px solid var(--color-divider);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
 }
 
-.section {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  padding: var(--space-10) 0;
-}
-
-.section:not(:last-child) {
-  border-bottom: 1px solid var(--color-border);
-}
-
-.section-label {
-  margin-bottom: var(--space-4);
-  padding: var(--space-2) var(--space-8);
-  color: var(--color-text-faint);
+/* ---------- Small parts ---------- */
+.label {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-label);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--letter-spacing-label);
   text-transform: uppercase;
+
+  &--pad {
+    padding: var(--space-12) var(--space-16) var(--space-4);
+  }
+}
+.kbd {
+  padding: 1px var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-chip);
+  color: var(--color-text-secondary);
+  font: var(--font-size-label) var(--font-mono);
+}
+.keys {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+}
+.divider {
+  height: 1px;
+  margin: var(--space-4) 0;
+  background: var(--color-divider);
+}
+.empty,
+.status,
+.why {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+.empty {
+  padding: var(--space-10) var(--space-16);
+}
+.status {
+  margin-top: var(--space-4);
+  padding: var(--space-10) var(--space-16);
+  border-top: 1px solid var(--color-divider);
+  color: var(--color-text-secondary);
+}
+.why {
+  padding: 0 var(--space-16) var(--space-8) calc(var(--space-16) * 2 + 12px);
 }
 
-.lg-btn {
+/* ---------- Rows (action, sources, templates) ---------- */
+.pick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
   width: 100%;
-  padding: var(--space-4) var(--space-8);
-  border-radius: var(--space-4);
+  padding: var(--space-10) var(--space-16);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   text-align: left;
   cursor: pointer;
+
+  &:hover:not(:disabled),
+  &:focus {
+    background: var(--color-surface-hover);
+    outline: none;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: -2px;
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
 }
 
-.lg-btn:hover:not(:disabled) {
-  background-color: var(--color-surface-raised);
+.action {
+  align-items: center;
+  height: 36px;
+  padding-block: 0;
+
+  &__icon {
+    flex: none;
+    color: var(--color-text-muted);
+    font-size: 16px;
+  }
+  &__hint {
+    margin-left: auto;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
 }
 
-.lg-btn:disabled {
-  color: var(--color-text-faint);
-  cursor: default;
+.source {
+  // The wrapper carries hover and focus; the row button inside stays transparent.
+  &:hover:not(:has(.source__pick:disabled)),
+  &:focus-within {
+    background: var(--color-surface-hover);
+  }
+
+  &__pick {
+    &:hover:not(:disabled),
+    &:focus {
+      background: none;
+    }
+  }
+  &__icon {
+    flex: none;
+    margin-top: 3px;
+    color: var(--color-text-muted);
+    font-size: 16px;
+  }
+  &__main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  &__top {
+    display: flex;
+    align-items: center;
+    gap: var(--space-10);
+  }
+  &__name {
+    font-weight: var(--font-weight-medium);
+  }
+  &__detail {
+    overflow: hidden;
+    color: var(--color-text-muted);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-code-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  // Message + Trust, aligned under the name (icon 16 + gap 12 + row padding 16).
+  &__alert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4) var(--space-8);
+    padding: 0 var(--space-16) var(--space-10) calc(var(--space-16) * 2 + 12px);
+    margin-top: calc(var(--space-4) * -1);
+  }
+  &__msg {
+    color: var(--color-attention);
+    font-size: var(--font-size-small);
+  }
 }
 
-.workflow-row {
+// Flat link in the running status color: underline on hover, no background.
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-status-running);
+  font: var(--font-weight-medium) var(--font-size-small) / var(--line-height-ui) var(--font-sans);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+    border-radius: var(--radius-chip);
+  }
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+
+  &__dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-round);
+    background: var(--color-status-done);
+  }
+  // Color is always paired with a shape: blocked is a dashed square.
+  &--bad &__dot {
+    border: 1.5px dashed var(--color-status-blocked);
+    border-radius: var(--radius-badge);
+    background: none;
+  }
+}
+
+.use {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin-left: auto;
+  color: var(--color-status-running);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+
+/* ---------- Templates ---------- */
+.option {
+  &__main {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+  &__title {
+    font-weight: var(--font-weight-medium);
+  }
+  &__desc {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
+}
+.radio {
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--radius-round);
+
+  &--on {
+    border-color: var(--color-status-running);
+    background: radial-gradient(circle, var(--color-status-running) 0 3px, transparent 3.5px);
+  }
+}
+
+.btn {
+  height: 30px;
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-control);
+  font: var(--font-weight-medium) var(--font-size-ui) / 1 var(--font-sans);
+  cursor: pointer;
+
+  &--primary {
+    background: var(--color-action);
+    color: var(--color-text-on-action);
+
+    &:hover:not(:disabled) {
+      background: var(--color-action-hover);
+    }
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
+
+/* ---------- Loading ---------- */
+.skeleton {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-2);
-  margin-bottom: var(--space-8);
-  overflow: hidden;
-}
-
-.workflow-row--active {
-  background-color: var(--color-surface-raised);
-}
-
-.global-btn {
-  margin: calc(var(--space-4) * -1) 0 var(--space-8);
-}
-
-.workflow-row__heading {
-  display: flex;
-  align-items: center;
   gap: var(--space-8);
-}
+  padding: var(--space-14) var(--space-16);
 
-.workflow-row__detail {
-  overflow: hidden;
-  color: var(--color-text-faint);
-  font-size: var(--font-size-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  &__bar {
+    display: block;
+    height: 10px;
+    border-radius: var(--radius-badge);
+    background: var(--color-surface-raised);
 
-.status,
-.active {
-  padding: var(--space-2) var(--space-6);
-  border-radius: var(--radius-chip);
-  background: var(--color-surface-raised);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-small);
+    &--soft {
+      opacity: 0.6;
+    }
+  }
 }
-
-.status--ready {
-  color: var(--color-status-running);
+.spinner {
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--color-status-running);
+  border-radius: var(--radius-round);
+  background: linear-gradient(90deg, transparent 50%, var(--color-status-running) 50%);
+  animation: picker-spin 1.2s linear infinite;
 }
-
-.create-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  padding: 0 var(--space-8);
+@keyframes picker-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
-
-.create-row select {
-  min-width: 0;
-  flex: 1;
-  padding: var(--space-4) var(--space-8);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  color: var(--color-text-primary);
-  background: var(--color-surface-raised);
-}
-
-.create-row select:focus-visible,
-.lg-btn:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-.hint {
-  padding: var(--space-10) var(--space-8);
-  color: var(--color-text-faint);
-}
-
-@media (max-width: 520px) {
-  .create-row {
-    align-items: stretch;
-    flex-direction: column;
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
   }
 }

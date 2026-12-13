@@ -10,6 +10,12 @@ import { getIconId, ItemType } from '../utils/icon-theme';
       <use [attr.href]="'#' + id()"></use>
     </svg>
   `,
+  styles: `
+    :host {
+      display: grid;
+      place-content: center center;
+    }
+  `,
 })
 export class FileIcon {
   name = input.required<string>();
