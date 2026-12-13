@@ -1747,7 +1747,63 @@ impl RunManager {
         &self,
         projects: &ProjectState,
         run_id: Option<&str>,
+        task_id: Option<&str>,
     ) -> Result<Vec<crate::services::runs::files::PatchSummary>, ServiceError> {
+        if run_id.is_some() && task_id.is_some() {
+            return Err(ServiceError::validation("give either runId or taskId"));
+        }
+        if let Some(task_id) = task_id {
+            let project = projects.services()?;
+            if let Err(error) = project.tasks.get(task_id) {
+                if error.code == ServiceErrorCode::Validation {
+                    return Err(error);
+                }
+            }
+            let runs_directory = project.root.join(".praide").join("runs");
+            let entries = match fs::read_dir(&runs_directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(error) => {
+                    return Err(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
+                }
+            };
+            let mut patches = Vec::new();
+            for entry in entries.flatten() {
+                if !matches!(entry.file_type(), Ok(file_type) if file_type.is_dir()) {
+                    continue;
+                }
+                let run_id = entry.file_name().to_string_lossy().into_owned();
+                let run_path = entry.path().join("run.json");
+                let bytes = match fs::read(&run_path) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        tauri_plugin_log::log::warn!(
+                            "Skipping unreadable run record for run {run_id}"
+                        );
+                        continue;
+                    }
+                };
+                let record = match serde_json::from_slice::<RunRecord>(&bytes) {
+                    Ok(record) => record,
+                    Err(_) => {
+                        tauri_plugin_log::log::warn!(
+                            "Skipping malformed run record for run {run_id}"
+                        );
+                        continue;
+                    }
+                };
+                if record.task_id == task_id {
+                    patches.extend(crate::services::runs::files::patch_list(&project, &run_id)?);
+                }
+            }
+            patches.sort_by(|left, right| {
+                right
+                    .created_at
+                    .cmp(&left.created_at)
+                    .then_with(|| right.id.cmp(&left.id))
+            });
+            return Ok(patches);
+        }
         let run_id = match run_id {
             Some(run_id) => run_id.to_string(),
             None => {
@@ -2714,6 +2770,176 @@ mod tests {
             fake,
             sink,
         }
+    }
+
+    fn patch_list_fixture() -> (tempfile::TempDir, Arc<ProjectState>, RunManager) {
+        let root = tempdir().unwrap();
+        let project = Arc::new(ProjectState::default());
+        project.open(root.path(), NoopSink).unwrap();
+        (root, project, RunManager::default())
+    }
+
+    fn add_patch_list_task(project: &ProjectState, id: &str) {
+        let mut task = crate::types::task::TaskItem::new(id);
+        task.id = id.to_owned();
+        project.services().unwrap().tasks.create(task).unwrap();
+    }
+
+    fn add_patch_list_run(root: &Path, run_id: &str, task_id: &str, started_at: u64) -> PathBuf {
+        let record = RunRecord {
+            run_id: run_id.into(),
+            task_id: task_id.into(),
+            workflow: "default".into(),
+            source: workflows::WorkflowSource::Project,
+            script_hash: "hash".into(),
+            started_at,
+            ended_at: Some(started_at),
+            outcome: Some(RunOutcome::NeedsReview),
+            reason: None,
+            summary: None,
+            steps: Vec::new(),
+            task_snapshot: Default::default(),
+            conversation_summary: None,
+        };
+        let directory = root.join(".praide/runs").join(run_id);
+        write_run_record(&directory, &record).unwrap();
+        fs::create_dir_all(directory.join("patches")).unwrap();
+        directory
+    }
+
+    fn write_patch_list_record(
+        directory: &Path,
+        id: &str,
+        run_id: &str,
+        task_id: &str,
+        created_at: u64,
+    ) {
+        fs::write(
+            directory.join("patches").join(format!("{created_at}.json")),
+            serde_json::json!({
+                "id": id, "runId": run_id, "taskId": task_id, "title": id,
+                "status": "pending", "createdAt": created_at, "files": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn patch_list_task_id_unions_runs_newest_first_and_excludes_other_tasks() {
+        let (root, project, manager) = patch_list_fixture();
+        add_patch_list_task(&project, "task-a");
+        add_patch_list_task(&project, "task-b");
+        let first = add_patch_list_run(root.path(), "run-a", "task-a", 1);
+        let second = add_patch_list_run(root.path(), "run-b", "task-a", 2);
+        let other = add_patch_list_run(root.path(), "run-c", "task-b", 3);
+        write_patch_list_record(&first, "p-1", "run-a", "task-a", 10);
+        write_patch_list_record(&second, "p-2", "run-b", "task-a", 20);
+        write_patch_list_record(&other, "p-3", "run-c", "task-b", 30);
+        let patches = manager.patch_list(&project, None, Some("task-a")).unwrap();
+        assert_eq!(
+            patches
+                .iter()
+                .map(|patch| patch.id.as_str())
+                .collect::<Vec<_>>(),
+            ["p-2", "p-1"]
+        );
+    }
+
+    #[test]
+    fn patch_list_task_id_unknown_task_is_empty() {
+        let (_root, project, manager) = patch_list_fixture();
+        assert!(manager
+            .patch_list(&project, None, Some("unknown-task"))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn patch_list_task_id_and_run_id_returns_validation() {
+        let (_root, project, manager) = patch_list_fixture();
+        let error = manager
+            .patch_list(&project, Some("run-a"), Some("task-a"))
+            .unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::Validation);
+        assert_eq!(error.message, "give either runId or taskId");
+    }
+
+    #[test]
+    fn patch_list_run_id_and_no_arguments_preserve_existing_fallback_behavior() {
+        let (root, project, manager) = patch_list_fixture();
+        add_patch_list_task(&project, "task-a");
+        let run = add_patch_list_run(root.path(), "run-a", "task-a", 1);
+        write_patch_list_record(&run, "p-1", "run-a", "task-a", 10);
+        assert_eq!(
+            manager
+                .patch_list(&project, Some("run-a"), None)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(manager.patch_list(&project, None, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn patch_list_skips_corrupt_patch_for_task_id_and_run_id() {
+        let (root, project, manager) = patch_list_fixture();
+        add_patch_list_task(&project, "task-a");
+        let run = add_patch_list_run(root.path(), "run-a", "task-a", 1);
+        write_patch_list_record(&run, "p-1", "run-a", "task-a", 10);
+        fs::write(run.join("patches/2.json"), "{").unwrap();
+        for (run_id, task_id) in [(Some("run-a"), None), (None, Some("task-a"))] {
+            let patches = manager.patch_list(&project, run_id, task_id).unwrap();
+            assert_eq!(
+                patches
+                    .iter()
+                    .map(|patch| patch.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["p-1"]
+            );
+        }
+    }
+
+    #[test]
+    fn patch_list_task_id_skips_run_with_unreadable_record() {
+        let (root, project, manager) = patch_list_fixture();
+        add_patch_list_task(&project, "task-a");
+        let valid = add_patch_list_run(root.path(), "run-valid", "task-a", 1);
+        write_patch_list_record(&valid, "p-1", "run-valid", "task-a", 10);
+        let corrupt = root.path().join(".praide/runs/run-corrupt");
+        fs::create_dir_all(corrupt.join("run.json")).unwrap();
+        assert_eq!(
+            manager
+                .patch_list(&project, None, Some("task-a"))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn patch_list_task_id_marks_only_journaled_patches() {
+        let (root, project, manager) = patch_list_fixture();
+        add_patch_list_task(&project, "task-a");
+        let run = add_patch_list_run(root.path(), "run-a", "task-a", 1);
+        write_patch_list_record(&run, "p-1", "run-a", "task-a", 10);
+        write_patch_list_record(&run, "p-2", "run-a", "task-a", 9);
+        fs::write(run.join("patches/p-1.journal.json"), "{}").unwrap();
+        let patches = manager.patch_list(&project, None, Some("task-a")).unwrap();
+        assert!(
+            patches
+                .iter()
+                .find(|patch| patch.id == "p-1")
+                .unwrap()
+                .journaled
+        );
+        assert!(
+            !patches
+                .iter()
+                .find(|patch| patch.id == "p-2")
+                .unwrap()
+                .journaled
+        );
     }
 
     #[test]

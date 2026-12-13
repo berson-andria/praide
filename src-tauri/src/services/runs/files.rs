@@ -1536,10 +1536,24 @@ pub fn patch_list(
         if !numeric_patch_record(&path) {
             continue;
         }
-        if let Ok(bytes) = fs::read(&path) {
-            if let Ok(record) = serde_json::from_slice::<PatchListRecord>(&bytes) {
-                records.push(record);
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("<invalid>");
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                tauri_plugin_log::log::warn!(
+                    "Skipping unreadable patch record for run {run_id}, file {file_name}"
+                );
+                continue;
             }
+        };
+        match serde_json::from_slice::<PatchListRecord>(&bytes) {
+            Ok(record) => records.push(record),
+            Err(_) => tauri_plugin_log::log::warn!(
+                "Skipping malformed patch record for run {run_id}, file {file_name}"
+            ),
         }
     }
     let mut patches = records

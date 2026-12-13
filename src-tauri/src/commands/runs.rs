@@ -186,10 +186,11 @@ pub async fn workspace_trust_revoke(
 #[tauri::command]
 pub async fn patch_list(
     run_id: Option<String>,
+    task_id: Option<String>,
     projects: State<'_, ProjectState>,
     runs: State<'_, RunManager>,
 ) -> Result<Vec<crate::services::runs::files::PatchSummary>, ServiceError> {
-    runs.patch_list(&projects, run_id.as_deref())
+    runs.patch_list(&projects, run_id.as_deref(), task_id.as_deref())
 }
 
 #[tauri::command]
