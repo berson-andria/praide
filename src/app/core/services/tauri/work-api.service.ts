@@ -245,6 +245,9 @@ export class WorkApiService {
   patchList(runId?: string) {
     return this.call<PatchSummary[]>('patch_list', runId === undefined ? undefined : { runId });
   }
+  patchListForTask(taskId: string) {
+    return this.call<PatchSummary[]>('patch_list', { taskId });
+  }
   patchGet(runId: string, patchId: string) {
     return this.call<Patch>('patch_get', { runId, patchId });
   }

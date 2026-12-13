@@ -11,7 +11,7 @@ import { TaskService } from '../tasks/task.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TaskTimeline {
-  private readonly patchService = inject(PatchService);
+  readonly patchService = inject(PatchService);
   readonly taskService = inject(TaskService);
   readonly taskId = input<string | undefined>();
   readonly items = computed(() => {
@@ -23,11 +23,14 @@ export class TaskTimeline {
       .map((patch, index) => ({ patch, n: index + 1, label: patch.title.trim() || `Response ${index + 1}` }));
   });
   readonly views = signal<Record<string, PatchView>>({});
+  readonly loadFailed = signal(false);
+  readonly viewFailed = signal<Set<string>>(new Set());
   readonly expanded = signal<Set<string>>(new Set());
   readonly patchBusy = signal<Set<string>>(new Set());
   readonly patchErrors = signal<Record<string, string>>({});
   readonly discardConflicts = signal<Record<string, string>>({});
   private readonly inFlight = new Map<string, number>();
+  private readonly failedViewRevs = new Map<string, number>();
   private previousTaskId: string | undefined;
 
   constructor() {
@@ -37,24 +40,60 @@ export class TaskTimeline {
       if (taskId !== this.previousTaskId) {
         this.previousTaskId = taskId;
         this.expanded.set(new Set());
+        this.loadFailed.set(false);
+        this.viewFailed.set(new Set());
+        this.failedViewRevs.clear();
+        if (taskId !== undefined) {
+          this.loadFailed.set(false);
+          void this.patchService.refreshTask(taskId).then((ok) => {
+            if (this.taskId() === taskId) this.loadFailed.set(!ok);
+          });
+        }
       }
       const ids = new Set(items.map(({ patch }) => patch.id));
       this.views.update((views) => Object.fromEntries(Object.entries(views).filter(([id]) => ids.has(id))));
+      this.viewFailed.update((failed) => new Set([...failed].filter((id) => ids.has(id))));
       for (const { patch } of items) {
         const view = this.views()[patch.id];
         if (view && view.rev >= patch.rev) continue;
+        if (this.failedViewRevs.get(patch.id) === patch.rev) continue;
+        if (this.failedViewRevs.has(patch.id)) {
+          this.failedViewRevs.delete(patch.id);
+          this.viewFailed.update((failed) => { const next = new Set(failed); next.delete(patch.id); return next; });
+        }
         if (this.inFlight.get(patch.id) === patch.rev) continue;
-        this.inFlight.set(patch.id, patch.rev);
-        void this.patchService.view(patch.runId, patch.id, patch.rev).then((loaded) => {
-          const current = this.items().find(({ patch: currentPatch }) => currentPatch.id === patch.id)?.patch;
-          if (loaded && current && loaded.rev >= current.rev) {
-            this.views.update((current) => ({ ...current, [patch.id]: loaded }));
-          }
-        }).finally(() => {
-          if (this.inFlight.get(patch.id) === patch.rev) this.inFlight.delete(patch.id);
-        });
+        void this.loadView(patch);
       }
     });
+  }
+
+  async retryResponses(): Promise<void> {
+    const taskId = this.taskId();
+    if (!taskId) return;
+    this.loadFailed.set(false);
+    const ok = await this.patchService.refreshTask(taskId);
+    if (this.taskId() === taskId) this.loadFailed.set(!ok);
+  }
+
+  retryView(patch: PatchSummary): void {
+    this.failedViewRevs.delete(patch.id);
+    this.viewFailed.update((failed) => { const next = new Set(failed); next.delete(patch.id); return next; });
+    void this.loadView(patch);
+  }
+
+  private async loadView(patch: PatchSummary): Promise<void> {
+    this.inFlight.set(patch.id, patch.rev);
+    const loaded = await this.patchService.view(patch.runId, patch.id, patch.rev);
+    const current = this.items().find(({ patch: currentPatch }) => currentPatch.id === patch.id)?.patch;
+    if (loaded && current && loaded.rev >= current.rev) {
+      this.views.update((views) => ({ ...views, [patch.id]: loaded }));
+      this.viewFailed.update((failed) => { const next = new Set(failed); next.delete(patch.id); return next; });
+      this.failedViewRevs.delete(patch.id);
+    } else if (!loaded && current?.rev === patch.rev) {
+      this.viewFailed.update((failed) => new Set(failed).add(patch.id));
+      this.failedViewRevs.set(patch.id, patch.rev);
+    }
+    if (this.inFlight.get(patch.id) === patch.rev) this.inFlight.delete(patch.id);
   }
 
   status(patch: PatchSummary): string {

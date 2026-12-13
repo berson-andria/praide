@@ -198,7 +198,10 @@ export class TaskView {
       untracked(() => {
         this.feedbackDraft.set('');
         this.replyError.set(null);
-        if (id !== undefined) void this.runService.refreshPlan(id);
+        if (id !== undefined) {
+          void this.runService.refreshPlan(id);
+          void this.patchService.refreshTask(id);
+        }
       });
     });
   }

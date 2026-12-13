@@ -35,6 +35,20 @@ export class PatchService {
     }
   }
 
+  async refreshTask(taskId: string): Promise<boolean> {
+    try {
+      await this.store.refreshTask(taskId);
+      return true;
+    } catch (error) {
+      await handleApiError(error, this.notices);
+      return false;
+    }
+  }
+
+  taskLoaded(taskId: string): boolean {
+    return this.store.taskLoaded(taskId);
+  }
+
   async load(runId: string, patchId: string): Promise<Patch | undefined> {
     const key = patchKey(runId, patchId);
     const cached = this.records.get(key);

@@ -1,6 +1,13 @@
 <div class="timeline">
   @if (items().length === 0) {
-    <p class="muted">No responses yet.</p>
+    @if (loadFailed()) {
+      <p class="timeline__error">Couldn't load the responses.</p>
+      <button type="button" (click)="retryResponses()">Retry</button>
+    } @else if (taskId() && !patchService.taskLoaded(taskId()!)) {
+      <p class="muted">Loading responses…</p>
+    } @else {
+      <p class="muted">No responses yet.</p>
+    }
   } @else {
     @for (item of items(); track item.patch.id) {
       <article class="timeline__patch">
@@ -48,7 +55,9 @@
           <p class="timeline__text">{{ view.result?.summary ?? item.patch.summary ?? '' }}</p>
           @if (view.result?.reason) { <p class="timeline__error">{{ view.result.reason }}</p> }
 
-          @if (view.files.length === 1) {
+          @if (view.files.length === 0 && item.patch.status !== 'running') {
+            <p class="muted">No file changes</p>
+          } @else if (view.files.length === 1) {
             <p class="timeline__file">{{ view.files[0].path }} @if (view.files[0].op === 'create') { <span class="muted">new</span> }</p>
           } @else if (view.files.length > 1) {
             <button class="timeline__file-count" type="button" [attr.aria-expanded]="expanded().has(item.patch.id)" (click)="toggleFiles(item.patch.id)">{{ view.files.length }} changed files</button>
@@ -62,6 +71,11 @@
           }
         } @else if (item.patch.status === 'running') {
           <p class="muted">Working…</p>
+        } @else if (viewFailed().has(item.patch.id)) {
+          <p class="timeline__error">Couldn't load the changed files.</p>
+          <button type="button" (click)="retryView(item.patch)">Retry</button>
+        } @else {
+          <p class="muted">Loading changed files…</p>
         }
 
         @if (canDecide(item.patch)) {
