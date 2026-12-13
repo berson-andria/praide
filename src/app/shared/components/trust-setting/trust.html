@@ -53,7 +53,7 @@
     </div>
     <div class="bt">
       <button class="btn-primary" (click)="cancel()">Stay in Restricted Mode</button
-      ><button class="btn-action">Trust workflows</button>
+      ><button class="btn-action" (click)="trust()">Trust workflows</button>
     </div>
   </div>
 } @else if (workflow.trustState() === 'changed') {
@@ -109,7 +109,7 @@
     </div>
     <div class="bt">
       <button class="btn-primary" (click)="cancel()">Stay in Restricted Mode</button>
-      <button class="btn-action">Trust and Run</button>
+      <button class="btn-action" (click)="trust()">Trust and Run</button>
     </div>
   </div>
 }

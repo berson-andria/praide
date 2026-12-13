@@ -17,6 +17,7 @@ export class TrustSetting {
 
   async trust() {
     if (this.workflow.trust()) await this.workflow.approve(this.workflow.trust()!.folderHash);
+    this.ref.close();
   }
 
   cancel() {

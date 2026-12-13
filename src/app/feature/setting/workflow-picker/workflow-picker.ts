@@ -113,13 +113,8 @@ export class WorkflowPicker {
     return (template as { description?: string }).description ?? null;
   }
 
-  /**
-   * PLACEHOLDER: trust the local workflow so it can run and be made global.
-   * TODO: call the WorkflowService trust method, then `await this.workflow.refresh()`;
-   * the "Not trusted" state and the disabled "Set local workflow as global" action clear on their own.
-   */
-  trustWorkflow(): void {
-    // Intentionally empty until the service call exists.
+  async trustWorkflow() {
+    if (this.workflow.trust()) await this.workflow.approve(this.workflow.trust()!.folderHash);
   }
 
   makeGlobalDisabledReason(): string {
