@@ -463,7 +463,7 @@ impl OpenAiCompatible {
         let result = match response {
             Ok(response) => {
                 let status = response.status();
-                let body = response.into_body();
+                let mut body = response.into_body();
                 let response_body = if status != 200 {
                     body.with_config()
                         .limit(MAX_RESPONSE_BYTES)
@@ -950,14 +950,15 @@ impl ModelBroker {
             ));
         }
         let started = Instant::now();
-        let completion = match on_progress.as_deref_mut() {
+        let client_result = match on_progress.as_deref_mut() {
             Some(on_progress) => self.client.complete_with_progress(
                 entry, messages, max_tokens, temperature, stop, json_mode, &self.control, on_progress,
             ),
             None => self.client.complete(
                 entry, messages, max_tokens, temperature, stop, json_mode, &self.control,
             ),
-        } {
+        };
+        let completion = match client_result {
             Ok(completion) => completion,
             Err(ModelClientError {
                 error,
