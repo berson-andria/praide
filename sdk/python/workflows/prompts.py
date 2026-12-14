@@ -125,7 +125,10 @@ def edit_messages(
     previous=None,
 ):
     actions = (
-        'Use {"action":"edit","summary":str,"edits":[{"op":"replace","path":str,'
+        'Start the JSON object with "progress":str: one brief user-facing update '
+        'about what you have established or are doing, not private chain-of-thought. '
+        'Then include "action" and a "summary" of the result, including important '
+        'decisions, limitations, and checks. Use {"action":"edit","summary":str,"edits":[{"op":"replace","path":str,'
         '"search":str,"replace":str} | {"op":"write","path":str,"content":str}]} '
         'or {"action":"cannot","summary":str,"reason":str}.'
     )

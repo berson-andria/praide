@@ -163,12 +163,23 @@ app-data settings only. The run RPC allowlist includes:
 | Method | Input | Result |
 |---|---|---|
 | `models.list` | `{}` | `{id, contextLimit?, default}[]` |
-| `models.complete` | `{model?, messages, maxTokens?, temperature?, stop?, json?}` | `{text, finishReason?, usage, model, ms}` |
+| `models.complete` | `{model?, messages, maxTokens?, temperature?, stop?, json?, streamProgress?}` | `{text, finishReason?, usage, model, ms}`; when requested, sends `models.progress` notifications |
 
 Messages are limited to 100 and 1,000,000 content characters. Context usage is
 estimated as `characters / 3 + maxTokens`; an over-limit request returns
 `ContextTooLarge` with the estimate and limit. Calls are serialized within each
 run. If no model is supplied, the run's snapshotted default is selected.
+
+The Python SDK exposes streaming progress with
+`models.complete(..., on_progress=callback)`. The broker requests an
+OpenAI-compatible streamed completion, extracts the response's leading
+`progress` JSON string, and sends it to the SDK callback while the rest of the
+response is still being generated. If a provider returns a normal JSON response
+to a streaming request, it is parsed as a non-streaming completion and its
+progress value is delivered after the response arrives. The bundled workflow stores these user-facing updates in
+patch thinking, and emits a stage update before each major operation. Progress
+entries are not silently truncated, subject to the patch thinking 4 MB per-patch
+storage limit.
 
 The broker posts `{baseUrl}/chat/completions`, adds Bearer authentication only
 when the entry contains `apiKeyRef`, and enforces a 300-second timeout. A

@@ -2258,6 +2258,39 @@ fn spawn_rpc_reader(
                 }
             };
             for line in rpc::split_lines(&mut lines, &bytes[..size]) {
+                if let Ok(line) = &line {
+                    if rpc::is_stream_progress_request(line) {
+                        let line = line.clone();
+                        let context = context.clone();
+                        let stdin = stdin.clone();
+                        let control = control.clone();
+                        thread::spawn(move || {
+                            let progress_writer = |message| {
+                                if let Err(error) = write_rpc_message(&stdin, message) {
+                                    tauri_plugin_log::log::error!(
+                                        "Workflow RPC progress write failed: {error}"
+                                    );
+                                    let _ = terminate(&control, "RPC transport error");
+                                }
+                            };
+                            let response = rpc::handle_line_with_progress(
+                                &context,
+                                &line,
+                                &progress_writer,
+                            );
+                            if let Err(error) = write_rpc_message(&stdin, response) {
+                                tauri_plugin_log::log::error!(
+                                    "Workflow RPC response write failed: {error}"
+                                );
+                                let _ = terminate(&control, "RPC transport error");
+                            }
+                            if context.version_mismatch.load(Ordering::SeqCst) {
+                                let _ = terminate(&control, "SDK API version mismatch");
+                            }
+                        });
+                        continue;
+                    }
+                }
                 let response = match line {
                     Ok(line) => rpc::handle_line(&context, &line),
                     Err(response) => {
@@ -2272,24 +2305,7 @@ fn spawn_rpc_reader(
                         response
                     }
                 };
-                let encoded = match serde_json::to_vec(&response) {
-                    Ok(encoded) => encoded,
-                    Err(error) => {
-                        tauri_plugin_log::log::error!(
-                            "Could not encode workflow RPC response: {error}"
-                        );
-                        continue;
-                    }
-                };
-                let write_result = stdin
-                    .lock()
-                    .map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string()))
-                    .and_then(|mut writer| {
-                        writer.write_all(&encoded)?;
-                        writer.write_all(b"\n")?;
-                        writer.flush()
-                    });
-                if let Err(error) = write_result {
+                if let Err(error) = write_rpc_message(&stdin, response) {
                     tauri_plugin_log::log::error!("Workflow RPC stdin write failed: {error}");
                     let _ = terminate(&control, "RPC transport error");
                     break;
@@ -2301,6 +2317,22 @@ fn spawn_rpc_reader(
             }
         }
     });
+}
+
+fn write_rpc_message(
+    stdin: &Arc<Mutex<Box<dyn Write + Send>>>,
+    message: serde_json::Value,
+) -> io::Result<()> {
+    let encoded = serde_json::to_vec(&message)
+        .map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string()))?;
+    stdin
+        .lock()
+        .map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string()))
+        .and_then(|mut writer| {
+            writer.write_all(&encoded)?;
+            writer.write_all(b"\n")?;
+            writer.flush()
+        })
 }
 
 fn spawn_log_reader(

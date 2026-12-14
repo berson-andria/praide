@@ -33,7 +33,7 @@ use std::{
 const MAX_LINE_BYTES: usize = 1024 * 1024;
 const MAX_TRACE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_RUN_STEPS: usize = 200;
-const MAX_STEP_SUMMARY_CHARS: usize = 2000;
+const MAX_STEP_SUMMARY_CHARS: usize = 50_000;
 const MAX_STEP_REASON_CHARS: usize = 500;
 
 #[derive(Deserialize)]
@@ -322,9 +322,19 @@ struct ModelCompleteParams {
     stop: Option<Value>,
     #[serde(default, rename = "json")]
     json_mode: bool,
+    #[serde(default)]
+    stream_progress: bool,
 }
 
 pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
+    dispatch_with_progress(ctx, request, &|_| {})
+}
+
+fn dispatch_with_progress(
+    ctx: &RpcContext,
+    request: RpcRequest,
+    progress_sink: &dyn Fn(Value),
+) -> Value {
     let id = request.id.clone();
     let response = match request.method.as_str() {
         "hello" => dispatch_hello(ctx, &request.params),
@@ -380,8 +390,25 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
                         ));
                     }
                 }
-                ctx.models
-                    .complete(
+                let completion = if params.stream_progress {
+                    let mut publish = |text: &str| {
+                        progress_sink(json!({
+                            "jsonrpc":"2.0",
+                            "method":"models.progress",
+                            "params":{"requestId":id,"text":text}
+                        }));
+                    };
+                    ctx.models.complete_with_progress(
+                        params.model.as_deref(),
+                        &params.messages,
+                        params.max_tokens,
+                        params.temperature,
+                        params.stop,
+                        params.json_mode,
+                        Some(&mut publish),
+                    )
+                } else {
+                    ctx.models.complete(
                         params.model.as_deref(),
                         &params.messages,
                         params.max_tokens,
@@ -389,6 +416,8 @@ pub fn dispatch(ctx: &RpcContext, request: RpcRequest) -> Value {
                         params.stop,
                         params.json_mode,
                     )
+                };
+                completion
                     .and_then(serialize_model_completion)
                     .map_err(domain_error)
             }),
@@ -658,7 +687,7 @@ fn parse_step_finish(
         .is_some_and(|value| value.chars().count() > MAX_STEP_SUMMARY_CHARS)
     {
         return Err(domain_error(ServiceError::validation(
-            "summary must be at most 2000 characters",
+            "summary must be at most 50000 characters",
         )));
     }
     if reason
@@ -968,6 +997,14 @@ fn error_response(id: Value, code: i64, message: impl Into<String>, data: Option
 }
 
 pub fn handle_line(ctx: &RpcContext, line: &str) -> Value {
+    handle_line_with_progress(ctx, line, &|_| {})
+}
+
+pub fn handle_line_with_progress(
+    ctx: &RpcContext,
+    line: &str,
+    progress_sink: &dyn Fn(Value),
+) -> Value {
     let started = Instant::now();
     let parsed = parse_request(line);
     let method = parsed.as_ref().ok().map(|request| request.method.clone());
@@ -985,7 +1022,7 @@ pub fn handle_line(ctx: &RpcContext, line: &str) -> Value {
         });
     let model = model.filter(|id| ctx.models.registry.model(id).is_some());
     let response = parsed
-        .map(|request| dispatch(ctx, request))
+        .map(|request| dispatch_with_progress(ctx, request, progress_sink))
         .unwrap_or_else(|error| error);
     append_trace(
         &ctx.trace_path,
@@ -996,6 +1033,13 @@ pub fn handle_line(ctx: &RpcContext, line: &str) -> Value {
         &ctx.trace_bytes,
     );
     response
+}
+
+pub fn is_stream_progress_request(line: &str) -> bool {
+    parse_request(line).is_ok_and(|request| {
+        request.method == "models.complete"
+            && request.params.get("streamProgress").and_then(Value::as_bool) == Some(true)
+    })
 }
 
 pub fn append_trace(

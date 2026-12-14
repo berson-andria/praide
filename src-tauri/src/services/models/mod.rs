@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     fs,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -256,6 +257,20 @@ pub trait ModelClient: Send + Sync {
         json_mode: bool,
         control: &ModelCallControl,
     ) -> Result<ProviderCompletion, ModelClientError>;
+
+    fn complete_with_progress(
+        &self,
+        entry: &ModelEntry,
+        messages: &[ChatMessage],
+        max_tokens: Option<u64>,
+        temperature: Option<f64>,
+        stop: Option<Value>,
+        json_mode: bool,
+        control: &ModelCallControl,
+        _on_progress: &mut dyn FnMut(&str),
+    ) -> Result<ProviderCompletion, ModelClientError> {
+        self.complete(entry, messages, max_tokens, temperature, stop, json_mode, control)
+    }
 }
 
 #[derive(Debug)]
@@ -314,6 +329,36 @@ impl ModelClient for OpenAiCompatible {
         stop: Option<Value>,
         json_mode: bool,
         control: &ModelCallControl,
+    ) -> Result<ProviderCompletion, ModelClientError> {
+        self.complete_inner(entry, messages, max_tokens, temperature, stop, json_mode, control, None)
+    }
+
+    fn complete_with_progress(
+        &self,
+        entry: &ModelEntry,
+        messages: &[ChatMessage],
+        max_tokens: Option<u64>,
+        temperature: Option<f64>,
+        stop: Option<Value>,
+        json_mode: bool,
+        control: &ModelCallControl,
+        on_progress: &mut dyn FnMut(&str),
+    ) -> Result<ProviderCompletion, ModelClientError> {
+        self.complete_inner(entry, messages, max_tokens, temperature, stop, json_mode, control, Some(on_progress))
+    }
+}
+
+impl OpenAiCompatible {
+    fn complete_inner(
+        &self,
+        entry: &ModelEntry,
+        messages: &[ChatMessage],
+        max_tokens: Option<u64>,
+        temperature: Option<f64>,
+        stop: Option<Value>,
+        json_mode: bool,
+        control: &ModelCallControl,
+        mut on_progress: Option<&mut dyn FnMut(&str)>,
     ) -> Result<ProviderCompletion, ModelClientError> {
         let Some(base_url) = entry
             .base_url
@@ -375,6 +420,9 @@ impl ModelClient for OpenAiCompatible {
             "model":model_name,
             "messages":messages
         });
+        if on_progress.is_some() {
+            body["stream"] = json!(true);
+        }
         if let Some(max_tokens) = max_tokens {
             body["max_tokens"] = json!(max_tokens);
         }
@@ -405,6 +453,9 @@ impl ModelClient for OpenAiCompatible {
         let mut request = agent
             .post(&endpoint)
             .header("Content-Type", "application/json");
+        if on_progress.is_some() {
+            request = request.header("Accept", "text/event-stream");
+        }
         if let Some(key) = api_key.as_deref() {
             request = request.header("Authorization", format!("Bearer {key}"));
         }
@@ -412,11 +463,21 @@ impl ModelClient for OpenAiCompatible {
         let result = match response {
             Ok(response) => {
                 let status = response.status();
-                let response_body: Result<String, ureq::Error> = response
-                    .into_body()
-                    .with_config()
-                    .limit(MAX_RESPONSE_BYTES)
-                    .read_to_string();
+                let body = response.into_body();
+                let response_body = if status != 200 {
+                    body.with_config()
+                        .limit(MAX_RESPONSE_BYTES)
+                        .read_to_string()
+                        .map(|body| Err((status, body)))
+                } else if let Some(on_progress) = on_progress.as_deref_mut() {
+                    Ok(parse_streaming_completion(body.into_reader(), on_progress)
+                        .map_err(|message| (status, message.to_owned())))
+                } else {
+                    body.with_config()
+                        .limit(MAX_RESPONSE_BYTES)
+                        .read_to_string()
+                        .map(|body| parse_completion(&body).map_err(|message| (status, message.to_owned())))
+                };
                 match response_body {
                     Err(_) => Err(ModelClientError::with_safe_messages(
                         ServiceError::new(
@@ -425,7 +486,7 @@ impl ModelClient for OpenAiCompatible {
                         ),
                         safe_messages.clone(),
                     )),
-                    Ok(response_body) if status != 200 => {
+                    Ok(Err((status, response_body))) => {
                         let redacted = redact_text(&response_body, api_key.as_deref());
                         let short = truncate_chars(&redacted, MAX_ERROR_BODY_CHARS);
                         Err(ModelClientError::with_safe_messages(
@@ -436,21 +497,11 @@ impl ModelClient for OpenAiCompatible {
                             safe_messages.clone(),
                         ))
                     }
-                    Ok(response_body) => parse_completion(&response_body)
-                        .map(|mut completion| {
-                            completion.text = redact_text(&completion.text, api_key.as_deref());
-                            completion.safe_messages = safe_messages.clone();
-                            completion
-                        })
-                        .map_err(|message| {
-                            ModelClientError::with_safe_messages(
-                                ServiceError::new(
-                                    ServiceErrorCode::ModelError,
-                                    format!("Invalid response from model {}: {message}", entry.id),
-                                ),
-                                safe_messages.clone(),
-                            )
-                        }),
+                    Ok(Ok(mut completion)) => {
+                        completion.text = redact_text(&completion.text, api_key.as_deref());
+                        completion.safe_messages = safe_messages.clone();
+                        Ok(completion)
+                    }
                 }
             }
             Err(_) => Err(ModelClientError::with_safe_messages(
@@ -563,6 +614,164 @@ fn parse_completion(body: &str) -> Result<ProviderCompletion, &'static str> {
         },
         safe_messages: Vec::new(),
     })
+}
+
+fn parse_streaming_completion(
+    reader: impl Read,
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<ProviderCompletion, &'static str> {
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+    let mut data = String::new();
+    let mut raw_body = String::new();
+    let mut total_bytes = 0u64;
+    let mut text = String::new();
+    let mut progress_sent = false;
+    let mut finish_reason = None;
+    let mut usage = Usage {
+        prompt_tokens: None,
+        completion_tokens: None,
+    };
+    loop {
+        line.clear();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|_| "could not read streamed response")?;
+        if read == 0 {
+            break;
+        }
+        total_bytes = total_bytes.saturating_add(read as u64);
+        if total_bytes > MAX_RESPONSE_BYTES {
+            return Err("streamed response exceeds the response limit");
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            if data.is_empty() {
+                continue;
+            }
+            if consume_stream_event(
+                &data,
+                &mut text,
+                &mut finish_reason,
+                &mut usage,
+                &mut progress_sent,
+                on_progress,
+            )? {
+                break;
+            }
+            data.clear();
+        } else if let Some(value) = trimmed.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(value.trim_start());
+        } else if !trimmed.starts_with(':') {
+            raw_body.push_str(&line);
+        }
+    }
+    if text.is_empty() && !raw_body.trim().is_empty() {
+        let completion = parse_completion(&raw_body)?;
+        if let Some(progress) = json_string_field(&completion.text, "progress") {
+            if !progress.trim().is_empty() {
+                on_progress(&progress);
+            }
+        }
+        return Ok(completion);
+    }
+    if text.is_empty() {
+        return Err("streamed response has no text content");
+    }
+    Ok(ProviderCompletion {
+        text,
+        finish_reason,
+        usage,
+        safe_messages: Vec::new(),
+    })
+}
+
+fn consume_stream_event(
+    data: &str,
+    text: &mut String,
+    finish_reason: &mut Option<String>,
+    usage: &mut Usage,
+    progress_sent: &mut bool,
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<bool, &'static str> {
+    if data == "[DONE]" {
+        return Ok(true);
+    }
+    let event: Value = serde_json::from_str(data).map_err(|_| "stream event is not valid JSON")?;
+    let choice = event
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first());
+    if let Some(delta) = choice
+        .and_then(|choice| choice.get("delta"))
+        .and_then(|delta| delta.get("content"))
+        .and_then(Value::as_str)
+    {
+        text.push_str(delta);
+        if !*progress_sent {
+            if let Some(progress) = json_string_field(text, "progress") {
+                if !progress.trim().is_empty() {
+                    on_progress(&progress);
+                    *progress_sent = true;
+                }
+            }
+        }
+    }
+    if let Some(reason) = choice
+        .and_then(|choice| choice.get("finish_reason"))
+        .and_then(Value::as_str)
+    {
+        *finish_reason = Some(reason.to_owned());
+    }
+    if let Some(event_usage) = event.get("usage") {
+        usage.prompt_tokens = event_usage.get("prompt_tokens").and_then(Value::as_u64);
+        usage.completion_tokens = event_usage
+            .get("completion_tokens")
+            .and_then(Value::as_u64);
+    }
+    Ok(false)
+}
+
+fn json_string_field(text: &str, field: &str) -> Option<String> {
+    let marker = format!("\"{field}\"");
+    let mut search_from = 0;
+    while let Some(found) = text[search_from..].find(&marker) {
+        let key_start = search_from + found;
+        let mut cursor = key_start + marker.len();
+        let bytes = text.as_bytes();
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b':') {
+            search_from = key_start + marker.len();
+            continue;
+        }
+        cursor += 1;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'"') {
+            return None;
+        }
+        let start = cursor;
+        cursor += 1;
+        let mut escaped = false;
+        while let Some(byte) = bytes.get(cursor) {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                return serde_json::from_str(&text[start..=cursor]).ok();
+            }
+            cursor += 1;
+        }
+        return None;
+    }
+    None
 }
 
 fn redact_text(text: &str, secret: Option<&str>) -> String {
@@ -683,6 +892,19 @@ impl ModelBroker {
         stop: Option<Value>,
         json_mode: bool,
     ) -> Result<ModelCompletion, ServiceError> {
+        self.complete_with_progress(model_id, messages, max_tokens, temperature, stop, json_mode, None)
+    }
+
+    pub fn complete_with_progress(
+        &self,
+        model_id: Option<&str>,
+        messages: &[ChatMessage],
+        max_tokens: Option<u64>,
+        temperature: Option<f64>,
+        stop: Option<Value>,
+        json_mode: bool,
+        mut on_progress: Option<&mut dyn FnMut(&str)>,
+    ) -> Result<ModelCompletion, ServiceError> {
         validate_messages(messages)?;
         let model_id = match model_id {
             Some(id) => id,
@@ -728,15 +950,14 @@ impl ModelBroker {
             ));
         }
         let started = Instant::now();
-        let completion = match self.client.complete(
-            entry,
-            messages,
-            max_tokens,
-            temperature,
-            stop,
-            json_mode,
-            &self.control,
-        ) {
+        let completion = match on_progress.as_deref_mut() {
+            Some(on_progress) => self.client.complete_with_progress(
+                entry, messages, max_tokens, temperature, stop, json_mode, &self.control, on_progress,
+            ),
+            None => self.client.complete(
+                entry, messages, max_tokens, temperature, stop, json_mode, &self.control,
+            ),
+        } {
             Ok(completion) => completion,
             Err(ModelClientError {
                 error,

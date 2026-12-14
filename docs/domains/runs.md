@@ -321,7 +321,7 @@ attachment budgets; feedback itself is never clipped. Invalid model JSON and
 patch-validation errors may each be repaired up to two times. The default
 limits are `FEEDBACK_DIGEST_CHARS=500`, `HISTORY_CHARS=6000`,
 `ATTACHMENT_CHARS_EACH=4000`, `ATTACHMENT_CHARS_TOTAL=12000`, and
-`THINKING_CALL_CHARS=500`.
+Thinking entries and result summaries are not shortened by the workflow; patch thinking storage is capped at 4 MB per patch.
 
 Conversation-history helpers live in `workflows/history.py`. The digest starts
 with the stored summary and then prior patches, including input kind and
@@ -515,7 +515,7 @@ no subtasks returns zero counts and an empty pending list.
 step may be open at a time. Subtasks in `ready`, `failed`, or `needs_review`
 may start; completed subtasks cannot be restarted. Each run stores up to 200
 steps. `step.finish` must match the open step; its outcome is `needs_review`
-or `failed` (scripts cannot complete subtasks), `summary` is limited to 2000
+or `failed` (scripts cannot complete subtasks), `summary` is limited to 50000
 characters, and `reason` to 500. Both methods update the subtask through the
 task service and emit one `task:updated` event plus a `run:step` event. They
 also record `PatchStep` entries inside the run's current patch; `patch.propose`
@@ -948,7 +948,7 @@ Each `step.summary` is stored on that step. Multi-step workflows should finish
 without joining step summaries into a run-level summary; the task timeline shows
 the thinking first, then each step's own summary and result.
 
-Requests are limited to 1,000,000 UTF-8 bytes including the trailing newline. The SDK raises `PraideError("RequestTooLarge", ...)` without writing an oversized request. `PraideError.code` is a string and `rpc_code` retains the original numeric JSON-RPC code when present. Step context managers truncate summary and reason to 2000 and 500 characters; direct `run.step_finish()` values pass through unchanged.
+Requests are limited to 1,000,000 UTF-8 bytes including the trailing newline. The SDK raises `PraideError("RequestTooLarge", ...)` without writing an oversized request. `PraideError.code` is a string and `rpc_code` retains the original numeric JSON-RPC code when present. Step summaries pass through unchanged and the host validates their 50,000-character limit; step reasons are limited to 500 characters by the context manager.
 
 | Namespace | Methods |
 |---|---|

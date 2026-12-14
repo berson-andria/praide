@@ -354,4 +354,4 @@ def _resumed_steps_text(run_context, task):
 def _thinking(text):
     text = str(text).strip()
     if text:
-        patch.thinking(text[: context.THINKING_CALL_CHARS])
+        patch.thinking(text)

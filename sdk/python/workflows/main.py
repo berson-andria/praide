@@ -139,11 +139,16 @@ def _repair_records(collector, records, paths, budget_chars):
     return _fit_records(records, unique, budget_chars)
 
 
-def _complete(model, model_id, messages, limit, context_limit, what):
+def _complete(model, model_id, messages, limit, context_limit, what, on_progress=None):
+    conversation_history._thinking(f"Asking the model for {what}.")
     try:
         return context.complete_with_limit(
             lambda tokens: model.complete(
-                messages, model=model_id, max_tokens=tokens, json=False
+                messages,
+                model=model_id,
+                max_tokens=tokens,
+                json=False,
+                on_progress=on_progress,
             ),
             limit,
             context_limit,
@@ -236,6 +241,8 @@ def _action(value, has_subtasks):
     action = value.get("action")
     if not isinstance(value.get("summary"), str):
         raise UnitFailure("Model response must include a string summary")
+    if "progress" in value and not isinstance(value["progress"], str):
+        raise UnitFailure("Model progress update must be a string")
     if action == "cannot":
         if not isinstance(value.get("reason"), str) or not value["reason"]:
             raise UnitFailure("Cannot response must include a reason")
@@ -508,6 +515,13 @@ def _process_unit(
             task_changed=task_changed,
             resumed_steps=resumed_steps,
         )
+        progress_received = False
+
+        def report_progress(text):
+            nonlocal progress_received
+            progress_received = True
+            conversation_history._thinking(text)
+
         try:
             response = _complete(
                 model,
@@ -516,6 +530,7 @@ def _process_unit(
                 budget["max_tokens"],
                 budget.get("context_limit", 16_000),
                 "edit",
+                on_progress=report_progress,
             )
         except PraideError as error:
             if error.code == "ContextTooLarge" and not context_retried:
@@ -530,6 +545,8 @@ def _process_unit(
         try:
             parsed = parse.first_json_object(response.text)
             action = _action(parsed, has_subtasks)
+            if not progress_received and action.get("progress", "").strip():
+                conversation_history._thinking(action["progress"])
         except (ValueError, UnitFailure) as error:
             repair_error = f"Invalid model response: {error}"
             conversation_history._thinking("Validation repair: " + repair_error)
@@ -538,12 +555,6 @@ def _process_unit(
                 raise UnitFailure(repair_error) from error
             continue
 
-        if isinstance(action.get("plan"), str):
-            plan = conversation_history._safe_text(action["plan"])
-            file_texts = [record["text"] for record in file_records.values()]
-            file_texts.extend(record["text"] for record in attachments)
-            if plan and not any(plan in text for text in file_texts):
-                conversation_history._thinking("Plan: " + plan)
         if action["action"] == "cannot":
             raise UnitFailure(action["reason"])
         if action["action"] == "split":
@@ -552,12 +563,17 @@ def _process_unit(
                 for item in action["subtasks"]
             ]
             tasks.propose_subtasks(task["id"], items, presentation="notify")
-            return {"split": True, "summary": action["summary"]}
+            return {
+                "split": True,
+                "summary": action["summary"],
+                "progress": action.get("progress"),
+            }
         try:
+            conversation_history._thinking("Saving the proposed change.")
             patch.propose(
                 unit["title"],
                 action["edits"],
-                summary=None if has_subtasks else action["summary"][:2000],
+                summary=None if has_subtasks else action["summary"],
             )
             _log(f"Proposed patch: {action['summary'][:180]}")
             return {"split": False, "summary": action["summary"]}
@@ -600,6 +616,7 @@ def main():
             return
 
         task = tasks.get(run_context["taskId"])
+        conversation_history._thinking("Reading the task and previous work.")
         task_notes = notes.for_task(task["id"])
         history_state = conversation_history._history_for_patch(run_context)
         prior_paths = conversation_history._recent_patch_paths(
@@ -611,6 +628,7 @@ def main():
             attachment_paths,
         )
         collector = context.FileCollector()
+        conversation_history._thinking("Selecting and reading relevant files.")
         attachment_records, attachment_notes = conversation_history._read_attachments(
             collector, attachment_paths
         )
@@ -666,7 +684,7 @@ def main():
                             conversation_history._thinking("Preparing final reply")
                             run.finish("needs_review", summary=result["summary"])
                             return
-                        step.summary = result["summary"][:2000]
+                        step.summary = result["summary"]
                 else:
                     result = _process_unit(
                         models,
@@ -706,7 +724,7 @@ def main():
         if has_subtasks:
             run.finish("needs_review")
         else:
-            run.finish("needs_review", summary=(result_summary or "")[:2000])
+            run.finish("needs_review", summary=result_summary or "")
     except PraideError as error:
         run.finish("failed", reason=_failure_reason(error)[:500])
     except Exception as error:

@@ -82,6 +82,13 @@ else:
 _request_id = 0
 _hello_complete = False
 _host_closed = False
+_pending_progress_notifications = []
+
+
+def _truncate(value, limit):
+    if value is None or len(value) <= limit:
+        return value
+    return value[: limit - 1] + "…"
 
 
 class PraideError(Exception):
@@ -92,7 +99,7 @@ class PraideError(Exception):
         super().__init__(f"{code}: {message}")
 
 
-def _send(method, params):
+def _send(method, params, on_progress=None):
     global _request_id, _host_closed
     _request_id += 1
     request_id = _request_id
@@ -113,14 +120,40 @@ def _send(method, params):
         _host_closed = True
         sys.exit(1)
 
-    line = _rpc_stdin.readline()
-    if not line:
-        _host_closed = True
-        sys.exit(1)
-    try:
-        response = json.loads(line)
-    except json.JSONDecodeError as error:
-        raise PraideError("ProtocolError", "The host returned invalid JSON") from error
+    progress_error = None
+    while True:
+        pending = next(
+            (
+                index
+                for index, item in enumerate(_pending_progress_notifications)
+                if (item.get("params") or {}).get("requestId") == request_id
+            ),
+            None,
+        )
+        if pending is not None:
+            response = _pending_progress_notifications.pop(pending)
+        else:
+            line = _rpc_stdin.readline()
+            if not line:
+                _host_closed = True
+                sys.exit(1)
+            try:
+                response = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise PraideError("ProtocolError", "The host returned invalid JSON") from error
+        if response.get("method") == "models.progress":
+            notification = response.get("params") or {}
+            if notification.get("requestId") == request_id:
+                text = notification.get("text")
+                if on_progress is not None and isinstance(text, str):
+                    try:
+                        on_progress(text)
+                    except Exception as error:
+                        progress_error = error
+            else:
+                _pending_progress_notifications.append(response)
+            continue
+        break
     if response.get("id") != request_id and not (response.get("id") is None and "error" in response):
         raise PraideError("ProtocolError", "The host returned a mismatched request id")
     if "error" in response:
@@ -139,10 +172,12 @@ def _send(method, params):
         )
     if "result" not in response:
         raise PraideError("ProtocolError", "The host returned no result")
+    if progress_error is not None:
+        raise progress_error
     return response["result"]
 
 
-def call(method, params=None):
+def call(method, params=None, on_progress=None):
     global _hello_complete
     if not _is_praide_run:
         raise PraideError(
@@ -152,7 +187,7 @@ def call(method, params=None):
     if method != "hello" and not _hello_complete:
         _send("hello", {"apiVersion": API_VERSION})
         _hello_complete = True
-    result = _send(method, {} if params is None else params)
+    result = _send(method, {} if params is None else params, on_progress=on_progress)
     if method == "hello":
         _hello_complete = True
     return result
@@ -327,6 +362,7 @@ class _Models:
         temperature=None,
         stop=None,
         json=False,
+        on_progress=None,
     ):
         params = {"messages": messages}
         optional = {
@@ -340,7 +376,9 @@ class _Models:
         )
         if json:
             params["json"] = True
-        result = call("models.complete", params)
+        if on_progress is not None:
+            params["streamProgress"] = True
+        result = call("models.complete", params, on_progress=on_progress)
         usage = result.get("usage") or {}
         return ModelResponse(
             text=result["text"],
@@ -364,7 +402,7 @@ class _Step:
         if _host_closed or exception_type is SystemExit:
             return False
         if exception is None:
-            run.step_finish(self.subtask_id, "needs_review", summary=_truncate(self.summary, 2000))
+            run.step_finish(self.subtask_id, "needs_review", summary=self.summary)
         else:
             run.step_finish(
                 self.subtask_id,
@@ -372,12 +410,6 @@ class _Step:
                 reason=_truncate(str(exception), 500),
             )
         return False
-
-
-def _truncate(value, limit):
-    if value is None or len(value) <= limit:
-        return value
-    return value[: limit - 1] + "…"
 
 
 def batch_item(key, title, description=None, anchors=None, linked_note_ids=None,

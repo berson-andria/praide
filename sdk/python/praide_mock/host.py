@@ -421,7 +421,7 @@ class MockHost:
             return out[:limit]
         if m == "models.complete":
             fields(
-                ["model", "messages", "maxTokens", "temperature", "stop", "json"],
+                ["model", "messages", "maxTokens", "temperature", "stop", "json", "streamProgress"],
                 ["messages"],
             )
             if not isinstance(p["messages"], list) or any(
