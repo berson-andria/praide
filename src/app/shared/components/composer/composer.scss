@@ -1,0 +1,118 @@
+// Feedback composer. Colors, type, spacing and radii come from the design tokens only.
+
+:host {
+  display: block;
+  // Same name the brief composer uses, so the View Transition still glides it
+  // between phases. Only one of the two exists at a time.
+  view-transition-name: task-composer;
+
+  --composer-ctrl: 28px;
+}
+
+.composer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'attach field send';
+  align-items: center;
+  column-gap: var(--space-4);
+  padding: var(--space-8);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-panel);
+
+  &:focus-within {
+    border-color: var(--color-border-strong);
+    background: var(--color-surface-raised);
+  }
+
+  // Text wrapped: field on top at full width, buttons on the row below.
+  &--multiline {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'field field'
+      'attach send';
+    row-gap: var(--space-4);
+    padding-top: var(--space-14);
+  }
+
+  &__attach {
+    grid-area: attach;
+  }
+  &__send {
+    grid-area: send;
+    justify-self: end;
+  }
+
+  &__text {
+    grid-area: field;
+    display: block;
+    width: 100%;
+    min-height: 0;
+    padding: 0 var(--space-8);
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--color-text-prose);
+    font: var(--font-weight-regular) var(--font-size-prose) / var(--line-height-prose)
+      var(--font-sans);
+    resize: none;
+    overflow: hidden;
+
+    &::placeholder {
+      color: var(--color-text-muted);
+    }
+    &:disabled {
+      cursor: default;
+    }
+  }
+
+  // Disabled: the whole composer reads as unavailable, the placeholder says why.
+  &--disabled {
+    .composer__send,
+    .composer__attach {
+      opacity: 0.4;
+    }
+  }
+}
+
+.icon-btn,
+.send {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--composer-ctrl);
+  height: var(--composer-ctrl);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  font-size: 16px;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
+
+.icon-btn {
+  background: none;
+  color: var(--color-text-muted);
+
+  &:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-text-primary);
+  }
+}
+
+// Send keeps its filled look while the field is empty; it only dims when the composer is disabled.
+.send {
+  background: var(--color-action);
+  color: var(--color-text-on-action);
+
+  &:hover:not(:disabled) {
+    background: var(--color-action-hover);
+  }
+}

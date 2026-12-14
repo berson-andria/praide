@@ -223,36 +223,7 @@
           }
 
           <header class="run__head">
-            <span
-              [class]="'shape shape--' + item.status"
-              [attr.title]="statusLabel(item.status)"
-              role="img"
-              [attr.aria-label]="statusLabel(item.status)"
-            ></span>
-            <textarea
-              class="title title--run"
-              rows="1"
-              autoExpand
-              [autoExpandMaxHeight]="null"
-              [autoExpandSubmitOnEnter]="false"
-              aria-label="Title"
-              [readOnly]="locked()"
-              [value]="item.title"
-              (change)="updateTitle($any($event.target).value)"
-            ></textarea>
-
             <div class="run__actions">
-              @if (item.status === 'running' || item.status === 'needs_review') {
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label="Mark completed"
-                  title="Mark completed"
-                  (click)="completeTask()"
-                >
-                  <ng-icon name="lucideCheck" />
-                </button>
-              }
               <button
                 type="button"
                 class="icon-btn"
@@ -348,6 +319,20 @@
           [attr.aria-hidden]="asideCollapsed()"
           [attr.inert]="asideCollapsed() ? '' : null"
         >
+          <section class="detail detail--title">
+            <textarea
+              class="title title--run"
+              rows="1"
+              autoExpand
+              [autoExpandMaxHeight]="null"
+              [autoExpandSubmitOnEnter]="false"
+              aria-label="Title"
+              [readOnly]="locked()"
+              [value]="item.title"
+              (change)="updateTitle($any($event.target).value)"
+            ></textarea>
+          </section>
+
           <section class="detail">
             <h2 class="detail__head">Description</h2>
             <textarea

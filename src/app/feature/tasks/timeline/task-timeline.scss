@@ -1,0 +1,438 @@
+// Task timeline. Colors, type, spacing, radii come from the design tokens only.
+// No divider between turns: the space between them does the separating.
+
+:host {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  // The run view sets --task-feed-col; the fallback keeps this usable on its own.
+  max-width: var(--task-feed-col, 664px);
+  margin-inline: auto;
+
+  --timeline-ctrl: 28px;
+  --timeline-ctrl-sm: 26px;
+  --timeline-row: 36px;
+  --timeline-row-single: 38px;
+}
+
+.muted {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code-sm);
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-32);
+}
+
+// A turn is what the person said (if anything) and the response to it.
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  min-width: 0;
+}
+
+/* ==========================================================================
+   Person's feedback
+   ========================================================================== */
+.bubble {
+  width: 88%;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: var(--space-12) var(--space-14);
+  border: 1px solid color-mix(in srgb, var(--color-status-running) 28%, var(--color-surface-base));
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--color-status-running) 10%, var(--color-surface-base));
+
+  &__toggle {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
+    column-gap: var(--space-6);
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-text-primary);
+    font: var(--font-weight-medium) var(--font-size-prose) / var(--line-height-prose) var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 4px;
+      border-radius: var(--radius-chip);
+    }
+  }
+  &__chevron {
+    margin-top: var(--space-4);
+    color: var(--color-status-running);
+    font-size: 14px;
+    transition: transform 120ms ease;
+  }
+  &__toggle[aria-expanded='true'] &__chevron {
+    transform: rotate(90deg);
+  }
+  &__text {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+
+    &--clamped {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      overflow: hidden;
+    }
+  }
+  &__files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-6);
+    margin: var(--space-8) 0 0 calc(14px + var(--space-6));
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: 100%;
+  height: var(--timeline-ctrl-sm);
+  padding: 0 var(--space-8);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-base);
+  color: var(--color-text-primary);
+
+  &__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* ==========================================================================
+   Response
+   ========================================================================== */
+.response {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-6);
+  min-width: 0;
+
+  &__title {
+    margin: 0;
+    color: var(--color-text-primary);
+    font-size: var(--font-size-prose);
+    font-weight: var(--font-weight-semibold);
+    line-height: var(--line-height-ui);
+  }
+  &__attempt {
+    margin-left: var(--space-8);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+    font-weight: var(--font-weight-regular);
+  }
+  &__summary {
+    margin: 0;
+    color: var(--color-text-prose);
+    font-size: var(--font-size-prose);
+    line-height: var(--line-height-prose);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+// Steps: numbered, quiet, muted.
+.steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+
+  &__item {
+    display: flex;
+    gap: var(--space-4);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-ui);
+    line-height: var(--line-height-ui);
+    counter-increment: step;
+
+    &::before {
+      content: counter(step) '.';
+      flex: none;
+    }
+    &--failed {
+      color: var(--color-error-fg);
+    }
+  }
+  &__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+  &__title {
+    overflow-wrap: anywhere;
+  }
+  &__state {
+    margin-left: var(--space-6);
+    font-size: var(--font-size-small);
+  }
+}
+
+.thinking {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-left: var(--space-12);
+  border-left: 1px solid var(--color-border-subtle);
+
+  &__entry {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+    line-height: var(--line-height-prose);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  &__step {
+    margin-right: var(--space-6);
+    color: var(--color-text-secondary);
+    font-weight: var(--font-weight-semibold);
+  }
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.shape {
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--color-status-todo);
+  border-radius: var(--radius-round);
+
+  &--running {
+    border-color: var(--color-status-running);
+    background: linear-gradient(90deg, transparent 50%, var(--color-status-running) 50%);
+    animation: shape-spin 1.2s linear infinite;
+  }
+}
+@keyframes shape-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==========================================================================
+   Changed files: a single row, or an accordion for several
+   ========================================================================== */
+.files {
+  margin-top: var(--space-4);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-panel);
+
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12);
+    min-height: var(--timeline-row-single);
+    padding-right: var(--space-8);
+  }
+  &__toggle {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--space-8);
+    align-self: stretch;
+    min-width: 0;
+    padding: 0 var(--space-12);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--color-text-secondary);
+    font: var(--font-weight-regular) var(--font-size-ui) / var(--line-height-ui) var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+
+    ng-icon {
+      color: var(--color-text-muted);
+      font-size: 14px;
+    }
+  }
+  &__list {
+    max-height: calc(var(--timeline-row) * 6);
+    margin: 0;
+    padding: 0;
+    overflow: auto;
+    border-top: 1px solid var(--color-divider);
+    border-radius: 0 0 var(--radius-control) var(--radius-control);
+    list-style: none;
+  }
+  &__list .file-row + .file-row {
+    border-top: 1px solid var(--color-divider);
+  }
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-9);
+  min-height: var(--timeline-row);
+  padding: 0 var(--space-8) 0 var(--space-12);
+
+  .files--single & {
+    min-height: var(--timeline-row-single);
+  }
+
+  &__name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-primary);
+  }
+  // Takes the free space, so everything after it sits against the right edge.
+  &__dir {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-muted);
+  }
+}
+
+.tag {
+  flex: none;
+  padding: 1px var(--space-6);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-chip);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-label);
+  line-height: 1.4;
+}
+
+/* ==========================================================================
+   Buttons
+   ========================================================================== */
+.actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--timeline-ctrl-sm);
+  padding: 0 var(--space-10);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+  font: var(--font-weight-medium) var(--font-size-ui) / 1 var(--font-sans);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  &--primary {
+    border-color: transparent;
+    background: var(--color-action);
+    color: var(--color-text-on-action);
+
+    &:hover:not(:disabled) {
+      background: var(--color-action-hover);
+    }
+  }
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--timeline-ctrl);
+  height: var(--timeline-ctrl);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-text-muted);
+  font-size: 16px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-text-primary);
+  }
+}
+
+.btn,
+.icon-btn,
+.files__toggle {
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
+
+/* ==========================================================================
+   Errors and conflicts
+   ========================================================================== */
+.error {
+  margin: 0;
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-control);
+  background: var(--color-error-bg);
+  color: var(--color-error-fg);
+  font-size: var(--font-size-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.conflict {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shape--running {
+    animation: none;
+  }
+  .bubble__chevron {
+    transition: none;
+  }
+}

@@ -1,338 +1,787 @@
+// Task view. Colors, type, spacing, radii and shadows come from the design tokens only.
+// Component-local constants are kept to layout measures (column widths, motion timing).
+
 :host {
-  position: relative;
-  display: flex;
-  flex: 1;
+  // The host fills whatever the editor area gives it (left and bottom panels are resizable).
+  // Width must be explicit: a flex parent would otherwise shrink-wrap it around the content
+  // and the container query below would measure 0.
+  flex: 1 1 auto;
+  align-self: stretch;
+  width: 100%;
   min-width: 0;
+  container: task / inline-size;
+
+  --task-col: 720px;
+  --task-feed-col: 664px;
+  --task-ctrl: 28px;
+  --task-ctrl-lg: 30px;
+  --task-label-col: 84px;
+  --task-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  // The host is often a flex item of the editor area: without an explicit width it
+  // shrinks to its content and the brief column ends up small and left-aligned.
+  display: block;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-surface-base);
+  color: var(--color-text-primary);
+  font: var(--font-weight-regular) var(--font-size-ui) / var(--line-height-ui) var(--font-sans);
+}
+
+.task {
+  display: flex;
+  width: 100%;
+  height: 100%;
   min-height: 0;
 }
-.layout-handle {
-  position: absolute;
-  top: 0;
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  height: fit-content;
-  width: 100%;
-  padding: var(--space-2) var(--space-10);
-  z-index: 10;
-}
-.task-detail {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.task-details {
-  width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-}
-.task-detail__main {
-  position: relative;
-  flex: 0 0 50%;
-  min-width: 0;
-  padding: var(--space-24) 36px;
-}
-.task-detail__main--resized {
-  flex-basis: auto;
-}
-.task-detail__main--aside-collapsed {
-  flex: 1 1 100%;
-}
-.task-detail__main--collapsed {
-  flex: 0 0 0;
-  min-width: 0;
-  padding: 0;
-  overflow: hidden;
-}
-.task-detail__aside {
-  flex: 1 1 50%;
-  min-width: 0;
-  padding: var(--space-24) 20px;
-  border-left: 1px solid var(--color-divider);
-}
-.task-detail__aside--collapsed {
-  flex: 0 0 0;
-  min-width: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
+
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
 }
 
 .muted {
   color: var(--color-text-muted);
-  font-size: var(--font-size-small);
 }
-[readonly] {
-  cursor: default;
-}
-.task-readonly-banner {
-  width: 100%;
-  margin: var(--space-8) 0;
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--color-attention);
-  border-radius: var(--radius-control);
-  background: var(--color-surface-raised-hover);
-  color: var(--color-warning-fg);
-  font-size: var(--font-size-small);
-}
-.task-title-input {
-  display: block;
-  width: 100%;
-  min-height: 0;
-  margin: var(--space-8) 0 var(--space-16);
-  padding: 0;
-  overflow: hidden;
-  resize: none;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--font-size-page-title);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.status-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  flex-wrap: wrap;
-}
-.status-pill {
-  padding: var(--space-4) var(--space-12);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-.status-pill--ready {
-  color: var(--color-text-primary);
-  background: var(--color-surface-hover);
-  border-color: var(--color-status-todo);
-}
-.status-pill--running {
-  color: var(--color-status-running);
-  border-style: dashed;
-}
-.status-pill--blocked {
-  color: var(--color-status-blocked);
-  border-style: dashed;
-}
-.status-pill--completed {
-  color: var(--color-status-done);
-}
-.status-pill--future {
-  opacity: 0.55;
-}
-.status-line__action {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-  margin-left: auto;
-}
-.run-button {
-  padding: var(--space-4);
-}
-.detail-section {
-  margin-top: var(--space-24);
-}
-.section-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-10);
-  margin-bottom: var(--space-8);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-label);
-  letter-spacing: var(--letter-spacing-label);
-  text-transform: uppercase;
-}
-.normal-case {
-  text-transform: none;
-  letter-spacing: 0;
-}
-.description {
-  width: 100%;
-  margin: 0;
-  color: var(--color-text-prose);
-  font-size: var(--font-size-prose);
-  line-height: var(--line-height-prose);
-  white-space: pre-wrap;
-}
-.description-input {
-  display: block;
-  width: 100%;
-  min-height: 100px;
-  padding: var(--space-8);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  background: var(--color-surface-panel);
-  color: var(--color-text-prose);
-  font: inherit;
-  font-size: var(--font-size-prose);
-  line-height: var(--line-height-prose);
-}
-.description-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-8);
-  width: 100%;
-  margin-top: var(--space-8);
-}
-.text-button {
-  cursor: pointer;
-}
-.text-button:hover {
-  color: var(--color-text-primary);
-}
-.criteria {
-  display: flex;
-  align-items: center;
-  gap: var(--space-10);
-  margin: var(--space-8) 0;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-ui);
-}
-.criteria code {
-  color: var(--color-text-prose);
-
+.mono {
+  font-family: var(--font-mono);
   font-size: var(--font-size-code-sm);
 }
-.criteria-mark {
-  width: 10px;
-  height: 10px;
+p {
+  margin: 0;
+}
+
+/* ==========================================================================
+   Moving parts. Same names in both phases, so the View Transition glides the
+   title and the composer between their brief and run positions.
+   ========================================================================== */
+.title {
+  view-transition-name: task-title;
+}
+.composer {
+  view-transition-name: task-composer;
+}
+
+/* ==========================================================================
+   Status shapes. Color is always paired with a shape.
+   ========================================================================== */
+.shape {
   flex: none;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
   border: 1.5px solid var(--color-status-todo);
   border-radius: var(--radius-round);
-}
-.criteria-mark--done {
-  border-color: var(--color-status-done);
-  background: var(--color-status-done);
-}
 
-.file {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: var(--space-10);
-  .path {
-    color: var(--color-text-muted);
+  &--running {
+    border-color: var(--color-status-running);
+    background: linear-gradient(90deg, transparent 50%, var(--color-status-running) 50%);
+    animation: shape-spin 1.2s linear infinite;
+  }
+  &--needs_review {
+    width: 10px;
+    height: 10px;
+    margin: var(--space-2);
+    border: 0;
+    border-radius: var(--radius-badge);
+    background: var(--color-status-review);
+    transform: rotate(45deg) scale(0.9);
+  }
+  &--completed {
+    border: 0;
+    background: radial-gradient(circle, var(--color-status-done) 0 4px, transparent 4.5px);
+  }
+  &--blocked {
+    border: 1.5px dashed var(--color-status-blocked);
+    border-radius: var(--radius-badge);
+  }
+  &--failed {
+    border-color: var(--color-error-fg);
+    border-radius: var(--radius-badge);
+  }
+}
+@keyframes shape-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
-.linked-note {
-  display: flex;
-  flex-direction: row;
-  gap: var(--space-6);
-}
-.linked-note-content {
-  max-width: 620px;
-  padding: var(--space-2) var(--space-8);
-  border: 1px solid var(--color-border);
+/* ==========================================================================
+   Controls
+   ========================================================================== */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--task-ctrl);
+  height: var(--task-ctrl);
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-control);
-  color: var(--color-text-prose);
-  font-size: var(--font-size-ui);
-  white-space: pre-wrap;
-}
-.linked-note-icon ng-icon {
-  font-size: var(--font-size-section-title);
+  background: none;
   color: var(--color-text-muted);
+  font-size: 16px;
+  cursor: pointer;
+
+  &--sm {
+    font-size: 14px;
+  }
+  &--outlined {
+    border: 1px solid var(--color-border);
+  }
+  &:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-text-primary);
+  }
+  &[aria-expanded='true'],
+  &[aria-pressed='true'] {
+    background: var(--color-surface-hover);
+    color: var(--color-text-primary);
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
 }
-.anchor-items {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-6);
-  margin-top: var(--space-8);
-}
-.dependency-current {
-  display: flex;
+
+.btn {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-6);
-}
-.dependency-picker {
-  width: 100%;
-  margin-top: var(--space-8);
-  padding: var(--space-8);
+  height: var(--task-ctrl-lg);
+  padding: 0 var(--space-12);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
-  background: var(--color-surface-panel);
-}
-.dependency-search-label {
-  display: block;
-  margin-bottom: var(--space-4);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-.dependency-search {
-  width: 100%;
-  margin-bottom: var(--space-6);
-  padding: var(--space-6) var(--space-8);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  background: var(--color-surface-base);
+  background: var(--color-surface-raised);
   color: var(--color-text-primary);
-  font: inherit;
+  font: var(--font-weight-medium) var(--font-size-ui) / 1 var(--font-sans);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  &--primary {
+    padding-left: var(--space-10);
+    border-color: transparent;
+    background: var(--color-action);
+    color: var(--color-text-on-action);
+
+    &:hover:not(:disabled) {
+      background: var(--color-action-hover);
+    }
+  }
+  &--icon {
+    width: var(--task-ctrl);
+    height: var(--task-ctrl);
+    padding: 0;
+    justify-content: center;
+    font-size: 16px;
+  }
 }
-.dependency-picker__list {
-  display: flex;
-  flex-direction: column;
-  max-height: 220px;
-  overflow-y: auto;
-}
-.dependency-option {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: var(--space-6) var(--space-8);
+
+.link {
+  padding: 0;
   border: 0;
-  background: transparent;
-  color: var(--color-text-primary);
-  text-align: left;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  text-decoration: underline;
   cursor: pointer;
 }
-.dependency-option:hover {
-  background: var(--color-surface-hover);
+
+.icon-btn,
+.btn,
+.link,
+.chip,
+.chip__x,
+.picker__option {
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
 }
-.dependency-empty {
-  padding: var(--space-6) var(--space-8);
-}
-.subtask-form {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
+
+/* ==========================================================================
+   Title
+   ========================================================================== */
+.title {
+  display: block;
   width: 100%;
-  margin-bottom: var(--space-8);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: none;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-weight: var(--font-weight-semibold);
+  resize: none;
+  overflow: hidden;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 4px;
+  }
+  &--brief {
+    margin: var(--space-12) 0 var(--space-24);
+    font-size: var(--font-size-page-title);
+    line-height: 1.25;
+  }
+  &--run {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--font-size-section-title);
+    line-height: 1.3;
+  }
 }
-.subtask-input {
-  flex: 1;
-  min-width: 0;
-  padding: var(--space-6) var(--space-8);
+
+/* ==========================================================================
+   Chips and rows
+   ========================================================================== */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: 100%;
+  height: var(--task-ctrl);
+  padding: 0 var(--space-4) 0 var(--space-8);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
   background: var(--color-surface-panel);
   color: var(--color-text-primary);
   font: inherit;
-}
-.task-empty {
-  display: grid;
-  flex: 1;
-  place-items: center;
-}
-@media (max-width: 760px) {
-  .task-detail__main {
-    padding: var(--space-16);
+
+  &__icon {
+    flex: none;
+    color: var(--color-text-muted);
   }
-  .task-detail__aside {
-    padding: var(--space-16);
+  &__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .status-line__action {
+  &__x {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-chip);
+    background: none;
+    color: var(--color-text-muted);
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: var(--color-surface-hover);
+      color: var(--color-text-primary);
+    }
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+  }
+  &--suggest {
+    padding-right: var(--space-10);
+    border-style: dashed;
+    border-color: var(--color-border-strong);
+    background: none;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-surface-hover);
+    }
+  }
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-9);
+  min-height: 32px;
+  padding: 0 var(--space-4) 0 var(--space-8);
+  border-bottom: 1px solid var(--color-divider);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+  &__text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &__meta {
+    flex: none;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
+}
+
+/* ==========================================================================
+   Composer (shared by the brief and the feedback input)
+   ========================================================================== */
+.composer {
+  position: relative;
+  padding: var(--space-14) var(--space-12) var(--space-10) var(--space-16);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-raised);
+
+  &:focus-within {
+    border-color: var(--color-text-muted);
+  }
+
+  &__text {
+    display: block;
     width: 100%;
-    margin-left: 0;
+    min-height: 104px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--color-text-prose);
+    font: var(--font-weight-regular) var(--font-size-prose) / var(--line-height-prose)
+      var(--font-sans);
+    resize: none;
+
+    &::placeholder {
+      color: var(--color-text-muted);
+    }
+  }
+
+  &__bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-8) var(--space-12);
+    margin-top: var(--space-8);
+  }
+  &__tools {
+    position: relative;
+    display: flex;
+    gap: var(--space-2);
+  }
+  &__go {
+    display: flex;
+    align-items: center;
+    gap: var(--space-12);
+  }
+
+  .hint {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
+  .lock {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-6);
+    padding: var(--space-4) var(--space-8);
+    border-radius: var(--radius-chip);
+    background: var(--color-warning-bg);
+    color: var(--color-attention);
+    font-size: var(--font-size-small);
+  }
+
+  /* Anchors, dependency and subtasks that belong to the brief */
+  .context {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-10);
+    margin-top: var(--space-12);
+    padding-top: var(--space-12);
+    border-top: 1px solid var(--color-border);
+  }
+
+}
+
+.ctx-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+
+  &__label {
+    flex: none;
+    width: var(--task-label-col);
+    padding-top: var(--space-6);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-label);
+    font-weight: var(--font-weight-medium);
+    letter-spacing: var(--letter-spacing-label);
+    text-transform: uppercase;
+  }
+  &__body {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: var(--space-8);
+    min-width: 0;
+
+    &--list {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      gap: 0;
+    }
   }
 }
-.run-list {
+
+.subtask-form {
+  display: flex;
+  gap: var(--space-8);
+  margin-top: var(--space-6);
+
+  &__input {
+    flex: 1;
+    min-width: 0;
+    height: var(--task-ctrl-lg);
+    padding: 0 var(--space-10);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-panel);
+    color: var(--color-text-primary);
+    font: inherit;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* Dependency picker popover */
+.picker {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  left: 0;
+  z-index: 10;
+  width: 320px;
+  max-width: calc(100vw - var(--space-32));
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-overlay);
+
+  &__search {
+    width: 100%;
+    height: var(--task-ctrl-lg);
+    margin-bottom: var(--space-4);
+    padding: 0 var(--space-10);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-panel);
+    color: var(--color-text-primary);
+    font: inherit;
+  }
+  &__list {
+    max-height: 240px;
+    overflow: auto;
+  }
+  &__option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-9);
+    width: 100%;
+    height: 34px;
+    padding: 0 var(--space-10);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--color-text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-surface-raised-hover);
+    }
+  }
+  &__title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &__empty {
+    display: block;
+    padding: var(--space-8) var(--space-10);
+  }
+}
+
+/* ==========================================================================
+   Phase 1: brief. A centered column, composer at the heart of the screen.
+   ========================================================================== */
+.brief {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--space-24);
+
+  // Vertical placement follows the height of the area (resizable bottom panel):
+  // one part of free space above the column, two below. Never less than --space-24.
+  &::before,
+  &::after {
+    content: '';
+    flex: 1 1 0;
+    min-height: var(--space-24);
+  }
+  &::after {
+    flex-grow: 2;
+  }
+
+  &__col {
+    flex: none;
+    width: min(var(--task-col), 100%);
+    margin-inline: auto;
+  }
+
+  .state {
+    display: flex;
+    align-items: center;
+    gap: var(--space-9);
+    color: var(--color-text-muted);
+  }
+
+  .suggest {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8);
+    margin-top: var(--space-14);
+  }
+}
+
+/* ==========================================================================
+   Phase 2: run. Stream in the middle, brief in the aside, composer at the bottom.
+   ========================================================================== */
+.run {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+
+  &__main {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+
+    // Once the user drags the handle the aside takes the remaining width.
+    &--resized {
+      flex: none;
+    }
+  }
+
+  // No header band: the panel toggle floats over the top-right corner of the tab.
+  &__actions {
+    position: absolute;
+    top: var(--space-10);
+    right: var(--space-12);
+    z-index: 2;
+    display: flex;
+  }
+
+  &__stream {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--space-24);
+  }
+
+  &__foot {
+    flex: none;
+    padding: 0 var(--space-24) var(--space-16);
+
+    task-feedback-composer {
+      max-width: var(--task-feed-col);
+      margin: 0 auto;
+    }
+  }
+
+  .placeholder {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    max-width: var(--task-feed-col);
+    margin: 0 auto;
+    padding: var(--space-24);
+    border: 1px dashed var(--color-border-strong);
+    border-radius: var(--radius-panel);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-ui);
+
+    strong {
+      color: var(--color-text-secondary);
+      font-weight: var(--font-weight-medium);
+    }
+  }
+}
+
+.details {
+  flex: none;
+  width: var(--inspector-width);
+  overflow: auto;
+  border-left: 1px solid var(--color-divider);
+  background: var(--color-surface-panel);
+
+  &--collapsed {
+    display: none;
+  }
+}
+// After the user drags the resize handle the aside takes whatever is left.
+.run__main--resized + .details {
+  flex: 1;
+  width: auto;
+  min-width: 240px;
+}
+
+.detail--title {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-12);
+}
+
+.detail {
+  position: relative;
+  padding: var(--space-16) var(--space-24) var(--space-16) var(--space-16);
+  border-bottom: 1px solid var(--color-divider);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+  &__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 calc(var(--space-4) * -1) var(--space-4) 0;
+  }
+  &__head {
+    margin: 0 0 var(--space-6);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-label);
+    font-weight: var(--font-weight-medium);
+    letter-spacing: var(--letter-spacing-label);
+    text-transform: uppercase;
+  }
+  &__bar &__head {
+    margin: 0;
+  }
+  &__text {
+    display: block;
+    width: 100%;
+    min-height: 24px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--color-text-prose);
+    font: var(--font-weight-regular) var(--font-size-prose) / var(--line-height-prose)
+      var(--font-sans);
+    resize: none;
+
+    &::placeholder {
+      color: var(--color-text-muted);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 4px;
+      border-radius: var(--radius-chip);
+    }
+  }
+  .picker {
+    top: calc(100% - var(--space-8));
+    left: var(--space-16);
+  }
+}
+
+/* ==========================================================================
+   Responsive. Container queries, so the rules follow the editor area when the
+   left panel is dragged, not the window.
+   ========================================================================== */
+@container task (max-width: 720px) {
+  // Not enough room for two columns: the details float over the stream instead.
+  .run .details {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    z-index: 5;
+    flex: none;
+    width: min(var(--inspector-width), 100%);
+    min-width: 0;
+    box-shadow: var(--shadow-overlay);
+  }
+  .run__main--resized {
+    flex: 1;
+    width: auto !important; // beats the inline width set by the resize handle
+  }
+  app-resize-handle {
+    display: none;
+  }
+}
+
+@container task (max-width: 520px) {
+  .brief {
+    padding-inline: var(--space-16);
+  }
+  .title--brief {
+    margin-bottom: var(--space-16);
+    font-size: var(--font-size-section-title);
+  }
+  .composer {
+    padding: var(--space-12) var(--space-8) var(--space-8) var(--space-12);
+
+    .hint {
+      display: none;
+    }
+  }
+  .ctx-row {
+    flex-direction: column;
+    gap: var(--space-2);
+
+    &__label {
+      width: auto;
+      padding-top: 0;
+    }
+  }
+  .run__stream {
+    padding: var(--space-16) var(--space-12);
+  }
+  .run__foot {
+    padding: 0 var(--space-12) var(--space-12);
+  }
+}
+
+/* ==========================================================================
+   Motion. The View Transition does the heavy lifting (see TaskView.morph).
+   Everything below is the quiet part: no motion when the user asks for none.
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  .shape--running {
+    animation: none;
+  }
 }

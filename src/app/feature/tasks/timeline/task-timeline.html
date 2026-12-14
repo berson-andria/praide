@@ -1,0 +1,248 @@
+<div class="timeline">
+  @if (items().length === 0) {
+    @if (loadFailed()) {
+      <p class="error">Couldn't load the responses.</p>
+      <button type="button" class="btn" (click)="retryResponses()">Retry</button>
+    } @else if (taskId() && !patchService.taskLoaded(taskId()!)) {
+      <p class="muted">Loading responses…</p>
+    } @else {
+      <p class="muted">No responses yet.</p>
+    }
+  } @else {
+    @for (item of items(); track item.patch.id) {
+      <section class="turn">
+        @if (views()[item.patch.id]; as view) {
+          @if (view.input?.kind === 'feedback') {
+            <div class="bubble">
+              <button
+                type="button"
+                class="bubble__toggle"
+                [attr.aria-expanded]="openBubbles().has(item.patch.id)"
+                (click)="toggleBubble(item.patch.id)"
+              >
+                <ng-icon name="lucideChevronRight" class="bubble__chevron" />
+                <span
+                  class="bubble__text"
+                  [class.bubble__text--clamped]="!openBubbles().has(item.patch.id)"
+                  >{{ view.input.text }}</span
+                >
+              </button>
+              @if (view.input.attachments.length) {
+                <ul class="bubble__files">
+                  @for (attachment of view.input.attachments; track attachment.path) {
+                    <li class="chip">
+                      <file-icon [name]="fileParts(attachment.path).name" type="file" />
+                      <span class="chip__text mono">{{ attachment.path }}</span>
+                    </li>
+                  }
+                </ul>
+              }
+            </div>
+          }
+        }
+
+        <article class="response">
+          @if (views()[item.patch.id]; as view) {
+            @if (view.input?.kind === 'task' && item.n > 1) {
+              <p class="muted">Rerun with the updated task</p>
+            }
+            @if (thinking()[item.patch.id]?.length) {
+              <section class="thinking" aria-label="Patch thinking">
+                @for (entry of thinking()[item.patch.id]; track $index) {
+                  <p class="thinking__entry">{{ entry.text }}</p>
+                }
+              </section>
+            } @else if (thinkingFailed().has(item.patch.id)) {
+              <button type="button" class="btn" (click)="retryThinking(item.patch)">
+                Couldn't load thinking. Retry
+              </button>
+            }
+            @if (view.steps.length) {
+              <ol class="steps">
+                @for (step of view.steps; track $index) {
+                  <li
+                    class="steps__item"
+                    [class.steps__item--failed]="step.result?.outcome === 'failed'"
+                  >
+                    <div class="steps__body">
+                      <span class="steps__title">
+                        {{ stepTitle(step.subtaskId) }}
+                        @if (!step.finishedAt) {
+                          <span class="steps__state">Working</span>
+                        } @else if (step.result?.outcome === 'failed') {
+                          <span class="steps__state">Failed</span>
+                        }
+                      </span>
+                      @if (step.result?.summary; as summary) {
+                        <p class="response__summary">{{ summary }}</p>
+                      }
+                      @if (step.result?.reason) {
+                        <p class="error">{{ step.result.reason }}</p>
+                      }
+                    </div>
+                  </li>
+                }
+              </ol>
+            }
+
+            @if (
+              view.steps.length === 0 && (view.result?.summary ?? item.patch.summary);
+              as summary
+            ) {
+              <p class="response__summary">{{ summary }}</p>
+            }
+            @if (view.result?.reason) {
+              <p class="error">{{ view.result.reason }}</p>
+            }
+
+            @if (statusNote(item.patch); as note) {
+              <p class="note">
+                <span class="shape" [class.shape--running]="item.patch.status === 'running'"></span
+                >{{ note }}
+              </p>
+            }
+
+            @if (view.files.length === 0 && item.patch.status !== 'running') {
+              <p class="muted">No file changes</p>
+            } @else if (view.files.length === 1) {
+              <div class="files files--single">
+                <div class="file-row">
+                  <ng-container
+                    [ngTemplateOutlet]="fileRow"
+                    [ngTemplateOutletContext]="{
+                      $implicit: item,
+                      file: view.files[0],
+                      decide: true,
+                    }"
+                  />
+                </div>
+              </div>
+            } @else if (view.files.length > 1) {
+              <div class="files">
+                <div class="files__head">
+                  <button
+                    type="button"
+                    class="files__toggle"
+                    [attr.aria-expanded]="expanded().has(item.patch.id)"
+                    (click)="toggleFiles(item.patch.id)"
+                  >
+                    <ng-icon
+                      [name]="
+                        expanded().has(item.patch.id) ? 'lucideChevronDown' : 'lucideChevronRight'
+                      "
+                    />
+                    <span>{{ view.files.length }} changed files</span>
+                  </button>
+                  @if (showActions(item.patch)) {
+                    <ng-container
+                      [ngTemplateOutlet]="decideButtons"
+                      [ngTemplateOutletContext]="{ $implicit: item }"
+                    />
+                  }
+                </div>
+                @if (expanded().has(item.patch.id)) {
+                  <ul class="files__list scrolling-el">
+                    @for (file of view.files; track file.path) {
+                      <li class="file-row">
+                        <ng-container
+                          [ngTemplateOutlet]="fileRow"
+                          [ngTemplateOutletContext]="{ $implicit: item, file: file, decide: false }"
+                        />
+                      </li>
+                    }
+                  </ul>
+                }
+              </div>
+            }
+          } @else if (item.patch.status === 'running') {
+            <p class="note"><span class="shape shape--running"></span>Working…</p>
+          } @else if (viewFailed().has(item.patch.id)) {
+            <p class="error">Couldn't load the changed files.</p>
+            <button type="button" class="btn" (click)="retryView(item.patch)">Retry</button>
+          } @else {
+            <p class="muted">Loading changed files…</p>
+          }
+
+          <!-- Keep / Discard live inside the file box. With no box to hold them they stand alone. -->
+          @if (showActions(item.patch) && !views()[item.patch.id]?.files?.length) {
+            <ng-container
+              [ngTemplateOutlet]="decideButtons"
+              [ngTemplateOutletContext]="{ $implicit: item }"
+            />
+          }
+
+          @if (canDecide(item.patch) && discardConflicts()[item.patch.id]; as conflict) {
+            <div class="conflict">
+              <p class="error">{{ conflict }}</p>
+              <div class="actions">
+                <button
+                  type="button"
+                  class="btn"
+                  [disabled]="patchBusy().has(item.patch.id)"
+                  (click)="discardPatch(item.patch.runId, item.patch.id, true)"
+                >
+                  Revert anyway
+                </button>
+                <button type="button" class="btn" (click)="cancelDiscardConflict(item.patch.id)">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          }
+          @if (patchErrors()[item.patch.id]; as error) {
+            <p class="error">{{ error }}</p>
+          }
+        </article>
+      </section>
+    }
+  }
+</div>
+
+<!-- Keep and Discard -->
+<ng-template #decideButtons let-item>
+  <div class="actions">
+    <button
+      type="button"
+      class="btn btn--primary"
+      [attr.aria-label]="'Keep ' + item.label"
+      [disabled]="patchBusy().has(item.patch.id)"
+      (click)="keepPatch(item.patch.runId, item.patch.id)"
+    >
+      Keep
+    </button>
+    <button
+      type="button"
+      class="btn"
+      [attr.aria-label]="'Discard ' + item.label"
+      [disabled]="patchBusy().has(item.patch.id)"
+      (click)="discardPatch(item.patch.runId, item.patch.id)"
+    >
+      Discard
+    </button>
+  </div>
+</ng-template>
+
+<!-- One file: icon, name, folder, New tag, [Keep Discard], diff button -->
+<ng-template #fileRow let-item let-file="file" let-decide="decide">
+  <file-icon [name]="fileParts(file.path).name" type="file" />
+  <span class="file-row__name mono">{{ fileParts(file.path).name }}</span>
+  <span class="file-row__dir mono">{{ fileParts(file.path).dir }}</span>
+  @if (file.op === 'create') {
+    <span class="tag">New</span>
+  }
+  @if (decide && showActions(item.patch)) {
+    <ng-container
+      [ngTemplateOutlet]="decideButtons"
+      [ngTemplateOutletContext]="{ $implicit: item }"
+    />
+  }
+  <button
+    type="button"
+    class="icon-btn"
+    [attr.aria-label]="'View changes in ' + fileParts(file.path).name"
+    [attr.title]="'View changes'"
+    (click)="openDiff.emit({ runId: item.patch.runId, patchId: item.patch.id, path: file.path })"
+  >
+    <ng-icon name="lucideDiff" />
+  </button>
+</ng-template>

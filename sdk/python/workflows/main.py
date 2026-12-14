@@ -552,13 +552,12 @@ def _process_unit(
                 for item in action["subtasks"]
             ]
             tasks.propose_subtasks(task["id"], items, presentation="notify")
-            message = f"Proposed {len(items)} subtasks; accept them and run again"
-            return {"split": True, "summary": message}
+            return {"split": True, "summary": action["summary"]}
         try:
             patch.propose(
                 unit["title"],
                 action["edits"],
-                summary=action["summary"][:2000],
+                summary=None if has_subtasks else action["summary"][:2000],
             )
             _log(f"Proposed patch: {action['summary'][:180]}")
             return {"split": False, "summary": action["summary"]}
@@ -638,9 +637,7 @@ def main():
             ]
 
         budget = context.budget_for_context(model_info.get("contextLimit"))
-        patch_count = 0
-        processed_steps = 0
-        response_summaries = []
+        result_summary = None
         for unit in units:
             _log(f"Working on: {unit['title'][:180]}")
             try:
@@ -670,10 +667,6 @@ def main():
                             run.finish("needs_review", summary=result["summary"])
                             return
                         step.summary = result["summary"][:2000]
-                        response_summaries.append(
-                            f"{unit['title']}: {result['summary']}"
-                        )
-                    processed_steps += 1
                 else:
                     result = _process_unit(
                         models,
@@ -697,8 +690,7 @@ def main():
                         conversation_history._thinking("Preparing final reply")
                         run.finish("needs_review", summary=result["summary"])
                         return
-                    response_summaries.append(result["summary"])
-                patch_count += 1
+                    result_summary = result["summary"]
             except Exception as error:
                 # Stop here so a retry resumes from this failed step.
                 if isinstance(error, PraideError):
@@ -710,19 +702,11 @@ def main():
                 run.finish("failed", reason=reason[:500])
                 return
 
-        if response_summaries:
-            response = "; ".join(response_summaries)
-        elif has_subtasks:
-            response = "No pending steps; finished step changes are already in the workspace."
-        else:
-            response = f"{patch_count} patches proposed."
-        if input_kind == "feedback":
-            response = "Feedback addressed: " + response
         conversation_history._thinking("Preparing final reply")
-        run.finish(
-            "needs_review",
-            summary=response[:2000],
-        )
+        if has_subtasks:
+            run.finish("needs_review")
+        else:
+            run.finish("needs_review", summary=(result_summary or "")[:2000])
     except PraideError as error:
         run.finish("failed", reason=_failure_reason(error)[:500])
     except Exception as error:

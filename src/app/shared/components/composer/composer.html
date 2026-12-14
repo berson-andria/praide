@@ -1,0 +1,36 @@
+<div class="composer" [class.composer--multiline]="multiline()" [class.composer--disabled]="disabled()">
+  <button
+    type="button"
+    class="icon-btn composer__attach"
+    aria-label="Attach file or note"
+    title="Attach file or note"
+    [disabled]="disabled()"
+    (click)="attach.emit()"
+  >
+    <ng-icon name="lucidePaperclip" />
+  </button>
+
+  <textarea
+    #field
+    class="composer__text feedback__text"
+    rows="1"
+    aria-label="Feedback for the agent"
+    [placeholder]="placeholder()"
+    [disabled]="disabled()"
+    [value]="value()"
+    (input)="onInput($event)"
+    (keydown.enter)="onEnter($event)"
+  ></textarea>
+
+  <button
+    type="button"
+    class="send composer__send"
+    aria-label="Send feedback"
+    title="Send feedback"
+    [disabled]="disabled()"
+    [attr.aria-disabled]="!canSend()"
+    (click)="submit()"
+  >
+    <ng-icon name="lucideArrowUp" />
+  </button>
+</div>

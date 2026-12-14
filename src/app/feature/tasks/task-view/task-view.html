@@ -1,323 +1,502 @@
 @if (task(); as item) {
-  <div class="layout-handle">
-    <button
-      type="button"
-      class="icon-btn"
-      aria-label="Close main task panel"
-      title="Close main task panel"
-      (click)="toggleMain()"
-    >
-      <ng-icon name="lucidePanelLeft" />
-    </button>
-    <button
-      type="button"
-      class="icon-btn"
-      aria-label="Show task aside"
-      title="Show task aside"
-      (click)="toggleAside()"
-    >
-      <ng-icon [name]="asideCollapsed() ? 'lucidePanelRight' : 'lucideX'" />
-    </button>
-  </div>
-  <div class="task-detail">
-    <main
-      class="task-detail__main scrolling-el"
-      [class.task-detail__main--collapsed]="mainCollapsed()"
-      [class.task-detail__main--aside-collapsed]="asideCollapsed()"
-      [class.task-detail__main--resized]="mainWidth() !== null"
-      [style.width.px]="mainCollapsed() ? 0 : mainWidth()"
-      [attr.aria-hidden]="mainCollapsed()"
-      [attr.inert]="mainCollapsed() ? '' : null"
-    >
-      @if (!mainCollapsed()) {
-        @if (!asideCollapsed()) {
-          <app-resize-handle
-            axis="x"
-            edge="end"
-            [min]="minColumnWidth"
-            [max]="maxMainWidth"
-            (sizeChange)="mainWidth.set($event)"
-          />
-        }
-      }
-      <div class="task-details">
-        <div class="muted">Tasks › {{ item.id.slice(0, 8) }}</div>
-        @if (item.status === 'running') {
-          <div class="task-readonly-banner" role="status">
-            This task is running. Its content is read-only until it finishes.
+  <div class="task" [attr.data-phase]="phase()">
+    @if (phase() === 'brief') {
+      <main class="brief scrolling-el">
+        <div class="brief__col">
+          <div class="state">
+            <span [class]="'shape shape--' + item.status"></span>
+            <span>{{ availabilityLabel(item) }}</span>
           </div>
-        }
-        <textarea
-          class="task-title-input"
-          rows="1"
-          autoExpand
-          [autoExpandMaxHeight]="null"
-          [autoExpandSubmitOnEnter]="false"
-          aria-label="Title"
-          [readOnly]="item.status === 'running'"
-          [value]="item.title"
-          (change)="updateTitle($any($event.target).value)"
-        ></textarea>
 
-        <div class="status-line">
-          @if (workflow.trustState() === 'changed' || workflow.trustState() === 'unreviewed') {
-            <p style="margin-left: auto">
-              <span
-                style="
-                  margin-right: var(--space-10);
-                  background: var(--color-warning-bg);
-                  color: var(--color-attention);
-                  padding: var(--space-4) var(--space-6);
-                  border-radius: var(--radius-chip);
-                "
-              >
-                <ng-icon name="lucideLock" />
-                Workflow Run Locked
-              </span>
-              <a class="link" style="text-decoration: underline">Trust the workflow</a>
-            </p>
-          } @else {
-            <span class="status-pill" [class]="'status-pill status-pill--' + item.status">{{
-              statusLabel(item.status)
-            }}</span>
-            <span class="status-line__action">
-              <span class="muted">{{ availabilityLabel(item) }}</span>
-              @if (item.status === 'ready') {
-                <button
-                  class="btn-action run-button"
-                  [disabled]="!canStart()"
-                  (click)="perform('run')"
-                >
-                  Start
-                </button>
-              }
-              @if (item.status === 'running' || item.status === 'needs_review') {
-                <button class="btn-action run-button" (click)="completeTask()">
-                  Mark completed
-                </button>
-              }
-              @if (item.status === 'needs_review') {
-                <button class="btn-action" (click)="perform('sendBack')">Send back</button>
-              }
-              @if (item.status === 'failed') {
-                <button class="btn-action" (click)="perform('retry')">Retry</button>
-              }
-              @if (item.status === 'completed') {
-                <button class="btn-action" (click)="perform('reopen')">Reopen</button>
-              }
-            </span>
-          }
-        </div>
-
-        <section class="detail-section">
-          <div class="section-heading"><span>Description</span></div>
           <textarea
-            #descriptionInput
+            class="title title--brief"
+            rows="1"
             autoExpand
+            [autoExpandMaxHeight]="null"
             [autoExpandSubmitOnEnter]="false"
-            class="description-input scrolling-el"
-            aria-label="Description"
-            [readOnly]="item.status === 'running'"
-            [value]="item.description ?? ''"
-            (input)="setDescriptionDraft(item.id, descriptionInput.value)"
+            aria-label="Title"
+            [value]="item.title"
+            (change)="updateTitle($any($event.target).value)"
           ></textarea>
-          @if (hasDescriptionChanges()) {
-            <div class="description-actions">
-              <button
-                type="button"
-                class="btn-action"
-                (click)="cancelDescription(descriptionInput)"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                class="btn-action"
-                [disabled]="item.status === 'running'"
-                (click)="updateDescription(item.id, descriptionInput.value)"
-              >
-                Save
-              </button>
-            </div>
-          }
-        </section>
-        <section class="detail-section">
-          <div class="section-heading">
-            <span>Anchor</span>
-            <button
-              type="button"
-              class="text-button muted normal-case"
-              [disabled]="item.status === 'running'"
-              (click)="attachLinkedItem()"
-            >
-              <ng-icon name="lucidePlus" />
-            </button>
-          </div>
-          @if (item.anchors?.length || linkedNotes().length) {
-            @for (anchor of item.anchors ?? []; track $index) {
-              <div class="file">
-                <file-icon [name]="getFileNameFromPath(anchor.path)" type="file" />
-                <span class="file-name">{{ getFileNameFromPath(anchor.path) }}</span>
-                <span class="path">{{ nodeStore.getRelativePath(anchor.path) }}</span>
-              </div>
-            }
-            @if (linkedNotes().length) {
-              <div class="anchor-items">
-                @for (note of linkedNotes(); track note.id) {
-                  <div class="linked-note">
-                    <div class="linked-note-icon">
-                      <ng-icon name="lucideNotebook" />
+
+          <section class="composer" aria-label="Task brief">
+            <textarea
+              #briefInput
+              class="composer__text"
+              autoExpand
+              [autoExpandMaxHeight]="320"
+              [autoExpandSubmitOnEnter]="false"
+              aria-label="Description"
+              placeholder="Describe what the agent should do, what done looks like, what to avoid."
+              [value]="item.description ?? ''"
+              (input)="setDescriptionDraft(item.id, briefInput.value)"
+              (blur)="commitDescription()"
+              (keydown.control.enter)="start()"
+              (keydown.meta.enter)="start()"
+            ></textarea>
+
+            @if (
+              item.anchors?.length ||
+              linkedNotes().length ||
+              dependency() ||
+              item.subTasks?.length ||
+              showSubtaskInput()
+            ) {
+              <div class="context">
+                @if (item.anchors?.length || linkedNotes().length) {
+                  <div class="ctx-row">
+                    <span class="ctx-row__label">Anchor</span>
+                    <div class="ctx-row__body">
+                      @for (anchor of item.anchors ?? []; track anchor.path; let i = $index) {
+                        <span class="chip">
+                          <file-icon [name]="fileName(anchor.path)" type="file" />
+                          <span class="chip__text mono">{{ fileName(anchor.path) }}</span>
+                          <button
+                            type="button"
+                            class="chip__x"
+                            [attr.aria-label]="'Remove ' + fileName(anchor.path)"
+                            [disabled]="locked()"
+                            (click)="removeAnchor(i)"
+                          >
+                            <ng-icon name="lucideX" />
+                          </button>
+                        </span>
+                      }
+                      @for (note of linkedNotes(); track note.id) {
+                        <span class="chip">
+                          <ng-icon name="lucideNotebook" class="chip__icon" />
+                          <span class="chip__text">{{ noteTitle(note) }}</span>
+                          <button
+                            type="button"
+                            class="chip__x"
+                            aria-label="Remove note"
+                            [disabled]="locked()"
+                            (click)="removeLinkedNote(note.id)"
+                          >
+                            <ng-icon name="lucideX" />
+                          </button>
+                        </span>
+                      }
                     </div>
-                    <div class="linked-note-content">
-                      {{ note.content }}
+                  </div>
+                }
+
+                @if (dependency(); as dep) {
+                  <div class="ctx-row">
+                    <span class="ctx-row__label">Depends on</span>
+                    <div class="ctx-row__body">
+                      <span class="chip">
+                        <span [class]="'shape shape--' + dep.status"></span>
+                        <span class="chip__text">{{ dep.title }}</span>
+                        <button
+                          type="button"
+                          class="chip__x"
+                          aria-label="Remove dependency"
+                          (click)="setDependency(item.id, null)"
+                        >
+                          <ng-icon name="lucideX" />
+                        </button>
+                      </span>
                     </div>
-                    <button class="remove-link"></button>
+                  </div>
+                }
+
+                @if (item.subTasks?.length || showSubtaskInput()) {
+                  <div class="ctx-row ctx-row--list">
+                    <span class="ctx-row__label">Subtasks</span>
+                    <div class="ctx-row__body ctx-row__body--list">
+                      @for (subtask of item.subTasks ?? []; track subtask.id) {
+                        <div class="list-row">
+                          <span
+                            [class]="
+                              'shape shape--' +
+                              (subtask.status === 'completed' ? 'completed' : 'ready')
+                            "
+                          ></span>
+                          <span class="list-row__text">{{ subtask.title }}</span>
+                        </div>
+                      }
+                      @if (showSubtaskInput()) {
+                        <ng-container
+                          [ngTemplateOutlet]="subtaskForm"
+                          [ngTemplateOutletContext]="{ $implicit: item }"
+                        />
+                      }
+                    </div>
                   </div>
                 }
               </div>
             }
-          } @else {
-            <span class="muted">No files or notes attached</span>
-          }
-        </section>
-        <section class="detail-section" (focusout)="closeDependencyPickerOnBlur($event)">
-          <div class="section-heading">
-            <span>Depends on</span>
-            <button
-              type="button"
-              class="text-button muted normal-case"
-              [disabled]="item.status === 'running'"
-              [attr.aria-label]="
-                showDependencyPicker() ? 'Close dependency picker' : 'Add dependency'
-              "
-              [attr.aria-expanded]="showDependencyPicker()"
-              (click)="toggleDependencyPicker()"
-            >
-              <ng-icon name="lucidePlus" />
-            </button>
-          </div>
-          @if (item.dependsOn) {
-            <div class="dependency-current">
-              <span class="chip file-chip">{{
-                taskService.get(item.dependsOn)?.title ?? item.dependsOn.slice(0, 8)
-              }}</span>
-              <button
-                type="button"
-                class="text-button muted normal-case"
-                aria-label="Remove dependency"
-                [disabled]="item.status === 'running'"
-                (click)="setDependency(item.id, null)"
-              >
-                ×
-              </button>
-            </div>
-          } @else {
-            <span class="muted">No dependencies</span>
-          }
-          @if (showDependencyPicker()) {
-            <div class="dependency-picker">
-              @if (dependencyCandidates().length > 8) {
-                <label class="dependency-search-label" for="dependency-search">Search tasks</label>
-                <input
-                  id="dependency-search"
-                  class="dependency-search"
-                  type="search"
-                  aria-label="Search tasks for dependency"
-                  [readOnly]="item.status === 'running'"
-                  [value]="dependencySearch()"
-                  (input)="dependencySearch.set($any($event.target).value)"
-                />
-              }
-              <div class="dependency-picker__list scrolling-el" aria-label="Available tasks">
-                @for (candidate of filteredDependencyCandidates(); track candidate.id) {
+
+            <div class="composer__bar">
+              <div class="composer__tools" (focusout)="closeDependencyPickerOnBlur($event)">
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label="Attach file or note"
+                  title="Attach file or note"
+                  (click)="attachLinkedItem()"
+                >
+                  <ng-icon name="lucidePaperclip" />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label="Depends on task"
+                  title="Depends on task"
+                  [attr.aria-expanded]="showDependencyPicker()"
+                  (click)="toggleDependencyPicker()"
+                >
+                  <ng-icon name="lucideLink" />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label="Add subtask"
+                  title="Add subtask"
+                  [attr.aria-expanded]="showSubtaskInput()"
+                  (click)="toggleSubtaskInput()"
+                >
+                  <ng-icon name="lucideListPlus" />
+                </button>
+                @if (showDependencyPicker()) {
+                  <ng-container
+                    [ngTemplateOutlet]="dependencyPicker"
+                    [ngTemplateOutletContext]="{ $implicit: item }"
+                  />
+                }
+              </div>
+
+              <div class="composer__go">
+                @if (workflowLocked()) {
+                  <span class="lock"><ng-icon name="lucideLock" />Workflow run locked</span>
+                  <button type="button" class="link" (click)="trustWorkflow.emit()">
+                    Trust the workflow
+                  </button>
+                } @else {
+                  <span class="hint">Ctrl Enter</span>
                   <button
                     type="button"
-                    class="dependency-option"
-                    [disabled]="item.status === 'running'"
-                    (click)="setDependency(item.id, candidate.id)"
+                    class="btn btn--primary"
+                    [disabled]="!canStart()"
+                    [attr.title]="startReason()"
+                    (click)="start()"
                   >
-                    <span>{{ candidate.title }}</span>
-                    <span class="muted">{{ candidate.id.slice(0, 8) }}</span>
+                    <ng-icon name="lucidePlay" />
+                    Start
                   </button>
-                } @empty {
-                  <span class="muted dependency-empty">No matching tasks</span>
                 }
               </div>
             </div>
+          </section>
+
+          @if (suggestions().length) {
+            <div class="suggest">
+              <span class="muted">Found in the title</span>
+              @for (path of suggestions(); track path) {
+                <button type="button" class="chip chip--suggest" (click)="addFileAnchor(path)">
+                  <ng-icon name="lucidePlus" class="chip__icon" />
+                  <span class="chip__text mono">{{ fileName(path) }}</span>
+                </button>
+              }
+            </div>
           }
-        </section>
-        <section class="detail-section">
-          <div class="section-heading">
-            <span>Subtasks · {{ item.subTasks?.length ?? 0 }}</span>
+        </div>
+      </main>
+    } @else {
+      <!-- ============ RUN: stream in the middle, brief in the aside ============ -->
+      <div class="run">
+        <section
+          class="run__main"
+          [class.run__main--aside-collapsed]="asideCollapsed()"
+          [class.run__main--resized]="mainWidth() !== null && !asideCollapsed()"
+          [style.width.px]="asideCollapsed() ? null : mainWidth()"
+        >
+          @if (!asideCollapsed()) {
+            <app-resize-handle
+              axis="x"
+              edge="end"
+              [min]="minColumnWidth"
+              [max]="maxMainWidth"
+              (sizeChange)="mainWidth.set($event)"
+            />
+          }
+
+          <div class="run__actions">
             <button
               type="button"
-              class="text-button muted normal-case"
-              aria-label="Add subtask"
-              [disabled]="item.status === 'running'"
-              [attr.aria-expanded]="showSubtaskInput()"
-              (click)="toggleSubtaskInput()"
+              class="icon-btn icon-btn--outlined"
+              [attr.aria-label]="asideCollapsed() ? 'Show task details' : 'Hide task details'"
+              [attr.title]="asideCollapsed() ? 'Show task details' : 'Hide task details'"
+              [attr.aria-pressed]="!asideCollapsed()"
+              (click)="toggleAside()"
             >
-              <ng-icon name="lucidePlus" />
+              <ng-icon name="lucidePanelRight" />
             </button>
           </div>
-          @if (showSubtaskInput()) {
-            <form class="subtask-form" (submit)="$event.preventDefault(); addSubtask(item.id)">
-              <input
-                class="subtask-input"
-                aria-label="Subtask title"
-                placeholder="Subtask title"
-                [readOnly]="item.status === 'running'"
-                [value]="subtaskDraft()"
-                (input)="subtaskDraft.set($any($event.target).value)"
-              />
-              <button
-                type="submit"
-                class="btn-action"
-                [disabled]="item.status === 'running' || !subtaskDraft().trim()"
-              >
-                Add
+
+          <!-- RUN INTERFACE SLOT: project <div taskRunStream> into it. Placeholder until built. -->
+          <div class="run__stream scrolling-el">
+            <ng-content select="[taskRunStream]">
+              <div class="placeholder" role="note">
+                <strong>Run stream</strong>
+                <span>Agent messages, tool calls and diffs will render here.</span>
+              </div>
+            </ng-content>
+          </div>
+
+          <footer class="run__foot">
+            @if (plan(); as p) {
+              @if (p.stale) {
+                <p class="muted">The latest response is from an earlier version of this task.</p>
+              }
+            }
+            @if (runAction(); as action) {
+              <button type="button" class="btn" [disabled]="!canRunAction()" (click)="runAgain()">
+                {{ action }}
               </button>
-            </form>
-          }
-          @for (subtask of item.subTasks ?? []; track subtask.id) {
-            <div class="criteria">
-              <span
-                class="criteria-mark"
-                [class.criteria-mark--done]="subtask.status === 'completed'"
-              ></span
-              ><span>{{ subtask.title }}</span>
-            </div>
-          } @empty {
-            <p class="muted">No subtasks yet.</p>
-          }
-        </section>
-      </div>
-    </main>
-    <aside
-      class="task-detail__aside scrolling-el"
-      [class.task-detail__aside--collapsed]="asideCollapsed()"
-      [attr.aria-hidden]="asideCollapsed()"
-      [attr.inert]="asideCollapsed() ? '' : null"
-    >
-      <!-- <span>Task runs</span>
-      <div class="task-details">
-        <div class="section-heading">
-          <span>Task runs · {{ runs().length }}</span>
-        </div>
-        <div class="run-list">
-          @for (run of runs(); track run.runId) {
-            <run-item
-              [run]="run"
-              [subtasks]="item.subTasks ?? []"
-              (runDeleted)="removeRun($event)"
+            }
+            @if (discardRerunAction(); as label) {
+              <button
+                type="button"
+                class="btn"
+                [disabled]="!canDiscardRerun()"
+                (click)="discardAndRerun()"
+              >
+                {{ label }}
+              </button>
+            }
+            @if (replyError(); as error) {
+              <p class="muted" role="alert">{{ error }}</p>
+            }
+            <composer
+              [(value)]="feedbackDraft"
+              [disabled]="!canSendFeedback()"
+              [placeholder]="feedbackPlaceholder()"
+              (send)="sendFeedback()"
+              (attach)="attachLinkedItem()"
             />
-          } @empty {
-            <p class="muted">No runs yet.</p>
-          }
-        </div>
-      </div> -->
-    </aside>
+          </footer>
+        </section>
+
+        <aside
+          class="details scrolling-el"
+          [class.details--collapsed]="asideCollapsed()"
+          [attr.aria-hidden]="asideCollapsed()"
+          [attr.inert]="asideCollapsed() ? '' : null"
+        >
+          <section class="detail detail--title">
+            <textarea
+              class="title title--run"
+              rows="1"
+              autoExpand
+              [autoExpandMaxHeight]="null"
+              [autoExpandSubmitOnEnter]="false"
+              aria-label="Title"
+              [readOnly]="locked()"
+              [value]="item.title"
+              (change)="updateTitle($any($event.target).value)"
+            ></textarea>
+            <button
+              type="button"
+              class="btn"
+              [disabled]="locked() || item.status === 'completed'"
+              (click)="completeTask()"
+            >
+              {{ item.status === 'completed' ? 'Completed' : 'Mark completed' }}
+            </button>
+          </section>
+
+          <section class="detail">
+            <h2 class="detail__head">Description</h2>
+            <textarea
+              #asideInput
+              class="detail__text"
+              autoExpand
+              [autoExpandMaxHeight]="null"
+              [autoExpandSubmitOnEnter]="false"
+              aria-label="Description"
+              placeholder="No description"
+              [readOnly]="locked()"
+              [value]="item.description ?? ''"
+              (input)="setDescriptionDraft(item.id, asideInput.value)"
+              (blur)="commitDescription()"
+            ></textarea>
+          </section>
+
+          <section class="detail">
+            <div class="detail__bar">
+              <h2 class="detail__head">
+                Anchor · {{ (item.anchors?.length ?? 0) + linkedNotes().length }}
+              </h2>
+              <button
+                type="button"
+                class="icon-btn icon-btn--sm"
+                aria-label="Attach file or note"
+                [disabled]="locked()"
+                (click)="attachLinkedItem()"
+              >
+                <ng-icon name="lucidePlus" />
+              </button>
+            </div>
+            @for (anchor of item.anchors ?? []; track anchor.path; let i = $index) {
+              <div class="list-row">
+                <file-icon [name]="fileName(anchor.path)" type="file" />
+                <span class="list-row__text mono">{{ fileName(anchor.path) }}</span>
+                <span class="list-row__meta">{{ nodeStore.getRelativePath(anchor.path) }}</span>
+                <button
+                  type="button"
+                  class="chip__x"
+                  [attr.aria-label]="'Remove ' + fileName(anchor.path)"
+                  [disabled]="locked()"
+                  (click)="removeAnchor(i)"
+                >
+                  <ng-icon name="lucideX" />
+                </button>
+              </div>
+            }
+            @for (note of linkedNotes(); track note.id) {
+              <div class="list-row">
+                <ng-icon name="lucideNotebook" class="chip__icon" />
+                <span class="list-row__text">{{ noteTitle(note) }}</span>
+                <span class="list-row__meta">Note</span>
+                <button
+                  type="button"
+                  class="chip__x"
+                  aria-label="Remove note"
+                  [disabled]="locked()"
+                  (click)="removeLinkedNote(note.id)"
+                >
+                  <ng-icon name="lucideX" />
+                </button>
+              </div>
+            }
+            @if (!item.anchors?.length && !linkedNotes().length) {
+              <p class="muted">No files or notes attached</p>
+            }
+          </section>
+
+          <section class="detail detail--anchored" (focusout)="closeDependencyPickerOnBlur($event)">
+            <div class="detail__bar">
+              <h2 class="detail__head">Depends on</h2>
+              <button
+                type="button"
+                class="icon-btn icon-btn--sm"
+                aria-label="Depends on task"
+                [attr.aria-expanded]="showDependencyPicker()"
+                [disabled]="locked()"
+                (click)="toggleDependencyPicker()"
+              >
+                <ng-icon name="lucidePlus" />
+              </button>
+            </div>
+            @if (dependency(); as dep) {
+              <div class="list-row">
+                <span [class]="'shape shape--' + dep.status"></span>
+                <span class="list-row__text">{{ dep.title }}</span>
+                <span class="list-row__meta">{{ statusLabel(dep.status) }}</span>
+                <button
+                  type="button"
+                  class="chip__x"
+                  aria-label="Remove dependency"
+                  [disabled]="locked()"
+                  (click)="setDependency(item.id, null)"
+                >
+                  <ng-icon name="lucideX" />
+                </button>
+              </div>
+            } @else {
+              <p class="muted">No dependencies</p>
+            }
+            @if (showDependencyPicker()) {
+              <ng-container
+                [ngTemplateOutlet]="dependencyPicker"
+                [ngTemplateOutletContext]="{ $implicit: item }"
+              />
+            }
+          </section>
+
+          <section class="detail">
+            <div class="detail__bar">
+              <h2 class="detail__head">Subtasks · {{ item.subTasks?.length ?? 0 }}</h2>
+              <button
+                type="button"
+                class="icon-btn icon-btn--sm"
+                aria-label="Add subtask"
+                [attr.aria-expanded]="showSubtaskInput()"
+                [disabled]="locked()"
+                (click)="toggleSubtaskInput()"
+              >
+                <ng-icon name="lucidePlus" />
+              </button>
+            </div>
+            @for (subtask of item.subTasks ?? []; track subtask.id) {
+              <div class="list-row">
+                <span
+                  [class]="
+                    'shape shape--' + (subtask.status === 'completed' ? 'completed' : 'ready')
+                  "
+                ></span>
+                <span class="list-row__text">{{ subtask.title }}</span>
+              </div>
+            } @empty {
+              @if (!showSubtaskInput()) {
+                <p class="muted">No subtasks yet</p>
+              }
+            }
+            @if (showSubtaskInput()) {
+              <ng-container
+                [ngTemplateOutlet]="subtaskForm"
+                [ngTemplateOutletContext]="{ $implicit: item }"
+              />
+            }
+          </section>
+        </aside>
+      </div>
+    }
   </div>
 } @else {
-  <div class="task-empty"><span class="muted">Select a task to view its details.</span></div>
+  <div class="empty"><span class="muted">Select a task to view its details.</span></div>
 }
+
+<!-- Shared: dependency picker popover -->
+<ng-template #dependencyPicker let-item>
+  <div class="picker" role="dialog" aria-label="Choose a task to depend on">
+    @if (dependencyCandidates().length > 8) {
+      <input
+        class="picker__search"
+        type="search"
+        placeholder="Search tasks"
+        aria-label="Search tasks for dependency"
+        [value]="dependencySearch()"
+        (input)="dependencySearch.set($any($event.target).value)"
+      />
+    }
+    <div class="picker__list scrolling-el">
+      @for (candidate of filteredDependencyCandidates(); track candidate.id) {
+        <button type="button" class="picker__option" (click)="setDependency(item.id, candidate.id)">
+          <span [class]="'shape shape--' + candidate.status"></span>
+          <span class="picker__title">{{ candidate.title }}</span>
+          <span class="list-row__meta mono">{{ candidate.id.slice(0, 8) }}</span>
+        </button>
+      } @empty {
+        <span class="muted picker__empty">No matching tasks</span>
+      }
+    </div>
+  </div>
+</ng-template>
+
+<!-- Shared: inline subtask form -->
+<ng-template #subtaskForm let-item>
+  <form class="subtask-form" (submit)="$event.preventDefault(); addSubtask(item.id)">
+    <input
+      class="subtask-form__input"
+      aria-label="Subtask title"
+      placeholder="Subtask title"
+      [value]="subtaskDraft()"
+      (input)="subtaskDraft.set($any($event.target).value)"
+      (keydown.escape)="toggleSubtaskInput()"
+    />
+    <button type="submit" class="btn" [disabled]="!subtaskDraft().trim()">Add</button>
+  </form>
+</ng-template>

@@ -1,5 +1,10 @@
 import { Injectable, computed, inject } from '@angular/core';
-import type { Patch, PatchSummary, PatchView } from '../../../shared/models/agent.model';
+import type {
+  Patch,
+  PatchSummary,
+  PatchThinkingChunk,
+  PatchView,
+} from '../../../shared/models/agent.model';
 import { NoticeManager } from '../notification/notification.service';
 import { handleApiError } from '../tauri/api-error';
 import { WorkApiService } from '../tauri/work-api.service';
@@ -87,6 +92,19 @@ export class PatchService {
         this.views.delete(oldest);
       }
       return view;
+    } catch (error) {
+      await handleApiError(error, this.notices);
+      return undefined;
+    }
+  }
+
+  async thinking(
+    runId: string,
+    patchId: string,
+    offset = 0,
+  ): Promise<PatchThinkingChunk | undefined> {
+    try {
+      return await this.api.patchThinking(runId, patchId, offset);
     } catch (error) {
       await handleApiError(error, this.notices);
       return undefined;

@@ -392,6 +392,10 @@ Last updated: 2026-12-02
 │   │   │   │   │   ├── task-view.html
 │   │   │   │   │   ├── task-view.scss
 │   │   │   │   │   └── task-view.ts
+│   │   │   │   ├── timeline/
+│   │   │   │   │   ├── task-timeline.html
+│   │   │   │   │   ├── task-timeline.scss
+│   │   │   │   │   └── task-timeline.ts
 │   │   │   │   ├── empty-task-list.ts
 │   │   │   │   └── task.service.ts
 │   │   │   └── terminal/
@@ -432,6 +436,10 @@ Last updated: 2026-12-02
 │   │   │   │   │   ├── attach-file.html
 │   │   │   │   │   ├── attach-file.scss
 │   │   │   │   │   └── attach-file.ts
+│   │   │   │   ├── composer/
+│   │   │   │   │   ├── composer.html
+│   │   │   │   │   ├── composer.scss
+│   │   │   │   │   └── composer.ts
 │   │   │   │   ├── markdown-view/
 │   │   │   │   │   ├── markdown-render.ts
 │   │   │   │   │   ├── markdown-view.scss
@@ -441,6 +449,7 @@ Last updated: 2026-12-02
 │   │   │   │   ├── resize-handle/
 │   │   │   │   │   ├── resize-handle.scss
 │   │   │   │   │   └── resize-handle.ts
+│   │   │   │   ├── status-shape/
 │   │   │   │   ├── trust-setting/
 │   │   │   │   │   ├── trust.html
 │   │   │   │   │   ├── trust.scss

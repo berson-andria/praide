@@ -944,6 +944,10 @@ For app-free workflow assertions, `sdk/python/praide_mock/` provides a stdlib-on
 
 The stdlib-only SDK is imported from `praide`; its `praide-sdk` distribution also includes `praide_mock`, requires Python 3.10+, and exposes its version from `praide.__version__`. The app and mock set `PRAIDE_RUN_ID`; only then does SDK import duplicate the host protocol descriptors, redirect fd 1 and Python `sys.stdout` to stderr, and replace fd 0 with `/dev/null`. Importing outside a run leaves process streams unchanged, and RPC calls raise `PraideError("NotRunningUnderPraide", ...)` with guidance to use `praide_mock`. RPC text streams explicitly use UTF-8 and LF, JSON is compact with non-ASCII characters unescaped, and each request is flushed. The host launches `uv` with `PYTHONUTF8=1`.
 
+Each `step.summary` is stored on that step. Multi-step workflows should finish
+without joining step summaries into a run-level summary; the task timeline shows
+the thinking first, then each step's own summary and result.
+
 Requests are limited to 1,000,000 UTF-8 bytes including the trailing newline. The SDK raises `PraideError("RequestTooLarge", ...)` without writing an oversized request. `PraideError.code` is a string and `rpc_code` retains the original numeric JSON-RPC code when present. Step context managers truncate summary and reason to 2000 and 500 characters; direct `run.step_finish()` values pass through unchanged.
 
 | Namespace | Methods |

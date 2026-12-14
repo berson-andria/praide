@@ -173,6 +173,8 @@ keys from script reads and patch proposals.
 |---|---|---|
 | `patch_list` | `runId?` | patch summaries newest first, without file texts |
 | `patch_get` | `runId`, `patchId` | full patch record |
+| `patch_view` | `runId`, `patchId` | patch metadata and changed paths without file contents |
+| `patch_thinking` | `runId`, `patchId`, `offset` | one page of thinking entries, next byte offset, and reset state |
 | `patch_discard` | `runId`, `patchId`, `force?` | revert and discard a pending or journaled failed patch; `force` defaults to false |
 | `patch_apply` | `runId`, `patchId` | Keep a pending patch or a failed patch with a valid journal |
 
@@ -214,9 +216,14 @@ the store clears when the workspace changes.
 
 `PatchService` exposes `all`, `pending`,
 `forTask(taskId)`, and `forRun(runId)` signals, plus `refresh()`,
-`load(runId, patchId)`, `apply(runId, patchId)`, and
-`discard(runId, patchId)`. Full patch records are cached up to 20 entries and
-reloaded when the summary status changes.
+`load(runId, patchId)`, `view(runId, patchId)`, `thinking(runId, patchId, offset)`,
+`apply(runId, patchId)`, and `discard(runId, patchId)`. Thinking reads return one
+page and its `nextOffset`; callers pass that offset back to continue. Full patch
+records are cached up to 20 entries and reloaded when the summary status changes.
+The task timeline starts reading thinking when a patch appears, polls for appended
+entries while it is running, and displays the thinking block before its result.
+For patches with steps, each step displays its own result summary; the combined
+run summary is not repeated as a patch summary.
 
 ## 5. Flows
 
