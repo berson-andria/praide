@@ -96,9 +96,44 @@ pub struct Symbol {
     pub parent: Option<String>,
     /// blake3 of the full item text.
     pub body_hash: String,
+    /// Short `@intent` description used for symbol discovery.
     pub summary: Option<String>,
+    /// Cleaned source documentation retained for context and legacy discovery.
+    pub doc: Option<String>,
     /// `body_hash` the summary was written for. The summary is stale when this differs from `body_hash`.
     pub summary_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IntentTrust {
+    Labeled,
+    Legacy,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentHit {
+    pub symbol: Symbol,
+    pub trust: IntentTrust,
+    pub score: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentCoverage {
+    pub callables: usize,
+    pub labeled: usize,
+    pub legacy: usize,
+    pub none: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentSearch {
+    pub hits: Vec<IntentHit>,
+    pub coverage: IntentCoverage,
 }
 
 #[cfg(test)]

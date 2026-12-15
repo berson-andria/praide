@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::codemap::{CallRef, Extracted, Symbol};
 
 /// Bump when the saved shape changes: old files are then ignored and rebuilt.
-const SCHEMA_VERSION: u32 = 7;
+const SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,6 +167,7 @@ impl Store {
                 id,
                 body_hash,
                 summary,
+                doc: _,
                 summary_hash,
                 ..
             } = old;
@@ -257,6 +258,11 @@ impl Store {
         Ok(self.symbols.get(id).cloned())
     }
 
+    /// Returns every indexed symbol in stable file and source order.
+    pub fn all_symbols(&self) -> Result<Vec<Symbol>, String> {
+        Ok(self.sorted(|_| true))
+    }
+
     /// Case-insensitive substring match on name, qualified name and summary.
     pub fn search(&self, text: &str, limit: usize) -> Result<Vec<Symbol>, String> {
         let needle = text.to_lowercase();
@@ -313,10 +319,6 @@ impl Store {
     /// No file behind it: `save` does nothing.
     pub fn in_memory() -> Self {
         Self::empty(None)
-    }
-
-    pub fn all_symbols(&self) -> Result<Vec<Symbol>, String> {
-        Ok(self.sorted(|_| true))
     }
 
     /// Functions and methods whose summary is missing or was written for older code.
@@ -399,6 +401,7 @@ mod tests {
                 parent: None,
                 body_hash: format!("h{i}"),
                 summary: None,
+                doc: None,
                 summary_hash: None,
             })
             .collect();

@@ -261,6 +261,7 @@ impl<'a> Walk<'a> {
             parent,
             body_hash,
             summary: None,
+            doc: None,
             summary_hash: None,
         });
     }

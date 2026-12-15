@@ -1,4 +1,4 @@
-//! Extract short summaries from source documentation comments and docstrings.
+//! Extract intent tags and source documentation comments and docstrings.
 
 use tree_sitter::{Node, Parser};
 
@@ -22,13 +22,29 @@ pub fn annotate(lang: &str, source: &str, symbols: &mut [Symbol]) {
             continue;
         };
         let node = identical_parent_chain(node, symbol.start_byte, symbol.end_byte);
-        let summary = match lang {
+        let doc = match lang {
             "rust" => rust_doc(node, source),
             "typescript" | "tsx" | "javascript" => js_doc(node, source),
             "python" => python_doc(node, source),
             _ => None,
         };
-        symbol.summary = summary.and_then(|text| first_line(&text));
+        let doc = doc.map(|text| {
+            let lines = if lang == "python" {
+                text.lines().map(str::trim).collect::<Vec<_>>().join("\n")
+            } else {
+                text.lines()
+                    .map(str::trim_end)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            trim_blank_lines(&lines)
+                .chars()
+                .take(1500)
+                .collect::<String>()
+        });
+        let doc = doc.filter(|text| !text.is_empty());
+        symbol.summary = doc.as_deref().and_then(extract_intent);
+        symbol.doc = doc;
     }
 }
 
@@ -187,12 +203,48 @@ fn clean_block(comment: &str, open: &str, close: &str) -> String {
         .join("\n")
 }
 
-fn first_line(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
-    if line.starts_with('@') {
-        return None;
+fn trim_blank_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |i| i + 1);
+    lines[start..end].join("\n")
+}
+
+fn extract_intent(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().position(|line| {
+        let line = line.trim_start();
+        line.strip_prefix("@intent")
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+    })?;
+    let mut parts = Vec::new();
+    let first = lines[start].trim_start().strip_prefix("@intent")?.trim();
+    if !first.is_empty() {
+        parts.push(first);
     }
-    Some(line.chars().take(500).collect())
+    for line in &lines[start + 1..] {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('@') {
+            break;
+        }
+        parts.push(trimmed);
+    }
+    let collapsed = parts
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        None
+    } else {
+        Some(collapsed.chars().take(300).collect())
+    }
 }
 
 fn text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
@@ -218,11 +270,40 @@ mod tests {
                 .iter()
                 .find(|s| s.name == *name)
                 .unwrap_or_else(|| panic!("missing {name}"));
-            assert_eq!(
-                symbol.summary.as_deref(),
-                *summary,
-                "{lang} {name} in {source:?}"
-            );
+            if source.contains("@intent") {
+                assert_eq!(
+                    symbol.summary.as_deref(),
+                    *summary,
+                    "{lang} {name} in {source:?}"
+                );
+                assert!(
+                    symbol
+                        .doc
+                        .as_deref()
+                        .is_some_and(|doc| doc.contains("@intent")),
+                    "{lang} {name} retained doc: {:?}",
+                    symbol.doc
+                );
+            } else {
+                assert_eq!(
+                    symbol.summary, None,
+                    "legacy docs are not intent: {lang} {name}"
+                );
+                if let Some(legacy_start) = summary {
+                    assert!(
+                        symbol
+                            .doc
+                            .as_deref()
+                            .is_some_and(|doc| doc.starts_with(legacy_start)),
+                        "{lang} {name} doc: {:?}",
+                        symbol.doc
+                    );
+                } else if source.contains("@tag only") {
+                    assert_eq!(symbol.doc.as_deref(), Some("@tag only"));
+                } else {
+                    assert_eq!(symbol.doc, None, "{lang} {name} in {source:?}");
+                }
+            }
         }
         for before in &extracted.symbols {
             let after = annotated.iter().find(|s| s.id == before.id).unwrap();
@@ -363,7 +444,83 @@ mod tests {
         let long = "x".repeat(600);
         let source = format!("/// {long}\nfn f() {{}}");
         let out = Extractor::new().extract("rust", "a.rs", &source).unwrap();
-        let expected = long.chars().take(500).collect::<String>();
-        assert_eq!(out.symbols[0].summary.as_deref(), Some(expected.as_str()));
+        assert_eq!(out.symbols[0].summary, None);
+        assert_eq!(
+            out.symbols[0].doc.as_deref(),
+            Some(long.chars().take(1500).collect::<String>().as_str())
+        );
+    }
+
+    #[test]
+    fn intent_tags_and_limits() {
+        run(
+            "typescript",
+            "/** @intent Find users */\nfunction f() {}",
+            &[("f", Some("Find users"))],
+        );
+        run(
+            "typescript",
+            "/**\n * @intent Find\n * matching users\n */\nfunction f() {}",
+            &[("f", Some("Find matching users"))],
+        );
+        run(
+            "typescript",
+            "/** @intent Find users\n * @returns data\n */\nfunction f() {}",
+            &[("f", Some("Find users"))],
+        );
+        run(
+            "typescript",
+            "/** @intent Find users\n *\n * extra docs\n */\nfunction f() {}",
+            &[("f", Some("Find users"))],
+        );
+        run(
+            "typescript",
+            "/** @intents not a tag */\nfunction f() {}",
+            &[("f", None)],
+        );
+        run(
+            "typescript",
+            "/** @intent\n */\nfunction f() {}",
+            &[("f", None)],
+        );
+        run(
+            "rust",
+            "/// @intent Parse requests\nfn f() {}",
+            &[("f", Some("Parse requests"))],
+        );
+        run(
+            "typescript",
+            "/**\n * @intent Use JSDoc\n */\nfunction f() {}",
+            &[("f", Some("Use JSDoc"))],
+        );
+        run(
+            "typescript",
+            "/** @intent CRLF works */\r\nfunction f() {}",
+            &[("f", Some("CRLF works"))],
+        );
+        run(
+            "python",
+            "def f():\n    \"\"\"@intent\n    Parse input\n    \"\"\"\n",
+            &[("f", Some("Parse input"))],
+        );
+
+        languages::test_support::ensure("rust");
+        let intent = "x".repeat(350);
+        let source = format!("/// @intent {intent}\nfn f() {{}} ");
+        let out = Extractor::new().extract("rust", "a.rs", &source).unwrap();
+        let mut symbols = out.symbols.clone();
+        annotate("rust", &source, &mut symbols);
+        assert_eq!(
+            symbols[0].summary.as_deref(),
+            Some("x".repeat(300).as_str())
+        );
+
+        let doc = "x".repeat(1600);
+        let source = format!("/// {doc}\nfn f() {{}} ");
+        let out = Extractor::new().extract("rust", "a.rs", &source).unwrap();
+        let mut symbols = out.symbols.clone();
+        annotate("rust", &source, &mut symbols);
+        assert_eq!(symbols[0].doc.as_deref(), Some("x".repeat(1500).as_str()));
+        assert_eq!(symbols[0].summary, None);
     }
 }
