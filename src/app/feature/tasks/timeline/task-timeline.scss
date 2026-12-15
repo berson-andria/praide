@@ -50,7 +50,11 @@
   border-radius: var(--radius-chip);
   background: color-mix(in srgb, var(--color-status-running) 10%, var(--color-surface-base));
 
+  // How many lines a long message shows before "Show more". ClampOverflow reads this too.
+  --clamp-lines: 4;
+
   &__text {
+    display: block; // needs a box to measure, also when expanded
     min-width: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -58,8 +62,28 @@
     &--clamped {
       display: -webkit-box;
       -webkit-box-orient: vertical;
-      -webkit-line-clamp: 3;
+      -webkit-line-clamp: var(--clamp-lines);
       overflow: hidden;
+    }
+  }
+  // Flat link in the running status color: underline on hover, no background.
+  &__toggle {
+    margin-top: var(--space-6);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-status-running);
+    font: var(--font-weight-medium) var(--font-size-ui) / var(--line-height-ui) var(--font-sans);
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 2px;
+      border-radius: var(--radius-chip);
     }
   }
   &__files {
@@ -182,11 +206,52 @@
   }
 }
 
+// Light moving across muted text: the agent is working on this line right now.
+@mixin shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-text-muted) 0%,
+    var(--color-text-muted) 38%,
+    var(--color-text-primary) 50%,
+    var(--color-text-muted) 62%,
+    var(--color-text-muted) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
 .thinking {
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
   border-left: 1px solid var(--color-border-subtle);
+
+  // While running: the rail fades out downwards, like the work is still going on below.
+  &--live {
+    border-image: linear-gradient(to bottom, var(--color-border-subtle) 55%, transparent) 1;
+  }
+  &__head {
+    margin: 0;
+    padding-left: var(--space-12);
+    font-size: var(--font-size-ui);
+    line-height: var(--line-height-ui);
+  }
+  &__head,
+  &__entry--live {
+    @include shimmer;
+  }
 
   &__entry {
     margin: 0;
@@ -417,5 +482,12 @@
 @media (prefers-reduced-motion: reduce) {
   .shape--running {
     animation: none;
+  }
+  .thinking__head,
+  .thinking__entry--live {
+    background: none;
+    animation: none;
+    color: var(--color-text-secondary);
+    -webkit-text-fill-color: var(--color-text-secondary);
   }
 }

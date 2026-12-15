@@ -15,16 +15,23 @@
           @if (view.input?.kind === 'feedback') {
             <div class="bubble">
               <span
+                #text="clampOverflow"
+                clampOverflow
                 class="bubble__text"
                 [class.bubble__text--clamped]="!openBubbles().has(item.patch.id)"
                 >{{ view.input.text }}</span
               >
-              <!-- <button
-                type="button"
-                class="bubble__toggle"
-                [attr.aria-expanded]="openBubbles().has(item.patch.id)"
-                (click)="toggleBubble(item.patch.id)"
-              ></button> -->
+              <!-- Only when the text really has more lines than the clamp shows. -->
+              @if (text.overflowing()) {
+                <button
+                  type="button"
+                  class="bubble__toggle"
+                  [attr.aria-expanded]="openBubbles().has(item.patch.id)"
+                  (click)="toggleBubble(item.patch.id)"
+                >
+                  {{ openBubbles().has(item.patch.id) ? 'Show less' : 'Show more' }}
+                </button>
+              }
               @if (view.input.attachments.length) {
                 <ul class="bubble__files">
                   @for (attachment of view.input.attachments; track attachment.path) {
@@ -39,7 +46,10 @@
           }
         }
 
-        <article class="response" [class.reply]="views()[item.patch.id]?.input?.kind === 'feedback'">
+        <article
+          class="response"
+          [class.reply]="views()[item.patch.id]?.input?.kind === 'feedback'"
+        >
           @if (views()[item.patch.id]?.input?.kind === 'feedback') {
             <ng-icon name="lucideCornerDownRight" aria-hidden="true" />
           }
@@ -48,9 +58,21 @@
               <p class="muted">Rerun with the updated task</p>
             }
             @if (thinking()[item.patch.id]?.length) {
-              <section class="thinking" aria-label="Patch thinking">
-                @for (entry of thinking()[item.patch.id]; track $index) {
-                  <p class="thinking__entry">{{ entry.text }}</p>
+              <section
+                class="thinking"
+                [class.thinking--live]="item.patch.status === 'running'"
+                aria-label="Patch thinking"
+              >
+                @if (item.patch.status === 'running') {
+                  <p class="thinking__head">Thinking…</p>
+                }
+                @for (entry of thinking()[item.patch.id]; track $index; let last = $last) {
+                  <p
+                    class="thinking__entry"
+                    [class.thinking__entry--live]="last && item.patch.status === 'running'"
+                  >
+                    {{ entry.text }}
+                  </p>
                 }
               </section>
             } @else if (thinkingFailed().has(item.patch.id)) {

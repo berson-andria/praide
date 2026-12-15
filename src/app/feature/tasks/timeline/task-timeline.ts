@@ -21,6 +21,7 @@ import { PatchService } from '../../../core/services/patches/patch.service';
 import { FileIcon } from '../../../shared/components/file-icon';
 import { PatchThinkingEntry, PatchView, PatchSummary } from '../../../shared/models/agent.model';
 import { TaskService } from '../task.service';
+import { ClampOverflow } from '../../../shared/directives/clamp-overflow';
 
 /** What the per-file icon button emits. The parent decides how to show the change. */
 export interface TimelineFileRef {
@@ -32,7 +33,7 @@ export interface TimelineFileRef {
 @Component({
   selector: 'task-timeline',
   standalone: true,
-  imports: [NgIcon, NgTemplateOutlet, FileIcon],
+  imports: [NgIcon, NgTemplateOutlet, FileIcon, ClampOverflow],
   providers: [
     provideIcons({ lucideChevronDown, lucideChevronRight, lucideDiff, lucideCornerDownRight }),
   ],
@@ -279,8 +280,12 @@ export class TaskTimeline {
     this.expanded.update((expanded) => this.toggled(expanded, patchId));
   }
 
-  toggleBubble(patchId: string): void {
-    this.openBubbles.update((open) => this.toggled(open, patchId));
+  toggleBubble(id: string): void {
+    this.openBubbles.update((open) => {
+      const next = new Set(open);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   }
 
   private toggled(set: Set<string>, id: string): Set<string> {
