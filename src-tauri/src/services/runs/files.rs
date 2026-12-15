@@ -410,6 +410,74 @@ pub enum PatchEdit {
         path: String,
         content: String,
     },
+    #[serde(rename = "insert")]
+    Insert {
+        path: String,
+        line: usize,
+        expect: Option<String>,
+        content: String,
+    },
+    #[serde(rename = "replace_lines")]
+    ReplaceLines {
+        path: String,
+        start: usize,
+        end: usize,
+        expect: String,
+        content: String,
+    },
+}
+
+enum LineEdit {
+    Insert { line: usize, expect: Option<String> },
+    Replace { start: usize, end: usize, expect: String },
+}
+
+fn apply_line_edit(text: &str, edit: LineEdit, content: &str) -> Result<String, String> {
+    let term = if text.as_bytes().windows(2).any(|w| w == b"\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<(String, String)> = Vec::new();
+    let mut rest = text;
+    while let Some(pos) = rest.find('\n') {
+        let raw = &rest[..pos];
+        let (body, ending) = raw.strip_suffix('\r').map_or((raw, "\n"), |body| (body, "\r\n"));
+        lines.push((body.to_owned(), ending.to_owned()));
+        rest = &rest[pos + 1..];
+    }
+    if !rest.is_empty() { lines.push((rest.to_owned(), String::new())); }
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    let mut additions: Vec<(String, String)> = if content.is_empty() { Vec::new() } else {
+        let parts: Vec<&str> = content.split('\n').collect();
+        parts.iter().enumerate().map(|(i, s)| (s.to_string(), if i + 1 < parts.len() || text.ends_with('\n') { term.to_owned() } else { String::new() })).collect()
+    };
+    match edit {
+        LineEdit::Insert { line, expect } => {
+            if line == 0 || line > lines.len() + 1 { return Err(format!("line {line} is out of range")); }
+            if line <= lines.len() && expect.is_none() { return Err("expect is required unless inserting at end of file".into()); }
+            if let Some(expected) = expect {
+                let actual = lines.get(line - 1).map(|x| x.0.as_str()).unwrap_or("");
+                if actual != expected.trim_end_matches('\r') { return Err(format!("line guard mismatch: actual '{}'", truncate_line(actual))); }
+            }
+            let at = line - 1;
+            if at > 0 && lines.get(at - 1).is_some_and(|x| x.1.is_empty()) { lines[at - 1].1 = term.to_owned(); }
+            if !additions.is_empty() && additions.last().is_some_and(|x| x.1.is_empty()) && at < lines.len() { additions.last_mut().unwrap().1 = term.to_owned(); }
+            lines.splice(at..at, additions);
+        }
+        LineEdit::Replace { start, end, expect } => {
+            if start == 0 || start > end || end > lines.len() { return Err(format!("line range {start}..={end} is out of range")); }
+            let actual = lines[start-1..end].iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join("\n");
+            if actual != expect { return Err(format!("line guard mismatch: actual '{}'", truncate_line(&actual))); }
+            let insertion = start - 1;
+            let ending = lines.get(end-1).map(|x| x.1.clone()).unwrap_or_default();
+            if !additions.is_empty() && additions.last().is_some_and(|x| x.1.is_empty()) { additions.last_mut().unwrap().1 = ending; }
+            lines.splice(insertion..end, additions);
+        }
+    }
+    Ok(lines.into_iter().map(|(body, ending)| format!("{body}{ending}")).collect())
+}
+
+fn truncate_line(line: &str) -> String {
+    let mut value: String = line.chars().take(200).collect();
+    if line.chars().count() > 200 { value.push_str("..."); }
+    value
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -1325,6 +1393,8 @@ pub fn propose_patch(
         let rel = match edit {
             PatchEdit::Replace { path, .. } => path.as_str(),
             PatchEdit::Write { path, .. } => path.as_str(),
+            PatchEdit::Insert { path, .. } => path.as_str(),
+            PatchEdit::ReplaceLines { path, .. } => path.as_str(),
         };
         distinct.insert(rel.to_string());
     }
@@ -1339,16 +1409,18 @@ pub fn propose_patch(
         (PathBuf, PatchOp, Option<String>, Option<String>, String),
     > = std::collections::BTreeMap::new();
     for (index, edit) in edits.into_iter().enumerate() {
-        let (rel, search, replace, content, is_replace) = match edit {
+        let (rel, search, replace, content, is_replace, line_edit) = match edit {
             PatchEdit::Replace {
                 path,
                 search,
                 replace,
-            } => (path, Some(search), Some(replace), None, true),
-            PatchEdit::Write { path, content } => (path, None, None, Some(content), false),
+            } => (path, Some(search), Some(replace), None, true, None),
+            PatchEdit::Write { path, content } => (path, None, None, Some(content), false, None),
+            PatchEdit::Insert { path, line, expect, content } => (path, None, None, Some(content), false, Some(LineEdit::Insert { line, expect })),
+            PatchEdit::ReplaceLines { path, start, end, expect, content } => (path, None, None, Some(content), false, Some(LineEdit::Replace { start, end, expect })),
         };
         let operation = index + 1;
-        let operation_name = if is_replace { "Replace" } else { "Write" };
+        let operation_name = match &line_edit { Some(LineEdit::Insert { .. }) => "Insert", Some(LineEdit::Replace { .. }) => "ReplaceLines", None if is_replace => "Replace", _ => "Write" };
         let (path, display) = resolve_in_project(&project.root, &rel)
             .map_err(|error| edit_operation_error(operation, operation_name, &rel, error))?;
         if path.exists() {
@@ -1382,7 +1454,12 @@ pub fn propose_patch(
                 (path.clone(), PatchOp::Create, None, None, String::new())
             }
         });
-        if is_replace {
+        if let Some(line_edit) = line_edit {
+            if !already_staged && !path.is_file() {
+                return Err(edit_operation_error(operation, operation_name, &rel, ServiceError::validation(format!("Line edit file must exist: {display}"))));
+            }
+            entry.4 = apply_line_edit(&entry.4, line_edit, &content.unwrap()).map_err(|message| edit_operation_error(operation, operation_name, &rel, ServiceError::validation(message)))?;
+        } else if is_replace {
             if !already_staged && !path.is_file() {
                 return Err(edit_operation_error(
                     operation,
