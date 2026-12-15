@@ -80,6 +80,17 @@ detected language resolve only against other undetected files. `exact` is false 
 than one candidate remains (`src-tauri/src/services/codemap/graph.rs:12-70`,
 `src-tauri/src/types/codemap.rs:130-136`).
 
+### Symbol summaries
+
+During extraction, `Symbol.summary` is filled from the first non-empty line of
+an item's existing documentation comment or docstring, trimmed and limited to
+500 characters. Rust reads adjacent outer `///` or `/** ... */` comments across
+attributes; TypeScript, TSX, and JavaScript read adjacent JSDoc comments,
+including comments above decorators; Python reads a function, method, or class
+whose first named body statement is a plain string. Parse or grammar failures
+leave summaries empty. Rust `#[doc = ...]` attributes and Python concatenated
+strings are not recognized.
+
 ### Commands
 
 All commands return `Result<_, String>`; command names below are registered in

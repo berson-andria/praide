@@ -486,6 +486,7 @@ Last updated: 2026-12-02
 │   │   │   │   ├── call_specs.rs
 │   │   │   │   ├── extract.rs
 │   │   │   │   ├── graph.rs
+│   │   │   │   ├── intent.rs
 │   │   │   │   ├── languages.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── service.rs
