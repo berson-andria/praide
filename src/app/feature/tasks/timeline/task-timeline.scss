@@ -35,7 +35,7 @@
 .turn {
   display: flex;
   flex-direction: column;
-  gap: var(--space-24);
+  gap: var(--space-6);
   min-width: 0;
 }
 
@@ -43,42 +43,13 @@
    Person's feedback
    ========================================================================== */
 .bubble {
-  width: 88%;
-  max-width: 100%;
+  width: 100%;
   margin-inline: auto;
-  padding: var(--space-12) var(--space-14);
+  padding: var(--space-8) var(--space-10);
   border: 1px solid color-mix(in srgb, var(--color-status-running) 28%, var(--color-surface-base));
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-chip);
   background: color-mix(in srgb, var(--color-status-running) 10%, var(--color-surface-base));
 
-  &__toggle {
-    display: grid;
-    grid-template-columns: 14px minmax(0, 1fr);
-    column-gap: var(--space-6);
-    width: 100%;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--color-text-primary);
-    font: var(--font-weight-medium) var(--font-size-prose) / var(--line-height-prose) var(--font-sans);
-    text-align: left;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--color-focus);
-      outline-offset: 4px;
-      border-radius: var(--radius-chip);
-    }
-  }
-  &__chevron {
-    margin-top: var(--space-4);
-    color: var(--color-status-running);
-    font-size: 14px;
-    transition: transform 120ms ease;
-  }
-  &__toggle[aria-expanded='true'] &__chevron {
-    transform: rotate(90deg);
-  }
   &__text {
     min-width: 0;
     white-space: pre-wrap;
@@ -130,6 +101,23 @@
   align-items: stretch;
   gap: var(--space-6);
   min-width: 0;
+
+  &.reply {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--space-8);
+
+    > :not(ng-icon) {
+      grid-column: 2;
+    }
+    > ng-icon {
+      grid-column: 1;
+      grid-row: 1;
+      align-self: start;
+      margin-top: 2px;
+      color: var(--color-text-muted);
+    }
+  }
 
   &__title {
     margin: 0;
@@ -198,13 +186,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
-  padding-left: var(--space-12);
   border-left: 1px solid var(--color-border-subtle);
 
   &__entry {
     margin: 0;
     color: var(--color-text-muted);
-    font-size: var(--font-size-small);
     line-height: var(--line-height-prose);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -431,8 +417,5 @@
 @media (prefers-reduced-motion: reduce) {
   .shape--running {
     animation: none;
-  }
-  .bubble__chevron {
-    transition: none;
   }
 }

@@ -11,7 +11,12 @@ import {
   signal,
 } from '@angular/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucideChevronDown, lucideChevronRight, lucideDiff } from '@ng-icons/lucide';
+import {
+  lucideChevronDown,
+  lucideChevronRight,
+  lucideCornerDownRight,
+  lucideDiff,
+} from '@ng-icons/lucide';
 import { PatchService } from '../../../core/services/patches/patch.service';
 import { FileIcon } from '../../../shared/components/file-icon';
 import { PatchThinkingEntry, PatchView, PatchSummary } from '../../../shared/models/agent.model';
@@ -28,7 +33,9 @@ export interface TimelineFileRef {
   selector: 'task-timeline',
   standalone: true,
   imports: [NgIcon, NgTemplateOutlet, FileIcon],
-  providers: [provideIcons({ lucideChevronDown, lucideChevronRight, lucideDiff })],
+  providers: [
+    provideIcons({ lucideChevronDown, lucideChevronRight, lucideDiff, lucideCornerDownRight }),
+  ],
   templateUrl: './task-timeline.html',
   styleUrl: './task-timeline.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

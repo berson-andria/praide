@@ -14,19 +14,17 @@
         @if (views()[item.patch.id]; as view) {
           @if (view.input?.kind === 'feedback') {
             <div class="bubble">
-              <button
+              <span
+                class="bubble__text"
+                [class.bubble__text--clamped]="!openBubbles().has(item.patch.id)"
+                >{{ view.input.text }}</span
+              >
+              <!-- <button
                 type="button"
                 class="bubble__toggle"
                 [attr.aria-expanded]="openBubbles().has(item.patch.id)"
                 (click)="toggleBubble(item.patch.id)"
-              >
-                <ng-icon name="lucideChevronRight" class="bubble__chevron" />
-                <span
-                  class="bubble__text"
-                  [class.bubble__text--clamped]="!openBubbles().has(item.patch.id)"
-                  >{{ view.input.text }}</span
-                >
-              </button>
+              ></button> -->
               @if (view.input.attachments.length) {
                 <ul class="bubble__files">
                   @for (attachment of view.input.attachments; track attachment.path) {
@@ -41,7 +39,10 @@
           }
         }
 
-        <article class="response">
+        <article class="response" [class.reply]="views()[item.patch.id]?.input?.kind === 'feedback'">
+          @if (views()[item.patch.id]?.input?.kind === 'feedback') {
+            <ng-icon name="lucideCornerDownRight" aria-hidden="true" />
+          }
           @if (views()[item.patch.id]; as view) {
             @if (view.input?.kind === 'task' && item.n > 1) {
               <p class="muted">Rerun with the updated task</p>
