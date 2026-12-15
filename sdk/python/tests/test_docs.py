@@ -54,6 +54,8 @@ class DocumentationTests(unittest.TestCase):
             "PraideError",
             "edit_replace",
             "edit_write",
+            "edit_insert",
+            "edit_replace_lines",
             "batch_item",
             "ModelResponse",
             "MockHost",

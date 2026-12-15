@@ -108,6 +108,27 @@ class MockHostTests(unittest.TestCase):
         for i in range(19):h._dispatch("patch.propose",{"title":"p","edits":[{"op":"write","path":f"p{i}","content":"x"}]})
         with self.assertRaises(Exception):h._dispatch("patch.propose",{"title":"p","edits":[{"op":"write","path":"last","content":"x"}]})
 
+    def test_shared_line_edit_fixture(self):
+        cases = json.loads((ROOT / "tests" / "fixtures" / "line_edits.json").read_text(encoding="utf-8"))
+        for index, case in enumerate(cases):
+            with self.subTest(name=case["name"]):
+                host = MockHost(self.fixture)
+                path = self.root / f"fixture-{index}.txt"
+                path.write_bytes(case["input"].encode("utf-8"))
+                edit = {"op": case["op"], "path": path.name, "content": case["content"]}
+                if case["op"] == "insert":
+                    edit.update(line=case["line"], expect=case["expect"])
+                else:
+                    edit.update(start=case["start"], end=case["end"], expect=case["expect"])
+                params = {"title": case["name"], "edits": [edit]}
+                if "expected" in case:
+                    host._dispatch("patch.propose", params)
+                    self.assertEqual(host.patches[0]["files"][0]["after"], case["expected"])
+                else:
+                    with self.assertRaises(Exception) as caught:
+                        host._dispatch("patch.propose", params)
+                    self.assertIn(case["error"], str(caught.exception))
+
     def test_proposals_and_canned_model(self):
         h=MockHost(self.fixture);h.hello=True
         for i in range(20):h._dispatch("tasks.propose",{"title":f"p{i}"})

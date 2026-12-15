@@ -37,6 +37,62 @@ ALLOW = {
     "notes.for_task",
     "run.finish",
 }
+
+
+def _apply_line_edit(text, op, line, start, end, expect, content):
+    first_lf = text.find("\n")
+    term = "\r\n" if first_lf > 0 and text[first_lf - 1] == "\r" else "\n"
+    lines, rest = [], text
+    while "\n" in rest:
+        raw, rest = rest.split("\n", 1)
+        if raw.endswith("\r"):
+            lines.append((raw[:-1], "\r\n"))
+        else:
+            lines.append((raw, "\n"))
+    if rest:
+        lines.append((rest, ""))
+
+    def additions(final_ending):
+        if not content:
+            return []
+        normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+        if normalized.endswith("\n"):
+            normalized = normalized[:-1]
+        parts = normalized.split("\n")
+        return [(value, term if i + 1 < len(parts) or final_ending else "") for i, value in enumerate(parts)]
+
+    if op == "insert":
+        if not content:
+            raise ValueError("insert content must not be empty")
+        if line < 1 or line > len(lines) + 1:
+            raise ValueError(f"line {line} is out of range")
+        if line <= len(lines) and expect is None:
+            raise ValueError("expect is required unless inserting at end of file")
+        if expect is not None:
+            actual = lines[line - 1][0] if line <= len(lines) else ""
+            expected = expect.replace("\r\n", "\n").removesuffix("\r")
+            if actual != expected:
+                raise ValueError(f"line guard mismatch: actual '{actual[:200]}{'...' if len(actual) > 200 else ''}'")
+        at = line - 1
+        added = additions(not text or text.endswith("\n"))
+        if at and not lines[at - 1][1]:
+            lines[at - 1] = (lines[at - 1][0], term)
+        if added and not added[-1][1] and at < len(lines):
+            added[-1] = (added[-1][0], term)
+        lines[at:at] = added
+    else:
+        if start < 1 or start > end or end > len(lines):
+            raise ValueError(f"line range {start}..={end} is out of range")
+        actual = "\n".join(value for value, _ in lines[start - 1:end])
+        expected = expect.replace("\r\n", "\n").removesuffix("\r")
+        if actual != expected:
+            raise ValueError(f"line guard mismatch: actual '{actual[:200]}{'...' if len(actual) > 200 else ''}'")
+        ending = lines[end - 1][1]
+        added = additions(bool(ending))
+        if added and not added[-1][1]:
+            added[-1] = (added[-1][0], ending)
+        lines[start - 1:end] = added
+    return "".join(value + ending for value, ending in lines)
 # Dispatcher and unknown-method contract: src-tauri/src/services/runs/rpc.rs:195-389.
 # Line framing, UTF-8 and 1 MiB limit: src-tauri/src/services/runs/rpc.rs:88-119.
 # Strict serde parameter structs / empty_params: src-tauri/src/services/runs/rpc.rs:24-70, 687-722.
@@ -622,11 +678,19 @@ class MockHost:
                 self._error("Validation", "runId may have at most 20 patches")
             staged = {}
             ops = {}
-            for e in edits:
-                if set(e) - {"op", "path", "content", "search", "replace"}:
+            for operation, e in enumerate(edits, 1):
+                if not isinstance(e, dict):
                     self._error("InvalidParams", "invalid patch edit", -32602)
                 path, name = self._file(e.get("path"))
                 op = e.get("op")
+                allowed = {
+                    "write": {"op", "path", "content"},
+                    "replace": {"op", "path", "search", "replace"},
+                    "insert": {"op", "path", "line", "expect", "content"},
+                    "replace_lines": {"op", "path", "start", "end", "expect", "content"},
+                }
+                if op not in allowed or set(e) - allowed[op]:
+                    self._error("InvalidParams", "invalid patch edit", -32602)
                 if op == "write":
                     if not isinstance(e.get("content"), str):
                         self._error("InvalidParams", "invalid patch edit", -32602)
@@ -639,7 +703,7 @@ class MockHost:
                     if name not in staged:
                         if not path.exists():
                             self._error("NotFound", f"Path not found: {name}")
-                        staged[name] = path.read_text(encoding="utf-8")
+                        staged[name] = path.read_bytes().decode("utf-8", "replace")
                     search = e.get("search", "")
                     count = staged[name].count(search) if search else 0
                     if count != 1:
@@ -648,6 +712,24 @@ class MockHost:
                             f"replace search must match exactly once (matched {count})",
                         )
                     staged[name] = staged[name].replace(search, e.get("replace", ""), 1)
+                    ops.setdefault(name, "modify")
+                elif op in ("insert", "replace_lines"):
+                    if name not in staged:
+                        if not path.is_file():
+                            self._error("Validation", f"Patch operation {operation} ({'Insert' if op == 'insert' else 'ReplaceLines'} {name}): Line edit file must exist: {name}")
+                        staged[name] = path.read_bytes().decode("utf-8", "replace")
+                    required = ("line", "content") if op == "insert" else ("start", "end", "expect", "content")
+                    if any(k not in e for k in required) or any(not isinstance(e[k], int) or isinstance(e[k], bool) for k in required if k in ("line", "start", "end")) or any(not isinstance(e[k], str) for k in required if k in ("expect", "content")):
+                        self._error("InvalidParams", "invalid patch edit", -32602)
+                    if op == "insert" and "expect" in e and e["expect"] is not None and not isinstance(e["expect"], str):
+                        self._error("InvalidParams", "invalid patch edit", -32602)
+                    try:
+                        staged[name] = _apply_line_edit(
+                            staged[name], op, e.get("line"), e.get("start"), e.get("end"), e.get("expect"), e["content"]
+                        )
+                    except ValueError as error:
+                        opname = "Insert" if op == "insert" else "ReplaceLines"
+                        self._error("Validation", f"Patch operation {operation} ({opname} {name}): {error}")
                     ops.setdefault(name, "modify")
                 else:
                     self._error("InvalidParams", "invalid patch edit", -32602)

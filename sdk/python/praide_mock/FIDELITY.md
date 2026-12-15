@@ -30,7 +30,7 @@ The mock approximates the app host. Rust remains authoritative and behavior can 
 | proposal title/text/subtask limits | `_dispatch` | `src-tauri/src/services/proposal_service.rs:43-61, 1198-1238` |
 | batch keys and dependsOnKey | `_dispatch` | `src-tauri/src/services/proposal_service.rs:1276-1309` |
 | patch edit/path/count limits | `_dispatch` | `src-tauri/src/services/runs/files.rs:32-35, 430-545` |
-| patch staged write/replace exact match | `_dispatch` | `src-tauri/src/services/runs/files.rs:430-520` |
+| patch staged write/replace exact match and sequential line insert/replace_lines guards, endings, and validation | `_dispatch`, `_apply_line_edit` | `src-tauri/src/services/runs/files.rs:430-520` |
 | patch recorded without disk write | `_dispatch` | `src-tauri/src/services/runs/files.rs:430-545` |
 | step outcomes and validations | `_dispatch` | `src-tauri/src/services/runs/rpc.rs:452-590` |
 | run finish outcomes and one-time finish | `_dispatch` | `src-tauri/src/services/runs/rpc.rs:724-766, 380-388` |

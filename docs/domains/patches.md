@@ -80,6 +80,14 @@ require an existing file or a file created earlier in the same patch, a
 non-empty search string, and exactly one match in the evolving text. Multiple
 replace edits on one file are applied in order. A write followed by replace on
 the same new path is valid and the replace searches the staged write content.
+Write edits replace a whole file. `insert` inserts content before a 1-based
+staged line and requires `expect` to match that line exactly, except at `N + 1`.
+`replace_lines` replaces an inclusive 1-based range guarded by `expect`, the old
+lines joined with `\n`; empty content deletes the range. Both line operations
+require an existing file or one staged by an earlier edit and use the staged
+text at that point in the edit sequence. Guard matching ignores a trailing `\r`.
+Inserted/replacement content uses the file's first line terminator (CRLF when
+the first terminator is CRLF, otherwise LF); untouched line endings remain as-is.
 Write edits replace a whole file. A path's first touch determines its net
 `op`, `before`, and `baseSha256`; later touches use the current resulting hash
 as their base and replace only `after`. A path first created remains a create.

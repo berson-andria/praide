@@ -104,9 +104,10 @@ Both methods are read-only and confined to the project. Paths cannot traverse ou
 | Python signature | Host method and parameters | Return / errors / limits |
 |---|---|---|
 | `patch.thinking(text)` | `patch.thinking`: `text` | Appends display-only thinking to the open step or patch level and returns `{}`. Stored in the append-only patch thinking file, with a 4 MiB per-patch ceiling. |
-| `patch.propose(title, edits, summary=None)` | `patch.propose`: required `title`, `edits`; optional `summary` | Returns `{patchId, files}` where each file has `path` and `op`. `edits` contains `edit_write(...)` or `edit_replace(...)` dictionaries. Errors include `Validation`, `PatchConflict`, `Io`, and `Corrupt`. The Rust host writes the pending result; Keep makes it permanent. Limits and lifecycle are described in [Patches](#patches). |
+| `patch.propose(title, edits, summary=None)` | `patch.propose`: required `title`, `edits`; optional `summary` | Returns `{patchId, files}` where each file has `path` and `op`. `edits` accepts `edit_write(...)`, `edit_replace(...)`, `edit_insert(...)`, or `edit_replace_lines(...)` dictionaries. Errors include `Validation`, `PatchConflict`, `Io`, and `Corrupt`. The Rust host writes the pending result; Keep makes it permanent. Limits and lifecycle are described in [Patches](#patches). |
 
 `edit_write(path, content)` builds `{"op": "write", "path": path, "content": content}`. `edit_replace(path, search, replace)` builds `{"op": "replace", "path": path, "search": search, "replace": replace}`.
+`edit_insert(path, line, content, expect=None)` inserts before a 1-based staged line; `expect` guards that line and is required except when appending at `N + 1`. `edit_replace_lines(path, start, end, expect, content)` replaces the inclusive staged line range; empty content deletes it. Both line helpers require an existing file, apply sequentially to staged text, and use the file's line ending.
 
 ### `models`
 
@@ -144,7 +145,7 @@ The host rejects unknown fields for new task/subtask payloads, batch items, meth
 
 ## Patches
 
-`edit_write(path, content)` creates a file or replaces its complete contents in the proposed result. `edit_replace(path, search, replace)` changes the staged text only when `search` is non-empty and matches exactly once. Edits are processed in order, so a `write` followed by a `replace` on the same path operates on the text produced by that write. A replace on a path that does not exist fails unless an earlier write in that patch staged it.
+`edit_write(path, content)` creates a file or replaces its complete contents in the proposed result. `edit_replace(path, search, replace)` changes the staged text only when `search` is non-empty and matches exactly once. `edit_insert` and `edit_replace_lines` apply guarded line changes to staged text; line numbers are 1-based, `insert` requires `expect` except at end of file, and empty `replace_lines` content deletes the range. Edits are processed in order, so later edits use the text produced by earlier edits. Line edits require an existing file unless an earlier edit staged it.
 
 A patch accepts 1–50 edits, touches at most 20 distinct files, and limits the combined after-text to 1 MiB. Resulting text files are also limited to 5 MiB each. A run can propose at most 20 patches. `patch.propose` preflights, journals, and writes the workspace files through the Rust host. The patch remains pending until Keep; nothing is permanent before then. Discard reverts journaled writes in the app and can require force if files changed externally.
 

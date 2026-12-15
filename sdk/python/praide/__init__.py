@@ -425,12 +425,38 @@ def batch_item(key, title, description=None, anchors=None, linked_note_ids=None,
     return {name: value for name, value in values.items() if value is not None}
 
 
-def edit_replace(path, search, replace):
+def edit_replace(path: str, search: str, replace: str) -> dict[str, str]:
     return {"op": "replace", "path": path, "search": search, "replace": replace}
 
 
-def edit_write(path, content):
+def edit_write(path: str, content: str) -> dict[str, str]:
     return {"op": "write", "path": path, "content": content}
+
+
+def edit_insert(path: str, line: int, content: str, expect: str | None = None) -> dict[str, Any]:
+    """Insert content before a 1-based line; expect guards that line when supplied."""
+    if not isinstance(line, int) or isinstance(line, bool) or line < 1:
+        raise ValueError("line must be a positive integer")
+    if expect is not None and not isinstance(expect, str):
+        raise TypeError("expect must be a string or None")
+    if not isinstance(content, str) or not content:
+        raise ValueError("content must be a non-empty string")
+    edit: dict[str, Any] = {"op": "insert", "path": path, "line": line, "content": content}
+    if expect is not None:
+        edit["expect"] = expect
+    return edit
+
+
+def edit_replace_lines(path: str, start: int, end: int, expect: str, content: str) -> dict[str, Any]:
+    """Replace the inclusive 1-based line range guarded by exact expected text."""
+    if not isinstance(start, int) or isinstance(start, bool) or start < 1:
+        raise ValueError("start must be a positive integer")
+    if not isinstance(end, int) or isinstance(end, bool) or end < start:
+        raise ValueError("end must be an integer greater than or equal to start")
+    if not isinstance(expect, str) or not isinstance(content, str):
+        raise TypeError("expect and content must be strings")
+    return {"op": "replace_lines", "path": path, "start": start, "end": end,
+            "expect": expect, "content": content}
 
 
 tasks = _Tasks()

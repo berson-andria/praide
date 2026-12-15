@@ -39,8 +39,6 @@ Last updated: 2026-12-02
 ├── sdk/
 │   └── python/
 │       ├── examples/
-│       │   ├── __pycache__/
-│       │   │   └── conversation.cpython-314.pyc
 │       │   ├── ask.py
 │       │   ├── conversation.py
 │       │   ├── edit_file.py
@@ -49,19 +47,9 @@ Last updated: 2026-12-02
 │       │   ├── propose_split.py
 │       │   └── steps.py
 │       ├── praide/
-│       │   ├── __pycache__/
-│       │   │   ├── __init__.cpython-313.pyc
-│       │   │   └── __init__.cpython-314.pyc
 │       │   ├── __init__.py
 │       │   └── py.typed
 │       ├── praide_mock/
-│       │   ├── __pycache__/
-│       │   │   ├── __init__.cpython-313.pyc
-│       │   │   ├── __init__.cpython-314.pyc
-│       │   │   ├── __main__.cpython-313.pyc
-│       │   │   ├── __main__.cpython-314.pyc
-│       │   │   ├── host.cpython-313.pyc
-│       │   │   └── host.cpython-314.pyc
 │       │   ├── FIDELITY.md
 │       │   ├── __init__.py
 │       │   ├── __main__.py
@@ -71,18 +59,8 @@ Last updated: 2026-12-02
 │       │   ├── edit-file.py
 │       │   └── steps.py
 │       ├── tests/
-│       │   ├── __pycache__/
-│       │   │   ├── __init__.cpython-314.pyc
-│       │   │   ├── test_default_workflow.cpython-313.pyc
-│       │   │   ├── test_default_workflow.cpython-314.pyc
-│       │   │   ├── test_docs.cpython-313.pyc
-│       │   │   ├── test_docs.cpython-314.pyc
-│       │   │   ├── test_mock_host.cpython-313.pyc
-│       │   │   ├── test_mock_host.cpython-314.pyc
-│       │   │   ├── test_output_limits.cpython-314.pyc
-│       │   │   ├── test_protocol.cpython-313.pyc
-│       │   │   └── test_protocol.cpython-314.pyc
 │       │   ├── fixtures/
+│       │   │   ├── line_edits.json
 │       │   │   └── mock.json
 │       │   ├── __init__.py
 │       │   ├── test_default_workflow.py
@@ -91,17 +69,6 @@ Last updated: 2026-12-02
 │       │   ├── test_output_limits.py
 │       │   └── test_protocol.py
 │       ├── workflows/
-│       │   ├── __pycache__/
-│       │   │   ├── context.cpython-313.pyc
-│       │   │   ├── context.cpython-314.pyc
-│       │   │   ├── history.cpython-313.pyc
-│       │   │   ├── history.cpython-314.pyc
-│       │   │   ├── main.cpython-313.pyc
-│       │   │   ├── main.cpython-314.pyc
-│       │   │   ├── parse.cpython-313.pyc
-│       │   │   ├── parse.cpython-314.pyc
-│       │   │   ├── prompts.cpython-313.pyc
-│       │   │   └── prompts.cpython-314.pyc
 │       │   ├── context.py
 │       │   ├── history.py
 │       │   ├── main.py
@@ -461,6 +428,7 @@ Last updated: 2026-12-02
 │   │   │   ├── directives/
 │   │   │   │   ├── auto-expand.ts
 │   │   │   │   ├── badge.directive.ts
+│   │   │   │   ├── clamp-overflow.ts
 │   │   │   │   ├── menu.directive.ts
 │   │   │   │   └── tooltip-title.ts
 │   │   │   ├── models/

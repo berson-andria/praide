@@ -428,55 +428,128 @@ pub enum PatchEdit {
 }
 
 enum LineEdit {
-    Insert { line: usize, expect: Option<String> },
-    Replace { start: usize, end: usize, expect: String },
+    Insert {
+        line: usize,
+        expect: Option<String>,
+    },
+    Replace {
+        start: usize,
+        end: usize,
+        expect: String,
+    },
 }
 
 fn apply_line_edit(text: &str, edit: LineEdit, content: &str) -> Result<String, String> {
-    let term = if text.as_bytes().windows(2).any(|w| w == b"\r\n") { "\r\n" } else { "\n" };
+    let term = match text.find('\n') {
+        Some(position) if position > 0 && text.as_bytes()[position - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    };
     let mut lines: Vec<(String, String)> = Vec::new();
     let mut rest = text;
     while let Some(pos) = rest.find('\n') {
         let raw = &rest[..pos];
-        let (body, ending) = raw.strip_suffix('\r').map_or((raw, "\n"), |body| (body, "\r\n"));
+        let (body, ending) = raw
+            .strip_suffix('\r')
+            .map_or((raw, "\n"), |body| (body, "\r\n"));
         lines.push((body.to_owned(), ending.to_owned()));
         rest = &rest[pos + 1..];
     }
-    if !rest.is_empty() { lines.push((rest.to_owned(), String::new())); }
-    let content = content.replace("\r\n", "\n").replace('\r', "\n");
-    let mut additions: Vec<(String, String)> = if content.is_empty() { Vec::new() } else {
-        let parts: Vec<&str> = content.split('\n').collect();
-        parts.iter().enumerate().map(|(i, s)| (s.to_string(), if i + 1 < parts.len() || text.ends_with('\n') { term.to_owned() } else { String::new() })).collect()
+    if !rest.is_empty() {
+        lines.push((rest.to_owned(), String::new()));
+    }
+    let additions_for = |content: &str, final_ending: bool| {
+        if content.is_empty() {
+            return Vec::new();
+        }
+        let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+        let normalized = normalized.strip_suffix('\n').unwrap_or(&normalized);
+        let parts: Vec<&str> = normalized.split('\n').collect();
+        parts
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let has_ending = index + 1 < parts.len() || final_ending;
+                (
+                    (*line).to_owned(),
+                    if has_ending {
+                        term.to_owned()
+                    } else {
+                        String::new()
+                    },
+                )
+            })
+            .collect::<Vec<_>>()
     };
     match edit {
         LineEdit::Insert { line, expect } => {
-            if line == 0 || line > lines.len() + 1 { return Err(format!("line {line} is out of range")); }
-            if line <= lines.len() && expect.is_none() { return Err("expect is required unless inserting at end of file".into()); }
+            if content.is_empty() {
+                return Err("insert content must not be empty".into());
+            }
+            if line == 0 || line > lines.len() + 1 {
+                return Err(format!("line {line} is out of range"));
+            }
+            if line <= lines.len() && expect.is_none() {
+                return Err("expect is required unless inserting at end of file".into());
+            }
             if let Some(expected) = expect {
                 let actual = lines.get(line - 1).map(|x| x.0.as_str()).unwrap_or("");
-                if actual != expected.trim_end_matches('\r') { return Err(format!("line guard mismatch: actual '{}'", truncate_line(actual))); }
+                let expected = expected.replace("\r\n", "\n");
+                if actual != expected.strip_suffix('\r').unwrap_or(&expected) {
+                    return Err(format!(
+                        "line guard mismatch: actual '{}'",
+                        truncate_line(actual)
+                    ));
+                }
             }
             let at = line - 1;
-            if at > 0 && lines.get(at - 1).is_some_and(|x| x.1.is_empty()) { lines[at - 1].1 = term.to_owned(); }
-            if !additions.is_empty() && additions.last().is_some_and(|x| x.1.is_empty()) && at < lines.len() { additions.last_mut().unwrap().1 = term.to_owned(); }
+            let mut additions = additions_for(content, text.is_empty() || text.ends_with('\n'));
+            if at > 0 && lines.get(at - 1).is_some_and(|x| x.1.is_empty()) {
+                lines[at - 1].1 = term.to_owned();
+            }
+            if !additions.is_empty()
+                && additions.last().is_some_and(|x| x.1.is_empty())
+                && at < lines.len()
+            {
+                additions.last_mut().unwrap().1 = term.to_owned();
+            }
             lines.splice(at..at, additions);
         }
         LineEdit::Replace { start, end, expect } => {
-            if start == 0 || start > end || end > lines.len() { return Err(format!("line range {start}..={end} is out of range")); }
-            let actual = lines[start-1..end].iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join("\n");
-            if actual != expect { return Err(format!("line guard mismatch: actual '{}'", truncate_line(&actual))); }
+            if start == 0 || start > end || end > lines.len() {
+                return Err(format!("line range {start}..={end} is out of range"));
+            }
+            let actual = lines[start - 1..end]
+                .iter()
+                .map(|x| x.0.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let expect = expect.replace("\r\n", "\n");
+            if actual != expect.strip_suffix('\r').unwrap_or(&expect) {
+                return Err(format!(
+                    "line guard mismatch: actual '{}'",
+                    truncate_line(&actual)
+                ));
+            }
             let insertion = start - 1;
-            let ending = lines.get(end-1).map(|x| x.1.clone()).unwrap_or_default();
-            if !additions.is_empty() && additions.last().is_some_and(|x| x.1.is_empty()) { additions.last_mut().unwrap().1 = ending; }
+            let ending = lines.get(end - 1).map(|x| x.1.clone()).unwrap_or_default();
+            let mut additions = additions_for(content, !ending.is_empty());
+            if !additions.is_empty() && additions.last().is_some_and(|x| x.1.is_empty()) {
+                additions.last_mut().unwrap().1 = ending;
+            }
             lines.splice(insertion..end, additions);
         }
     }
-    Ok(lines.into_iter().map(|(body, ending)| format!("{body}{ending}")).collect())
+    Ok(lines
+        .into_iter()
+        .map(|(body, ending)| format!("{body}{ending}"))
+        .collect())
 }
 
 fn truncate_line(line: &str) -> String {
     let mut value: String = line.chars().take(200).collect();
-    if line.chars().count() > 200 { value.push_str("..."); }
+    if line.chars().count() > 200 {
+        value.push_str("...");
+    }
     value
 }
 
@@ -1416,11 +1489,41 @@ pub fn propose_patch(
                 replace,
             } => (path, Some(search), Some(replace), None, true, None),
             PatchEdit::Write { path, content } => (path, None, None, Some(content), false, None),
-            PatchEdit::Insert { path, line, expect, content } => (path, None, None, Some(content), false, Some(LineEdit::Insert { line, expect })),
-            PatchEdit::ReplaceLines { path, start, end, expect, content } => (path, None, None, Some(content), false, Some(LineEdit::Replace { start, end, expect })),
+            PatchEdit::Insert {
+                path,
+                line,
+                expect,
+                content,
+            } => (
+                path,
+                None,
+                None,
+                Some(content),
+                false,
+                Some(LineEdit::Insert { line, expect }),
+            ),
+            PatchEdit::ReplaceLines {
+                path,
+                start,
+                end,
+                expect,
+                content,
+            } => (
+                path,
+                None,
+                None,
+                Some(content),
+                false,
+                Some(LineEdit::Replace { start, end, expect }),
+            ),
         };
         let operation = index + 1;
-        let operation_name = match &line_edit { Some(LineEdit::Insert { .. }) => "Insert", Some(LineEdit::Replace { .. }) => "ReplaceLines", None if is_replace => "Replace", _ => "Write" };
+        let operation_name = match &line_edit {
+            Some(LineEdit::Insert { .. }) => "Insert",
+            Some(LineEdit::Replace { .. }) => "ReplaceLines",
+            None if is_replace => "Replace",
+            _ => "Write",
+        };
         let (path, display) = resolve_in_project(&project.root, &rel)
             .map_err(|error| edit_operation_error(operation, operation_name, &rel, error))?;
         if path.exists() {
@@ -1456,9 +1559,22 @@ pub fn propose_patch(
         });
         if let Some(line_edit) = line_edit {
             if !already_staged && !path.is_file() {
-                return Err(edit_operation_error(operation, operation_name, &rel, ServiceError::validation(format!("Line edit file must exist: {display}"))));
+                return Err(edit_operation_error(
+                    operation,
+                    operation_name,
+                    &rel,
+                    ServiceError::validation(format!("Line edit file must exist: {display}")),
+                ));
             }
-            entry.4 = apply_line_edit(&entry.4, line_edit, &content.unwrap()).map_err(|message| edit_operation_error(operation, operation_name, &rel, ServiceError::validation(message)))?;
+            entry.4 =
+                apply_line_edit(&entry.4, line_edit, &content.unwrap()).map_err(|message| {
+                    edit_operation_error(
+                        operation,
+                        operation_name,
+                        &rel,
+                        ServiceError::validation(message),
+                    )
+                })?;
         } else if is_replace {
             if !already_staged && !path.is_file() {
                 return Err(edit_operation_error(
@@ -2932,6 +3048,343 @@ mod tests {
         project::ProjectState,
         service_error::{NoopSink, RecordingSink},
     };
+
+    #[test]
+    fn apply_line_edit_edge_cases() {
+        let insert = |text: &str, line, expect: Option<&str>, content: &str| {
+            apply_line_edit(
+                text,
+                LineEdit::Insert {
+                    line,
+                    expect: expect.map(str::to_owned),
+                },
+                content,
+            )
+        };
+        assert_eq!(insert("a\nb\n", 2, Some("b"), "x").unwrap(), "a\nx\nb\n");
+        assert_eq!(insert("a\nb", 1, Some("a"), "x").unwrap(), "x\na\nb");
+        assert_eq!(insert("a\n", 2, None, "x").unwrap(), "a\nx\n");
+        assert_eq!(insert("a", 2, None, "x").unwrap(), "a\nx");
+        assert_eq!(insert("", 1, None, "x\n").unwrap(), "x\n");
+        assert!(insert("", 1, None, "").is_err());
+        assert_eq!(
+            insert("one\r\ntwo\nthree", 2, Some("two"), "x").unwrap(),
+            "one\r\nx\r\ntwo\nthree"
+        );
+        assert_eq!(insert("x\n", 2, None, "a\nb").unwrap(), "x\na\nb\n");
+
+        assert_eq!(
+            insert("a\r\nb\r\n", 2, Some("b\r"), "x").unwrap(),
+            "a\r\nx\r\nb\r\n"
+        );
+        assert_eq!(
+            apply_line_edit(
+                "a\nb\n",
+                LineEdit::Replace {
+                    start: 2,
+                    end: 2,
+                    expect: "b\r".into(),
+                },
+                "x",
+            )
+            .unwrap(),
+            "a\nx\n"
+        );
+        assert_eq!(
+            apply_line_edit(
+                "a\nb\nc\n",
+                LineEdit::Replace {
+                    start: 2,
+                    end: 3,
+                    expect: "b\nc".into(),
+                },
+                "x\ny\n",
+            )
+            .unwrap(),
+            "a\nx\ny\n"
+        );
+        assert_eq!(
+            apply_line_edit(
+                "a\nb\n",
+                LineEdit::Replace {
+                    start: 2,
+                    end: 2,
+                    expect: "b".into(),
+                },
+                "",
+            )
+            .unwrap(),
+            "a\n"
+        );
+        assert_eq!(
+            apply_line_edit(
+                "a\nb",
+                LineEdit::Replace {
+                    start: 2,
+                    end: 2,
+                    expect: "b".into(),
+                },
+                "x",
+            )
+            .unwrap(),
+            "a\nx"
+        );
+        assert_eq!(
+            apply_line_edit(
+                "a\nb\n",
+                LineEdit::Replace {
+                    start: 2,
+                    end: 2,
+                    expect: "b".into(),
+                },
+                "",
+            )
+            .unwrap(),
+            "a\n"
+        );
+        assert!(apply_line_edit(
+            "a\n",
+            LineEdit::Replace {
+                start: 0,
+                end: 1,
+                expect: "".into()
+            },
+            "x"
+        )
+        .is_err());
+        assert!(apply_line_edit(
+            "a\n",
+            LineEdit::Replace {
+                start: 2,
+                end: 1,
+                expect: "".into()
+            },
+            "x"
+        )
+        .is_err());
+        assert!(insert("a\n", 3, None, "x").is_err());
+    }
+
+    #[test]
+    fn shared_line_edit_fixture_matches_rust_service() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../sdk/python/tests/fixtures/line_edits.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let content = case["content"].as_str().unwrap();
+            let edit = match case["op"].as_str().unwrap() {
+                "insert" => LineEdit::Insert {
+                    line: case["line"].as_u64().unwrap() as usize,
+                    expect: case["expect"].as_str().map(str::to_owned),
+                },
+                "replace_lines" => LineEdit::Replace {
+                    start: case["start"].as_u64().unwrap() as usize,
+                    end: case["end"].as_u64().unwrap() as usize,
+                    expect: case["expect"].as_str().unwrap().to_owned(),
+                },
+                op => panic!("unknown fixture operation: {op}"),
+            };
+            let result = apply_line_edit(case["input"].as_str().unwrap(), edit, content);
+            if let Some(expected) = case["expected"].as_str() {
+                assert_eq!(result.unwrap(), expected, "{}", case["name"]);
+            } else {
+                let error = result.unwrap_err();
+                assert!(
+                    error.contains(case["error"].as_str().unwrap()),
+                    "{}: {error}",
+                    case["name"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn propose_line_edits_validate_and_stage_sequentially() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("lines.txt"), "top\nmiddle\nbottom").unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+
+        let mismatch = propose(
+            project.as_ref(),
+            "line-mismatch",
+            &task_id,
+            dir.path(),
+            vec![PatchEdit::ReplaceLines {
+                path: "lines.txt".into(),
+                start: 2,
+                end: 2,
+                expect: "wrong".into(),
+                content: "changed".into(),
+            }],
+            "mismatch",
+            None,
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(mismatch.code, ServiceErrorCode::Validation);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("lines.txt")).unwrap(),
+            "top\nmiddle\nbottom"
+        );
+
+        let missing = propose(
+            project.as_ref(),
+            "line-missing",
+            &task_id,
+            dir.path(),
+            vec![PatchEdit::Insert {
+                path: "missing.txt".into(),
+                line: 1,
+                expect: None,
+                content: "x".into(),
+            }],
+            "missing",
+            None,
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(missing.code, ServiceErrorCode::Validation);
+        assert!(!dir.path().join("missing.txt").exists());
+
+        let patch = propose(
+            project.as_ref(),
+            "line-sequential",
+            &task_id,
+            dir.path(),
+            vec![
+                PatchEdit::Replace {
+                    path: "lines.txt".into(),
+                    search: "middle".into(),
+                    replace: "center".into(),
+                },
+                PatchEdit::Insert {
+                    path: "lines.txt".into(),
+                    line: 2,
+                    expect: Some("center".into()),
+                    content: "new".into(),
+                },
+                PatchEdit::Insert {
+                    path: "lines.txt".into(),
+                    line: 5,
+                    expect: None,
+                    content: "last".into(),
+                },
+            ],
+            "sequential",
+            None,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(patch.files[0].after, "top\nnew\ncenter\nbottom\nlast");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("lines.txt")).unwrap(),
+            "top\nnew\ncenter\nbottom\nlast"
+        );
+
+        fs::write(dir.path().join("order.txt"), "top\nmiddle\nbottom\n").unwrap();
+        let bottom_to_top = propose(
+            project.as_ref(),
+            "line-bottom-up",
+            &task_id,
+            dir.path(),
+            vec![
+                PatchEdit::Insert {
+                    path: "order.txt".into(),
+                    line: 3,
+                    expect: Some("bottom".into()),
+                    content: "below".into(),
+                },
+                PatchEdit::Insert {
+                    path: "order.txt".into(),
+                    line: 1,
+                    expect: Some("top".into()),
+                    content: "above".into(),
+                },
+            ],
+            "bottom to top",
+            None,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(
+            bottom_to_top.files[0].after,
+            "above\ntop\nmiddle\nbelow\nbottom\n"
+        );
+
+        let denied = propose(
+            project.as_ref(),
+            "line-denied",
+            &task_id,
+            dir.path(),
+            vec![PatchEdit::Insert {
+                path: ".env".into(),
+                line: 1,
+                expect: None,
+                content: "secret".into(),
+            }],
+            "denied",
+            None,
+            &sink,
+        )
+        .unwrap_err();
+        assert_eq!(denied.code, ServiceErrorCode::Validation);
+    }
+
+    #[test]
+    fn line_edit_second_propose_preserves_original_journal_base_and_counts_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = b"first\nsecond\n";
+        fs::write(dir.path().join("lines.txt"), original).unwrap();
+        let (_state, project, task_id) = test_project(dir.path());
+        let sink = RecordingSink::default();
+        create_test_running_patch(project.as_ref(), "line-repropose", &task_id).unwrap();
+        let first = propose_patch(
+            project.as_ref(),
+            "line-repropose",
+            &task_id,
+            dir.path(),
+            vec![PatchEdit::Insert {
+                path: "lines.txt".into(),
+                line: 2,
+                expect: Some("second".into()),
+                content: "inserted".into(),
+            }],
+            "first",
+            None,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(first.proposed_edit_count, 1);
+        let second = propose_patch(
+            project.as_ref(),
+            "line-repropose",
+            &task_id,
+            dir.path(),
+            vec![PatchEdit::ReplaceLines {
+                path: "lines.txt".into(),
+                start: 1,
+                end: 1,
+                expect: "first".into(),
+                content: "updated".into(),
+            }],
+            "second",
+            None,
+            &sink,
+        )
+        .unwrap();
+        assert_eq!(second.proposed_edit_count, 2);
+        assert_eq!(
+            second.files[0].base_sha256.as_deref(),
+            Some(sha256(original).as_str())
+        );
+        assert_eq!(second.files[0].after, "updated\ninserted\nsecond\n");
+        assert_eq!(
+            fs::read(dir.path().join("lines.txt")).unwrap(),
+            b"updated\ninserted\nsecond\n"
+        );
+    }
 
     #[test]
     fn confinement_rejects_unsafe_paths_and_accepts_nested() {

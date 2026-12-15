@@ -479,7 +479,7 @@ The first SDK call automatically performs the `hello` handshake. API version
 | `step.finish` | `{ "subtaskId": string, "outcome": "needs_review" \| "failed", "summary"?: string, "reason"?: string }` | `null` |
 | `files.read` | `{ "path": string, "maxBytes"?: number }` | `{ "path", "text", "truncated", "bytes", "sha256" }` |
 | `files.list` | `{ "path"?: string, "maxEntries"?: number }` | `{ "name", "kind": "file" \| "dir", "size"? }[]` |
-| `patch.propose` | `{ "title": string, "summary"?: string, "edits": [{ "op": "replace", "path", "search", "replace"} \| {"op":"write","path","content"}] }` | `{ "patchId", "files": [{"path","op"}] }` |
+| `patch.propose` | `{ "title": string, "summary"?: string, "edits": [{ "op": "replace", "path", "search", "replace"} \| {"op":"write","path","content"} \| {"op":"insert","path","line","expect"?,"content"} \| {"op":"replace_lines","path","start","end","expect","content"}] }` | `{ "patchId", "files": [{"path","op"}] }` |
 | `patch.thinking` | `{ "text": string }` | `{}` |
 
 `models.complete` accepts at most 100 messages and 1,000,000 message-content

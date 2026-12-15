@@ -1,0 +1,9 @@
+[
+  {"name":"insert x","op":"insert","input":"","line":1,"expect":null,"content":"x","expected":"x\n"},
+  {"name":"insert x newline","op":"insert","input":"","line":1,"expect":null,"content":"x\n","expected":"x\n"},
+  {"name":"insert blank line","op":"insert","input":"","line":1,"expect":null,"content":"\n","expected":"\n"},
+  {"name":"insert x two newlines","op":"insert","input":"","line":1,"expect":null,"content":"x\n\n","expected":"x\n\n"},
+  {"name":"guard trailing carriage return","op":"replace_lines","input":"old\n","start":1,"end":1,"expect":"old\r","content":"new","expected":"new\n"},
+  {"name":"guard mismatch","op":"replace_lines","input":"old\n","start":1,"end":1,"expect":"wrong","content":"new","error":"line guard mismatch"},
+  {"name":"empty insert rejected","op":"insert","input":"","line":1,"expect":null,"content":"","error":"insert content must not be empty"}
+]
