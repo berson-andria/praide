@@ -19,28 +19,43 @@
 
 ---
 
-## The Vision
+### Why Praide?
 
-Most AI coding tools retrieve context as a probabilistic black box and wrap it in a hardcoded chat interface. Praide takes a different approach:
+Most developers do not need to write a coding agent from scratch. For coding conventions, repository guidance, and many routine tasks, `AGENTS.md` and an existing IDE agent are the simpler choice. Even more advanced workflows may be possible with an IDE's hooks, commands, or extensions.
 
-> **The IDE provides Tasks, Notes, and a Living Code Map; the user programs the Agent in Python.**
+Praide is aimed at a different friction: **what if you want to change the agent's execution system, not just its instructions?** A prompt can ask an agent to plan, test, or recover from failure. A programmable harness can define when those stages run, how state moves between them, and which checks must pass before work proceeds.
 
-Praide separates discovery from extraction. A code map gives the model structured symbol and reference information instead of dumping whole project files into every prompt. Tasks and contextual notes retain the work to be done and the decisions around it.
+**Start with a useful workflow. Copy it. Change the harness to fit the way you build.**
 
-The IDE is an open host rather than a closed agent. Project, global, and bundled Python workflows communicate with Rust over JSON-RPC and use the first-class SDK to read tasks and notes, inspect run context, report progress, read selected project files, and propose work.
+Praide is being developed as an IDE and host for programmable coding workflows, rather than another one-size-fits-all coding agent. The goal is to let developers adopt an existing workflow first and customize orchestration only when they actually need to. This direction is under development; the experience described below is a target, not a claim about the current preview.
 
-Praide is a preview release, not a stable release. It has been tested on
-Windows only; macOS and Linux are untested. Runs, workflows, trust review, the
-choice dialog, proposals, and patches are not part of the supported release
-surface yet and will be redesigned.
+### Planned Default Experience: From Idea to Verified Code
 
-The app contacts GitHub at launch to check for updates.
+The proposed bundled workflow combines complementary parts of two existing methodologies:
 
-Praide is a native desktop application: Rust owns Praide records and host
-services; Angular owns UI state, settings, and lightweight workspace file
-operations; Python workflows communicate with Rust over JSON-RPC.
+1. **Brainstorm with BMAD:** explore the problem, user needs, constraints, and possible approaches.
+2. **Plan with BMAD:** produce requirements, architectural decisions, acceptance criteria, and a structured plan.
+3. **Hand off explicitly:** translate the planning artifacts into an execution contract while preserving decisions, dependencies, and acceptance criteria.
+4. **Execute with GSD (Get Shit Done):** break the plan into actionable work, implement, track progress, and verify outcomes.
+5. **Adapt the harness:** copy the bundled workflow into a project and modify stages, model choices, context retrieval, review gates, or recovery behavior.
 
----
+The intent is **not** to stack two complete methodologies and duplicate their planning. BMAD owns discovery and high-level planning; GSD owns task execution and verification. The handoff needs a clear, inspectable format.
+
+**Status:** This BMAD-to-GSD workflow is a proposed direction and is **not implemented or validated in the current preview**. Integration details, compatibility, licensing, and the actual developer experience still need to be evaluated. The existing bundled default workflow is a separate, preliminary implementation.
+
+### The Vision
+
+**The IDE provides structured context and host services; developers can program the agent harness in Python.**
+
+Praide separates discovery from extraction. A code map provides structured symbol and reference information instead of relying only on whole-file prompts. Tasks and contextual notes retain the work to be done and the decisions around it.
+
+The IDE is intended as an open host rather than a closed agent. Project, global, and bundled Python workflows communicate with Rust over JSON-RPC through an SDK. The longer-term product goal is a low-friction path from using a bundled workflow to inspecting, copying, and adapting its orchestration.
+
+This is not a claim that programmable workflows always outperform conventional agents. The hypothesis is that they become valuable when developers need enforceable stages, specialized tools, deliberate context policies, or experiment-friendly orchestration. We intend to evaluate task success, acceptance-criteria coverage, time, token use, and manual interventions against a conventional IDE agent baseline.
+
+**Preview release, not stable:** Windows is the only tested platform; macOS and Linux are untested. Runs, workflows, trust review, the choice dialog, proposals, and patches are outside the supported release surface and will be redesigned. The editor, terminal, explorer, Git tools, LSP bridge, settings, code-map services, task/note/run/proposal services, and Python SDK have implementations, but that does not mean the proposed end-to-end experience is ready. Patch review controls and a proposal inbox are not implemented. The app contacts GitHub at launch to check for updates.
+
+Praide is a native desktop application: Rust owns records and host services; Angular owns UI state, settings, and lightweight workspace file operations; Python workflows communicate with Rust over JSON-RPC.
 
 ## Core Pillars
 
