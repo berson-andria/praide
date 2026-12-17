@@ -12,7 +12,8 @@ use super::languages;
 use super::store::{FileRecord, Store};
 use super::tree;
 use crate::types::codemap::{
-    Extracted, IndexProgress, IndexStats, Link, MissingLanguage, Symbol, TreeNode,
+    ExternalCall, Extracted, IndexProgress, IndexStats, Link, LinkBrief, MissingLanguage, Outline,
+    Symbol, SymbolBrief, SymbolView, TreeNode,
 };
 use tauri_plugin_log::log::info;
 
@@ -24,6 +25,75 @@ const OTHER: &str = "other";
 pub struct CodeMapService {
     root: PathBuf,
     store: Store,
+}
+
+pub enum SymbolTarget<'a> {
+    Id(&'a str),
+    Qualified {
+        file: &'a str,
+        qualified_name: &'a str,
+    },
+}
+pub enum OutlineTarget<'a> {
+    File(&'a str),
+    Symbol(&'a str),
+}
+
+fn link_brief(link: Link) -> LinkBrief {
+    LinkBrief {
+        symbol: SymbolBrief::from(&link.symbol),
+        exact: link.exact,
+    }
+}
+
+fn resolve_callees(
+    caller: &Symbol,
+    calls: &[crate::types::codemap::CallRef],
+    mut named: impl FnMut(&str) -> Vec<Symbol>,
+) -> Vec<Link> {
+    let family = languages::family(&caller.file);
+    let mut links = Vec::new();
+    for call in calls {
+        let candidates: Vec<Symbol> = named(&call.name)
+            .into_iter()
+            .filter(|s| languages::family(&s.file) == family)
+            .collect();
+        let resolved = resolve_call(caller, call, &candidates);
+        let exact = resolved.len() == 1;
+        links.extend(resolved.into_iter().map(|target| Link {
+            symbol: target.clone(),
+            exact,
+        }));
+    }
+    links
+}
+
+fn resolve_call<'a>(
+    caller: &Symbol,
+    call: &crate::types::codemap::CallRef,
+    candidates: &'a [Symbol],
+) -> Vec<&'a Symbol> {
+    graph::resolve(caller, call, candidates)
+}
+
+fn leading_lines(source: &str, start: usize) -> Vec<String> {
+    let Some(prefix) = source.get(..start) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for line in prefix.lines().rev().take(20) {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty()
+            || !["//", "/*", "*", "#[", "#", "@"]
+                .iter()
+                .any(|m| trimmed.starts_with(m))
+        {
+            break;
+        }
+        result.push(line.to_string());
+    }
+    result.reverse();
+    result
 }
 
 impl CodeMapService {
@@ -268,27 +338,9 @@ impl CodeMapService {
         let Some(caller) = self.store.symbol(id)? else {
             return Ok(Vec::new());
         };
-        let mut links = Vec::new();
-
-        for call in self.store.calls_of(id) {
-            let caller_family = languages::family(&caller.file);
-            let named: Vec<Symbol> = self
-                .store
-                .callable_named(&call.name)
-                .into_iter()
-                .filter(|candidate| languages::family(&candidate.file) == caller_family)
-                .collect();
-            let resolved = graph::resolve(&caller, &call, &named);
-            let exact = resolved.len() == 1;
-            for target in resolved {
-                links.push(Link {
-                    symbol: target.clone(),
-                    exact,
-                });
-            }
-        }
-
-        Ok(links)
+        Ok(resolve_callees(&caller, &self.store.calls_of(id), |name| {
+            self.store.callable_named(name)
+        }))
     }
 
     /// All function calls to a function or method (its callers).
@@ -315,7 +367,7 @@ impl CodeMapService {
                 .into_iter()
                 .filter(|candidate| languages::family(&candidate.file) == caller_family)
                 .collect();
-            let found = graph::resolve(&caller, &call, &named);
+            let found = resolve_call(&caller, &call, &named);
             if !found.iter().any(|s| s.id == target.id) {
                 continue;
             }
@@ -338,6 +390,226 @@ impl CodeMapService {
         self.store.search(query, limit)
     }
 
+    pub fn find(&self, query: &str, limit: usize) -> Result<Vec<SymbolBrief>, String> {
+        Ok(self
+            .store
+            .search(query, limit.clamp(1, 50))?
+            .iter()
+            .map(SymbolBrief::from)
+            .collect())
+    }
+
+    pub fn outline(&self, target: OutlineTarget<'_>) -> Result<Outline, String> {
+        let (file, symbols, fresh) = match target {
+            OutlineTarget::File(file) => {
+                let (symbols, _) = self.extract_current(file)?;
+                let cached = self.store.symbols_for_file(file)?;
+                let fresh = symbols.len() == cached.len()
+                    && symbols.iter().all(|s| {
+                        cached
+                            .iter()
+                            .any(|old| old.id == s.id && old.body_hash == s.body_hash)
+                    });
+                (file.to_string(), symbols, fresh)
+            }
+            OutlineTarget::Symbol(id) => {
+                let Some(parent) = self.store.symbol(id)? else {
+                    return Err(format!("not found: {id}"));
+                };
+                let (symbols, _) = self.extract_current(&parent.file)?;
+                let cached = self.store.symbols_for_file(&parent.file)?;
+                let fresh = symbols.len() == cached.len()
+                    && symbols.iter().all(|s| {
+                        cached
+                            .iter()
+                            .any(|old| old.id == s.id && old.body_hash == s.body_hash)
+                    });
+                let members = symbols
+                    .into_iter()
+                    .filter(|s| s.parent.as_deref() == Some(parent.qualified_name.as_str()))
+                    .collect();
+                (parent.file, members, fresh)
+            }
+        };
+        let truncated = symbols.len() > 500;
+        Ok(Outline {
+            file,
+            symbols: symbols.iter().take(500).map(SymbolBrief::from).collect(),
+            fresh,
+            truncated,
+        })
+    }
+
+    fn extract_current(
+        &self,
+        file: &str,
+    ) -> Result<(Vec<Symbol>, Vec<crate::types::codemap::CallRef>), String> {
+        let path = Path::new(file);
+        let Some(lang) = languages::detect(path) else {
+            return Err(format!("unsupported language: {file}"));
+        };
+        if !languages::is_installed(lang) {
+            return Err(format!("unsupported language: {lang}"));
+        }
+        let full = self.root.join(path);
+        let source = fs::read_to_string(&full).map_err(|e| format!("io: {e}"))?;
+        let extracted = Extractor::new()
+            .extract(lang, file, &source)
+            .map_err(|e| format!("unsupported language: {e}"))?;
+        Ok((extracted.symbols, extracted.calls))
+    }
+
+    pub fn symbol_view(
+        &self,
+        target: SymbolTarget<'_>,
+        include_leading: bool,
+        include_links: bool,
+        links_limit: usize,
+    ) -> Result<SymbolView, String> {
+        let cached = match target {
+            SymbolTarget::Id(id) => match self.store.symbol(id)? {
+                Some(symbol) => symbol,
+                None => {
+                    let (file, _) = id
+                        .split_once("::")
+                        .ok_or_else(|| format!("not found: {id}"))?;
+                    self.extract_current(file)?
+                        .0
+                        .into_iter()
+                        .find(|s| s.id == id)
+                        .ok_or_else(|| format!("not found: {id}"))?
+                }
+            },
+            SymbolTarget::Qualified {
+                file,
+                qualified_name,
+            } => self
+                .store
+                .symbols_for_file(file)?
+                .into_iter()
+                .find(|s| s.qualified_name == qualified_name)
+                .ok_or_else(|| format!("not found: {file}::{qualified_name}"))?,
+        };
+        let full = self.root.join(&cached.file);
+        let source = fs::read_to_string(full).map_err(|e| format!("io: {e}"))?;
+        let Some(lang) = languages::detect(Path::new(&cached.file)) else {
+            return Err(format!("unsupported language: {}", cached.file));
+        };
+        if !languages::is_installed(lang) {
+            return Err(format!("unsupported language: {lang}"));
+        }
+        let extracted = Extractor::new()
+            .extract(lang, &cached.file, &source)
+            .map_err(|e| format!("unsupported language: {e}"))?;
+        let current = extracted
+            .symbols
+            .iter()
+            .find(|s| s.id == cached.id)
+            .ok_or_else(|| format!("not found: {}", cached.id))?;
+        let start = source[..current.start_byte.min(source.len())]
+            .rfind('\n')
+            .map_or(0, |i| i + 1);
+        let raw = source.get(start..current.end_byte).unwrap_or("");
+        let truncated = raw.chars().count() > 20_000;
+        let body: String = raw.chars().take(20_000).collect();
+        let leading = if include_leading {
+            leading_lines(&source, start)
+        } else {
+            Vec::new()
+        };
+        let limit = links_limit.clamp(1, 25);
+        let (callers, callees, external_calls, callers_total, callees_total, links_truncated) =
+            if include_links && current.kind.is_callable() {
+                let all_callers = self.callers_of(&cached.id)?;
+                let all_callees = resolve_callees(
+                    current,
+                    &extracted
+                        .calls
+                        .iter()
+                        .filter(|c| c.from == current.id)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    |name| {
+                        let mut cached: Vec<Symbol> = self
+                            .store
+                            .callable_named(name)
+                            .into_iter()
+                            .filter(|s| s.file != cached.file)
+                            .collect();
+                        for fresh in &extracted.symbols {
+                            if fresh.name == name
+                                && fresh.kind.is_callable()
+                                && !cached.iter().any(|s| s.id == fresh.id)
+                            {
+                                cached.push(fresh.clone());
+                            }
+                        }
+                        cached
+                    },
+                );
+                let mut external = Vec::new();
+                for call in extracted.calls.iter().filter(|c| c.from == current.id) {
+                    let mut candidates: Vec<Symbol> = self
+                        .store
+                        .callable_named(&call.name)
+                        .into_iter()
+                        .filter(|s| s.file != cached.file)
+                        .collect();
+                    candidates.extend(
+                        extracted
+                            .symbols
+                            .iter()
+                            .filter(|s| s.name == call.name && s.kind.is_callable())
+                            .cloned(),
+                    );
+                    if resolve_call(current, call, &candidates).is_empty() {
+                        let item = ExternalCall {
+                            name: call.name.clone(),
+                            qualifier: call.qualifier.clone(),
+                        };
+                        if !external.contains(&item) {
+                            external.push(item);
+                        }
+                    }
+                }
+                let ct = all_callers.len();
+                let et = all_callees.len();
+                let truncated_links = ct > limit || et > limit || external.len() > 25;
+                external.truncate(25);
+                (
+                    all_callers
+                        .into_iter()
+                        .take(limit)
+                        .map(link_brief)
+                        .collect(),
+                    all_callees
+                        .into_iter()
+                        .take(limit)
+                        .map(link_brief)
+                        .collect(),
+                    external,
+                    ct,
+                    et,
+                    truncated_links,
+                )
+            } else {
+                (Vec::new(), Vec::new(), Vec::new(), 0, 0, false)
+            };
+        Ok(SymbolView {
+            symbol: SymbolBrief::from(current),
+            source: body,
+            leading,
+            fresh: current.body_hash == cached.body_hash,
+            truncated,
+            callers,
+            callees,
+            callers_total,
+            callees_total,
+            external_calls,
+            links_truncated,
+        })
+    }
+
     /// Get a symbol by its ID.
     pub fn symbol(&self, id: &str) -> Result<Option<Symbol>, String> {
         self.store.symbol(id)
@@ -350,8 +622,8 @@ impl CodeMapService {
             .map_err(|e| format!("failed to read {}: {}", symbol.file, e))?;
         let start = symbol.start_byte;
         let end = symbol.end_byte;
-        if end <= source.len() {
-            Ok(source[start..end].to_string())
+        if let Some(text) = source.get(start..end) {
+            Ok(text.to_string())
         } else {
             Err(format!(
                 "symbol range [{}, {}) out of bounds for file with {} bytes",
@@ -445,6 +717,176 @@ mod tests {
                 &Extracted { symbols, calls },
             )
             .unwrap();
+    }
+
+    #[test]
+    fn symbol_view_uses_fresh_source_and_callees_but_cached_callers() {
+        crate::services::codemap::languages::test_support::ensure("typescript");
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let file = "src.ts";
+        let indexed = "function oldTarget() {}\nexport function work() { oldTarget(); }\n";
+        fs::write(dir.path().join(file), indexed).unwrap();
+        let mut ex = Extractor::new();
+        let parsed = ex.extract("typescript", file, indexed).unwrap();
+        let work = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "work")
+            .unwrap()
+            .clone();
+        let target = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "oldTarget")
+            .unwrap()
+            .clone();
+        let caller = stored_symbol("caller.ts", "caller", "caller");
+        add_record(&mut svc, file, parsed.symbols, parsed.calls);
+        add_record(
+            &mut svc,
+            "caller.ts",
+            vec![caller.clone()],
+            vec![CallRef {
+                from: caller.id.clone(),
+                name: "work".into(),
+                qualifier: None,
+                kind: CallKind::Bare,
+            }],
+        );
+        fs::write(
+            dir.path().join(file),
+            "function newTarget() {}\r\nexport function work() { newTarget(); }\r\n",
+        )
+        .unwrap();
+        let view = svc
+            .symbol_view(SymbolTarget::Id(&work.id), false, true, 25)
+            .unwrap();
+        assert!(!view.fresh);
+        assert!(view.source.starts_with("export function work"));
+        assert_eq!(view.callees.len(), 1);
+        assert_eq!(view.callees[0].symbol.name, "newTarget");
+        assert!(view.callers.iter().any(|l| l.symbol.id == caller.id));
+        assert!(!view.callees.iter().any(|l| l.symbol.id == target.id));
+        let round_trip = svc
+            .symbol_view(
+                SymbolTarget::Id(&view.callees[0].symbol.id),
+                false,
+                false,
+                25,
+            )
+            .unwrap();
+        assert_eq!(round_trip.symbol.id, view.callees[0].symbol.id);
+    }
+
+    #[test]
+    fn source_and_outline_are_safe_for_unicode_crlf_and_stale_offsets() {
+        crate::services::codemap::languages::test_support::ensure("typescript");
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let path = "a.ts";
+        let source = "// λ\r\nclass Box {\r\n  run() {}\r\n}\r\n";
+        fs::write(dir.path().join(path), source).unwrap();
+        let mut ex = Extractor::new();
+        let parsed = ex.extract("typescript", path, source).unwrap();
+        let method = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "run")
+            .unwrap()
+            .clone();
+        add_record(&mut svc, path, parsed.symbols, parsed.calls);
+        let view = svc
+            .symbol_view(SymbolTarget::Id(&method.id), true, true, 100)
+            .unwrap();
+        assert!(view.source.starts_with("  run"));
+        assert!(view.leading.is_empty());
+        assert!(view.callers.is_empty() && view.callees.is_empty());
+        let outline = svc
+            .outline(OutlineTarget::Symbol("a.ts::Box::class"))
+            .unwrap();
+        assert!(outline.symbols.iter().any(|s| s.id == method.id));
+        let mut stale = method;
+        stale.start_byte = 2;
+        stale.end_byte = source.len() + 3;
+        assert!(svc.symbol_source(&stale).is_err());
+    }
+
+    #[test]
+    fn rust_impl_method_includes_attributes_and_doc_comments() {
+        crate::services::codemap::languages::test_support::ensure("rust");
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let source =
+            "struct Boxed;\nimpl Boxed {\n    /// docs\n    #[inline]\n    fn run(&self) {}\n}\n";
+        fs::write(dir.path().join("a.rs"), source).unwrap();
+        let parsed = Extractor::new().extract("rust", "a.rs", source).unwrap();
+        let method = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "run")
+            .unwrap()
+            .clone();
+        add_record(&mut svc, "a.rs", parsed.symbols, parsed.calls);
+        let view = svc
+            .symbol_view(SymbolTarget::Id(&method.id), true, false, 1)
+            .unwrap();
+        assert_eq!(view.leading, vec!["    /// docs", "    #[inline]"]);
+    }
+
+    #[test]
+    fn symbol_view_reports_external_and_ambiguous_calls_with_caps_and_totals() {
+        crate::services::codemap::languages::test_support::ensure("typescript");
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let source = "export function run() { foo(); mystery(); }\n";
+        fs::write(dir.path().join("run.ts"), source).unwrap();
+        let run_symbols = Extractor::new()
+            .extract("typescript", "run.ts", source)
+            .unwrap();
+        let run = run_symbols
+            .symbols
+            .iter()
+            .find(|s| s.name == "run")
+            .unwrap()
+            .clone();
+        add_record(&mut svc, "run.ts", run_symbols.symbols, run_symbols.calls);
+        let mut class_id = String::new();
+        for (file, id) in [("one.ts", "one"), ("two.ts", "two")] {
+            let code = "export function foo() {}\nexport class Box {}\n";
+            fs::write(dir.path().join(file), code).unwrap();
+            let parsed = Extractor::new().extract("typescript", file, code).unwrap();
+            if id == "one" {
+                class_id = parsed
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == "Box")
+                    .unwrap()
+                    .id
+                    .clone();
+            }
+            add_record(&mut svc, file, parsed.symbols, parsed.calls);
+        }
+        let view = svc
+            .symbol_view(SymbolTarget::Id(&run.id), false, true, 1)
+            .unwrap();
+        assert_eq!(view.callees_total, 2);
+        assert_eq!(view.callees.len(), 1);
+        assert!(!view.callees[0].exact);
+        assert!(view.links_truncated);
+        assert_eq!(
+            view.external_calls,
+            vec![ExternalCall {
+                name: "mystery".into(),
+                qualifier: None
+            }]
+        );
+        let non_callable = svc
+            .symbol_view(SymbolTarget::Id(&class_id), false, true, 0)
+            .unwrap();
+        assert!(non_callable.callers.is_empty() && non_callable.callees.is_empty());
+        assert_eq!(non_callable.callers_total, 0);
+        assert_eq!(non_callable.callees_total, 0);
     }
 
     #[test]

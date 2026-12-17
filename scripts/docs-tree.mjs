@@ -15,6 +15,7 @@ const excludedDirectories = new Set([
   'icons',
   'node_modules',
   'target',
+  '__pycache__'
 ]);
 const excludedLockfiles = new Set([
   'bun.lock',

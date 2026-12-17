@@ -158,6 +158,70 @@ pub struct Link {
     pub exact: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolBrief {
+    pub id: String,
+    pub kind: SymbolKind,
+    pub name: String,
+    pub qualified_name: String,
+    pub signature: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub parent: Option<String>,
+}
+
+impl From<&Symbol> for SymbolBrief {
+    fn from(s: &Symbol) -> Self {
+        Self {
+            id: s.id.clone(),
+            kind: s.kind,
+            name: s.name.clone(),
+            qualified_name: s.qualified_name.clone(),
+            signature: s.signature.clone(),
+            start_line: s.start_line,
+            end_line: s.end_line,
+            parent: s.parent.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkBrief {
+    pub symbol: SymbolBrief,
+    pub exact: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalCall {
+    pub name: String,
+    pub qualifier: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolView {
+    pub symbol: SymbolBrief,
+    pub source: String,
+    pub leading: Vec<String>,
+    pub fresh: bool,
+    pub truncated: bool,
+    pub callers: Vec<LinkBrief>,
+    pub callees: Vec<LinkBrief>,
+    pub callers_total: usize,
+    pub callees_total: usize,
+    pub external_calls: Vec<ExternalCall>,
+    pub links_truncated: bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outline {
+    pub file: String,
+    pub symbols: Vec<SymbolBrief>,
+    pub fresh: bool,
+    pub truncated: bool,
+}
+
 /// The workspace as folders -> files -> symbols.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(

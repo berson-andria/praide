@@ -57,6 +57,28 @@ than failing the whole index
 | `symbol` (`src-tauri/src/services/codemap/service.rs:327`) | Looks up a symbol by id. | Unknown id is `Ok(None)`. |
 | `symbol_source` (`src-tauri/src/services/codemap/service.rs:332`) | Reads the symbol's current file and slices its stored byte range. | File read and out-of-bounds errors return as `String`. |
 
+### Read-only query views
+
+`symbol_view` resolves an indexed id or a file plus qualified name, then reads
+and extracts the current file without changing the cache. Its `source` begins
+at the start of the declaration line (preserving indentation and `export`) and
+ends at the extracted byte end; output is capped at 20,000 characters.
+`leading` contains up to 20 adjacent comment, attribute, or decorator lines
+when requested. `fresh` compares the current body hash with the indexed body.
+When links are requested for a callable symbol, callees use calls from the
+current extraction and callers use the cache. Caller results can therefore be
+stale until the workspace is re-indexed. Each link list is limited to 1–25;
+totals report the full result counts, and `linksTruncated` reports clipping.
+Unresolved calls are returned as up to 25 deduplicated `externalCalls`.
+
+`outline` extracts a file in source order or returns members whose parent is a
+selected symbol's qualified name. Results are capped at 500. `find` wraps the
+store's case-insensitive name, qualified-name, and signature search and clamps
+the limit to 1–50. These service methods return brief camelCase data shapes;
+they are read-only and are not exposed as commands or RPC methods here.
+Query errors use the stable `not found:`, `unsupported language:`, and `io:`
+prefixes.
+
 Tree-sitter extraction emits symbols for Rust, TypeScript, TSX, JavaScript,
 and Python. Rust uses its dedicated walker; the other languages adapt the
 language pack's structure and symbol results, then run the spec-driven call
