@@ -1,6 +1,6 @@
 //! The code map's data: held in memory while the app runs, saved as one JSON file
 //! (`<workspace>/.praide/cache/codemap.json`). It is a rebuildable cache: a missing, damaged or
-//! older-format file just means the workspace is indexed again (only summaries cost anything).
+//! older-format file just means the workspace is indexed again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -154,43 +154,16 @@ impl Store {
     }
 
     /// Replace everything known about one file.
-    /// Summaries survive: reused as fresh when a function's hash is unchanged (even if it moved),
-    /// kept as stale when the id matches but the body changed.
     pub fn replace_file(&mut self, rec: &FileRecord, parsed: &Extracted) -> Result<(), String> {
-        let mut by_id: HashMap<String, (String, Option<String>)> = HashMap::new();
-        let mut by_hash: HashMap<String, String> = HashMap::new();
         for id in self.by_file.remove(&rec.path).unwrap_or_default() {
-            let Some(old) = self.symbols.remove(&id) else {
-                continue;
-            };
-            let Symbol {
-                id,
-                body_hash,
-                summary,
-                summary_hash,
-                ..
-            } = old;
-            if let Some(text) = summary {
-                if summary_hash.as_deref() == Some(body_hash.as_str()) {
-                    by_hash.insert(body_hash, text.clone());
-                }
-                by_id.insert(id, (text, summary_hash));
-            }
+            self.symbols.remove(&id);
         }
 
         self.files.insert(rec.path.clone(), rec.clone());
         let mut ids = Vec::with_capacity(parsed.symbols.len());
         for s in &parsed.symbols {
-            let mut sym = s.clone();
-            if let Some(text) = by_hash.get(&s.body_hash) {
-                sym.summary = Some(text.clone());
-                sym.summary_hash = Some(s.body_hash.clone());
-            } else if let Some((text, hash)) = by_id.get(&s.id) {
-                sym.summary = Some(text.clone());
-                sym.summary_hash = hash.clone();
-            }
-            ids.push(sym.id.clone());
-            self.symbols.insert(sym.id.clone(), sym);
+            ids.push(s.id.clone());
+            self.symbols.insert(s.id.clone(), s.clone());
         }
         self.by_file.insert(rec.path.clone(), ids);
         self.calls.insert(rec.path.clone(), parsed.calls.clone());
@@ -262,15 +235,13 @@ impl Store {
         Ok(self.sorted(|_| true))
     }
 
-    /// Case-insensitive substring match on name, qualified name and summary.
+    /// Case-insensitive substring match on name, qualified name and signature.
     pub fn search(&self, text: &str, limit: usize) -> Result<Vec<Symbol>, String> {
         let needle = text.to_lowercase();
         let mut found = self.sorted(|s| {
             s.name.to_lowercase().contains(&needle)
                 || s.qualified_name.to_lowercase().contains(&needle)
-                || s.summary
-                    .as_deref()
-                    .is_some_and(|t| t.to_lowercase().contains(&needle))
+                || s.signature.to_lowercase().contains(&needle)
         });
         found.truncate(limit);
         Ok(found)
@@ -320,20 +291,6 @@ impl Store {
         Self::empty(None)
     }
 
-    /// Functions and methods whose summary is missing or was written for older code.
-    pub fn stale_symbols(&self) -> Result<Vec<Symbol>, String> {
-        Ok(self.sorted(|s| s.is_summary_stale()))
-    }
-
-    /// Call `save` (or the service's `flush`) after a batch of these.
-    pub fn set_summary(&mut self, id: &str, summary: &str, for_hash: &str) -> Result<(), String> {
-        if let Some(s) = self.symbols.get_mut(id) {
-            s.summary = Some(summary.to_string());
-            s.summary_hash = Some(for_hash.to_string());
-            self.dirty = true;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -376,6 +333,19 @@ mod tests {
     }
 
     #[test]
+    fn search_matches_signature_and_keeps_source_order_and_limit() {
+        let mut store = Store::in_memory();
+        store
+            .replace_file(&rec("a.rs", "h1"), &syms("fn alpha() {}\nfn beta(value: i32) {}\nfn gamma() {}"))
+            .unwrap();
+        let found = store.search("i32", 1).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "beta");
+        let ordered = store.search("fn", 2).unwrap();
+        assert_eq!(ordered.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["alpha", "beta"]);
+    }
+
+    #[test]
     fn stores_new_symbol_kinds() {
         let mut store = Store::in_memory();
         let kinds = [
@@ -399,8 +369,6 @@ mod tests {
                 end_line: i + 1,
                 parent: None,
                 body_hash: format!("h{i}"),
-                summary: None,
-                summary_hash: None,
             })
             .collect();
         store
@@ -417,50 +385,6 @@ mod tests {
     }
 
     #[test]
-    fn summary_is_kept_when_unchanged_stale_when_edited() {
-        let mut store = Store::in_memory();
-        store
-            .replace_file(&rec("a.rs", "h1"), &syms("fn a() {}\nfn b() {}"))
-            .unwrap();
-        for s in store.stale_symbols().unwrap() {
-            store
-                .set_summary(&s.id, &format!("does {}", s.name), &s.body_hash)
-                .unwrap();
-        }
-        assert!(store.stale_symbols().unwrap().is_empty());
-
-        store
-            .replace_file(
-                &rec("a.rs", "h2"),
-                &syms("fn a() {}\nfn b() { let _x = 1; }"),
-            )
-            .unwrap();
-        let stale = store.stale_symbols().unwrap();
-        assert_eq!(stale.len(), 1);
-        assert_eq!(stale[0].name, "b");
-        assert_eq!(stale[0].summary.as_deref(), Some("does b")); // old text kept, flagged stale
-    }
-
-    #[test]
-    fn summary_follows_a_function_that_moved() {
-        let mut store = Store::in_memory();
-        store
-            .replace_file(&rec("a.rs", "h1"), &syms("fn a() {}"))
-            .unwrap();
-        let s = store.stale_symbols().unwrap().remove(0);
-        store.set_summary(&s.id, "does a", &s.body_hash).unwrap();
-
-        store
-            .replace_file(&rec("a.rs", "h2"), &syms("mod m { fn a() {} }"))
-            .unwrap();
-        assert!(store.stale_symbols().unwrap().is_empty());
-        assert_eq!(
-            store.all_symbols().unwrap()[0].summary.as_deref(),
-            Some("does a")
-        );
-    }
-
-    #[test]
     fn removing_files_and_folders() {
         let mut store = Store::in_memory();
         for p in ["src/a.rs", "src/sub/b.rs", "srcx/c.rs"] {
@@ -474,15 +398,13 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_reloads_including_summaries() {
+    fn saves_and_reloads_symbols() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".praide/cache/codemap.json");
         let mut store = Store::open(&path).unwrap();
         store
             .replace_file(&rec("a.rs", "h1"), &syms("fn a() {}\nfn b() {}"))
             .unwrap();
-        let a = store.search("a", 1).unwrap().remove(0);
-        store.set_summary(&a.id, "does a", &a.body_hash).unwrap();
         store.save().unwrap();
 
         let again = Store::open(&path).unwrap();
@@ -490,7 +412,6 @@ mod tests {
         assert_eq!(again.all_symbols().unwrap(), store.all_symbols().unwrap());
         assert_eq!(again.symbols_for_file("a.rs").unwrap().len(), 2);
         assert_eq!(again.file_states().unwrap()["a.rs"].content_hash, "h1");
-        assert_eq!(again.stale_symbols().unwrap().len(), 1); // only b still needs a summary
     }
 
     #[test]
@@ -507,7 +428,7 @@ mod tests {
         let old = Store::open(&path).unwrap();
         assert_eq!(old.symbol_count().unwrap(), 0);
         assert!(old.file_states().unwrap().is_empty());
-        fs::write(&path, r#"{"version":5,"files":[],"symbols":[{"id":"a::f::function","file":"a","kind":"function","name":"f","qualifiedName":"f","signature":"f()","startByte":0,"endByte":1,"startLine":1,"endLine":1,"parent":null,"bodyHash":"h","summary":null,"summaryHash":null}],"calls":{}}"#).unwrap();
+        fs::write(&path, r#"{"version":5,"files":[],"symbols":[{"id":"a::f::function","file":"a","kind":"function","name":"f","qualifiedName":"f","signature":"f()","startByte":0,"endByte":1,"startLine":1,"endLine":1,"parent":null,"bodyHash":"h"}],"calls":{}}"#).unwrap();
         let v5 = Store::open(&path).unwrap();
         assert_eq!(v5.symbol_count().unwrap(), 0);
         assert!(v5.file_states().unwrap().is_empty());

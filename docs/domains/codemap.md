@@ -53,7 +53,7 @@ than failing the whole index
 | `symbols_in_file` (`src-tauri/src/services/codemap/service.rs:263`) | Returns a file's symbols. | Store errors return as `String`. |
 | `callees_of` (`src-tauri/src/services/codemap/service.rs:267`) | Resolves calls made by a symbol; an unknown caller returns an empty list. | Store errors return as `String`. |
 | `callers_of` (`src-tauri/src/services/codemap/service.rs:289`) | Resolves callers of a function or method. | Unknown symbol returns `"unknown symbol"`; non-callable symbols return an empty list. |
-| `search` (`src-tauri/src/services/codemap/service.rs:322`) | Searches symbol name, qualified name, and summary. | Store errors return as `String`. |
+| `search` (`src-tauri/src/services/codemap/service.rs:322`) | Searches symbol name, qualified name, and signature. | Store errors return as `String`. |
 | `symbol` (`src-tauri/src/services/codemap/service.rs:327`) | Looks up a symbol by id. | Unknown id is `Ok(None)`. |
 | `symbol_source` (`src-tauri/src/services/codemap/service.rs:332`) | Reads the symbol's current file and slices its stored byte range. | File read and out-of-bounds errors return as `String`. |
 
@@ -170,12 +170,6 @@ There is no Angular CodeMap store or store signal (`docs/MAP.md:450`).
   updates read only root `.gitignore`, root `.git/info/exclude`, and fixed
   patterns; they do not read nested `.gitignore` files
   (`src-tauri/src/services/codemap/service.rs:126-140,351-383`).
-- `Symbol.summary` is searchable, and `Store::set_summary` can write it, but
-  no `CodeMapService`, Tauri command, or Angular method exposes that write
-  (`src-tauri/src/types/codemap.rs:44-74`,
-  `src-tauri/src/services/codemap/store.rs:289-296`,
-  `src-tauri/src/commands/codemap.rs:47-178`,
-  `src/app/core/services/codemap/codemap.service.ts:57-112`).
 - Caller/callee matching is syntactic and name-based within a language family,
   not compiler resolution; ambiguous results are returned with `exact: false`
   (`src-tauri/src/services/codemap/graph.rs:12-70`,

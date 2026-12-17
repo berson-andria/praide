@@ -209,8 +209,6 @@ fn emit(
         end_line: end_line + 1,
         parent,
         body_hash: blake3::hash(text.as_bytes()).to_hex().to_string(),
-        summary: None,
-        summary_hash: None,
     });
 }
 

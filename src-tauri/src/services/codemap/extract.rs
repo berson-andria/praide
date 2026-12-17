@@ -258,8 +258,6 @@ impl<'a> Walk<'a> {
             end_line: node.end_position().row + 1,
             parent,
             body_hash,
-            summary: None,
-            summary_hash: None,
         });
     }
 }

@@ -28,8 +28,6 @@ export interface CodeSymbol {
   endLine: number;
   parent: string | null;
   bodyHash: string;
-  summary: string | null;
-  summaryHash: string | null;
 }
 
 /** `exact` is false when the name matched several candidates. */

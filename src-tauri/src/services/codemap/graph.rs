@@ -103,8 +103,6 @@ mod tests {
             end_line: 1,
             parent,
             body_hash: String::new(),
-            summary: None,
-            summary_hash: None,
         }
     }
 

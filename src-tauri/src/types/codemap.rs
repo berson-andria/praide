@@ -27,7 +27,7 @@ impl SymbolKind {
         }
     }
 
-    /// Kinds that get a behavioral summary and take part in the call graph.
+    /// Kinds that take part in the call graph.
     pub fn is_callable(self) -> bool {
         matches!(self, SymbolKind::Function | SymbolKind::Method)
     }
@@ -96,16 +96,6 @@ pub struct Symbol {
     pub parent: Option<String>,
     /// blake3 of the full item text.
     pub body_hash: String,
-    pub summary: Option<String>,
-    /// `body_hash` the summary was written for. The summary is stale when this differs from `body_hash`.
-    pub summary_hash: Option<String>,
-}
-
-#[cfg(test)]
-impl Symbol {
-    pub fn is_summary_stale(&self) -> bool {
-        self.kind.is_callable() && self.summary_hash.as_deref() != Some(self.body_hash.as_str())
-    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

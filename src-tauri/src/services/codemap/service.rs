@@ -333,7 +333,7 @@ impl CodeMapService {
         Ok(links)
     }
 
-    /// Search for symbols by name or in summary.
+    /// Search for symbols by name, qualified name, or signature.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Symbol>, String> {
         self.store.search(query, limit)
     }
@@ -428,8 +428,6 @@ mod tests {
             end_line: 1,
             parent: None,
             body_hash: String::new(),
-            summary: None,
-            summary_hash: None,
         }
     }
 
