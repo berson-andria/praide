@@ -8,12 +8,11 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use super::extract::Extractor;
 use super::graph;
-use super::intent_search;
 use super::languages;
 use super::store::{FileRecord, Store};
 use super::tree;
 use crate::types::codemap::{
-    Extracted, IndexProgress, IndexStats, IntentSearch, Link, MissingLanguage, Symbol, TreeNode,
+    Extracted, IndexProgress, IndexStats, Link, MissingLanguage, Symbol, TreeNode,
 };
 use tauri_plugin_log::log::info;
 
@@ -339,12 +338,6 @@ impl CodeMapService {
         self.store.search(query, limit)
     }
 
-    /// Search symbol intent and metadata, including coverage across every indexed callable.
-    pub fn search_by_intent(&self, query: &str, limit: usize) -> Result<IntentSearch, String> {
-        let symbols = self.store.all_symbols()?;
-        Ok(intent_search::search(&symbols, query, limit.clamp(1, 50)))
-    }
-
     /// Get a symbol by its ID.
     pub fn symbol(&self, id: &str) -> Result<Option<Symbol>, String> {
         self.store.symbol(id)
@@ -436,7 +429,6 @@ mod tests {
             parent: None,
             body_hash: String::new(),
             summary: None,
-            doc: None,
             summary_hash: None,
         }
     }
@@ -656,31 +648,6 @@ mod tests {
     fn open(dir: &tempfile::TempDir) -> CodeMapService {
         languages::test_support::ensure("rust");
         CodeMapService::open(dir.path()).unwrap()
-    }
-
-    #[test]
-    fn service_search_by_intent_reports_coverage_and_hits() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut svc = CodeMapService::open(dir.path()).unwrap();
-        let mut labeled = stored_symbol("src/a.rs", "load_user", "labeled");
-        labeled.summary = Some("Fetch an account by id".into());
-        let legacy = stored_symbol("src/a.rs", "load_account", "legacy");
-        let mut non_callable = stored_symbol("src/a.rs", "LoadType", "type");
-        non_callable.kind = SymbolKind::Struct;
-        add_record(
-            &mut svc,
-            "src/a.rs",
-            vec![labeled, legacy, non_callable],
-            vec![],
-        );
-
-        let result = svc.search_by_intent("account", 100).unwrap();
-        assert_eq!(result.hits.len(), 2);
-        assert_eq!(result.hits[0].symbol.id, "labeled");
-        assert_eq!(result.coverage.callables, 2);
-        assert_eq!(result.coverage.labeled, 1);
-        assert_eq!(result.coverage.none, 1);
-        assert_eq!(svc.search_by_intent("account", 0).unwrap().hits.len(), 1);
     }
 
     fn find(svc: &CodeMapService, qualified: &str) -> String {

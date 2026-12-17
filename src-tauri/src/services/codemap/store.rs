@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::codemap::{CallRef, Extracted, Symbol};
 
 /// Bump when the saved shape changes: old files are then ignored and rebuilt.
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,7 +167,6 @@ impl Store {
                 id,
                 body_hash,
                 summary,
-                doc: _,
                 summary_hash,
                 ..
             } = old;
@@ -401,7 +400,6 @@ mod tests {
                 parent: None,
                 body_hash: format!("h{i}"),
                 summary: None,
-                doc: None,
                 summary_hash: None,
             })
             .collect();

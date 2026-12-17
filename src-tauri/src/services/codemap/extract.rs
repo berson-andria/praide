@@ -34,7 +34,6 @@ impl Extractor {
     pub fn extract(&mut self, lang: &str, file: &str, source: &str) -> Result<Extracted, String> {
         if lang != "rust" && languages::can_extract(lang) {
             let mut extracted = super::structure::extract(lang, file, source)?;
-            super::intent::annotate(lang, source, &mut extracted.symbols);
             super::call_specs::extract(lang, source, &mut extracted);
             return Ok(extracted);
         }
@@ -55,11 +54,10 @@ impl Extractor {
         } else {
             return Err(format!("no extractor for {lang}"));
         }
-        let mut extracted = Extracted {
+        let extracted = Extracted {
             symbols: walk.out,
             calls: walk.calls,
         };
-        super::intent::annotate(lang, source, &mut extracted.symbols);
         Ok(extracted)
     }
 }
@@ -261,7 +259,6 @@ impl<'a> Walk<'a> {
             parent,
             body_hash,
             summary: None,
-            doc: None,
             summary_hash: None,
         });
     }

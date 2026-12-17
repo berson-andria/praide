@@ -104,7 +104,6 @@ mod tests {
             parent,
             body_hash: String::new(),
             summary: None,
-            doc: None,
             summary_hash: None,
         }
     }

@@ -54,7 +54,6 @@ than failing the whole index
 | `callees_of` (`src-tauri/src/services/codemap/service.rs:267`) | Resolves calls made by a symbol; an unknown caller returns an empty list. | Store errors return as `String`. |
 | `callers_of` (`src-tauri/src/services/codemap/service.rs:289`) | Resolves callers of a function or method. | Unknown symbol returns `"unknown symbol"`; non-callable symbols return an empty list. |
 | `search` (`src-tauri/src/services/codemap/service.rs:322`) | Searches symbol name, qualified name, and summary. | Store errors return as `String`. |
-| `search_by_intent` (`src-tauri/src/services/codemap/service.rs`) | Searches intent and symbol metadata with trust and callable coverage. | Store errors return as `String`; the limit is clamped to 1–50. |
 | `symbol` (`src-tauri/src/services/codemap/service.rs:327`) | Looks up a symbol by id. | Unknown id is `Ok(None)`. |
 | `symbol_source` (`src-tauri/src/services/codemap/service.rs:332`) | Reads the symbol's current file and slices its stored byte range. | File read and out-of-bounds errors return as `String`. |
 
@@ -80,37 +79,6 @@ detected languages resolve only within their own family. Files with no
 detected language resolve only against other undetected files. `exact` is false when more
 than one candidate remains (`src-tauri/src/services/codemap/graph.rs:12-70`,
 `src-tauri/src/types/codemap.rs:130-136`).
-
-### Symbol docs and intent
-
-During extraction, `Symbol.doc` retains the cleaned documentation text and
-`Symbol.summary` contains the first `@intent` tag's text, if present. The doc
-text has trailing whitespace removed per line, surrounding blank lines removed,
-and a 1,500-character cap. Intent begins after an exact `@intent` tag (not
-`@intents`), continues on subsequent lines until a blank line or another tag,
-collapses whitespace, and is capped at 300 characters. Python docstring lines
-are trimmed before these steps. Legacy comments remain available in `doc` but
-do not populate `summary` without an intent tag.
-
-Rust reads adjacent outer `///` or `/** ... */` comments across attributes;
-TypeScript, TSX, and JavaScript read adjacent JSDoc comments, including comments
-above decorators; Python reads a function, method, or class whose first named
-body statement is a plain string. Parse or grammar failures leave both fields
-empty. Rust `#[doc = ...]` attributes and Python concatenated strings are not
-recognized. Schema version 8 causes older code-map caches to be rebuilt.
-
-### Intent search
-
-`CodeMapService::search_by_intent` performs in-memory token search across every
-indexed symbol. Results include a trust level (`labeled`, `legacy`, or `none`),
-a relevance score, and coverage counts for all callables in the store. Labeled
-intent has the highest field weight; names, documentation, qualified/parent
-names, and signatures provide progressively lower-weight matches. Prefix
-matches are weaker than exact token matches, and complete query coverage gets
-a modest boost. Results sort by score, trust, qualified name, and id, with a
-limit clamped to 1–50. Empty or stopword-only queries return no hits and still
-report coverage. This service API is independent from the existing substring
-`search`, whose behavior is unchanged.
 
 ### Commands
 

@@ -29,7 +29,6 @@ export interface CodeSymbol {
   parent: string | null;
   bodyHash: string;
   summary: string | null;
-  doc?: string | null;
   summaryHash: string | null;
 }
 
