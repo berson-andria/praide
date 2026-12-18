@@ -12,6 +12,7 @@ pub mod project_lock;
 pub mod proposal_service;
 pub mod pty;
 pub mod runs;
+pub mod search;
 pub mod service_error;
 pub mod session_history;
 pub mod storage;
