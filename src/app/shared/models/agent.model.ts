@@ -14,7 +14,7 @@ export interface RunStep {
 
 export interface RunRecord {
   runId: string;
-  taskId: string;
+  taskId: string | null;
   workflow: string;
   source: WorkflowScope;
   scriptHash: string;
@@ -94,7 +94,7 @@ export interface RunFeedback {
 export interface PatchSummary {
   id: string;
   runId: string;
-  taskId: string;
+  taskId: string | null;
   rev: number;
   title: string;
   summary?: string;
@@ -104,7 +104,7 @@ export interface PatchSummary {
   journaled?: boolean;
 }
 
-export type PatchInputKind = 'task' | 'feedback';
+export type PatchInputKind = 'task' | 'feedback' | 'message';
 export interface PatchAttachment { path: string }
 export interface PatchInput {
   kind: PatchInputKind;
@@ -231,7 +231,7 @@ export interface AcceptResult {
 
 export interface RunStartedEvent {
   runId: string;
-  taskId: string;
+  taskId: string | null;
   workflow: string;
 }
 
@@ -242,7 +242,7 @@ export interface RunLogEvent {
 
 export interface RunFinishedEvent {
   runId: string;
-  taskId: string;
+  taskId: string | null;
   outcome: RunOutcome;
   reason?: string;
 }

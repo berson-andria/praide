@@ -138,6 +138,7 @@ pub fn run() {
             commands::proposals::proposal_reject,
             commands::proposals::proposal_delete,
             commands::runs::run_start,
+            commands::runs::run_start_standalone,
             commands::runs::run_plan,
             commands::runs::run_cancel,
             commands::runs::run_get,

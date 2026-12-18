@@ -87,7 +87,7 @@ pub enum ChangeEvent {
     ProjectReloaded,
     RunStarted {
         run_id: String,
-        task_id: String,
+        task_id: Option<String>,
         workflow: String,
     },
     RunLog {
@@ -96,7 +96,7 @@ pub enum ChangeEvent {
     },
     RunFinished {
         run_id: String,
-        task_id: String,
+        task_id: Option<String>,
         outcome: RunOutcome,
         reason: Option<String>,
     },

@@ -41,7 +41,7 @@ const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct RunContext {
     pub run_id: String,
-    pub task_id: String,
+    pub task_id: Option<String>,
     pub workflow: String,
 }
 
@@ -110,7 +110,8 @@ pub struct ConversationSummary {
 #[serde(rename_all = "camelCase")]
 pub struct RunRecord {
     pub run_id: String,
-    pub task_id: String,
+    #[serde(default)]
+    pub task_id: Option<String>,
     pub workflow: String,
     pub source: workflows::WorkflowSource,
     pub script_hash: String,
@@ -375,8 +376,11 @@ pub(crate) fn recover_interrupted_runs(
             })
             .collect::<Vec<_>>();
         for (subtask_id, _) in &open_steps {
+            let Some(task_id) = record.task_id.as_deref() else {
+                break;
+            };
             if let Err(error) = tasks.set_subtask_status(
-                &record.task_id,
+                task_id,
                 subtask_id,
                 crate::types::task::TaskStatus::Failed,
                 Actor::System,
@@ -399,9 +403,12 @@ pub(crate) fn recover_interrupted_runs(
             );
         }
         for (subtask_id, summary) in open_steps {
+            let Some(task_id) = record.task_id.as_ref() else {
+                break;
+            };
             sink.emit(ChangeEvent::RunStep {
                 run_id: record.run_id.clone(),
-                task_id: record.task_id.clone(),
+                task_id: task_id.clone(),
                 subtask_id,
                 status: crate::types::task::TaskStatus::Failed,
                 summary,
@@ -739,7 +746,8 @@ impl crate::services::task_service::RunGuard for RunManagerGuard {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .task_id
-                == task_id
+                .as_deref()
+                == Some(task_id)
         })
     }
 
@@ -901,6 +909,99 @@ impl RunManager {
         )
     }
 
+    /// Start a fresh workflow without creating or changing a task.
+    pub fn run_start_standalone(
+        &self,
+        projects: &ProjectState,
+        message: String,
+        registry: Arc<Registry>,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<RunRecord, ServiceError> {
+        if message.trim().is_empty() || message.len() > MAX_PATCH_STORED_TEXT_BYTES {
+            return Err(ServiceError::validation(
+                "Message must contain text and be at most 1,000,000 bytes",
+            ));
+        }
+        let project = projects.services()?;
+        {
+            let mut state = self.lock_state()?;
+            if state.active.is_some() || state.starting {
+                return Err(ServiceError::new(
+                    ServiceErrorCode::RunActive,
+                    "A workflow run is already active",
+                ));
+            }
+            state.starting = true;
+            state.starting_task_id = None;
+            state.cancel_requested = false;
+            state.cancel_reason = None;
+        }
+        let _starting = StartingGuard {
+            inner: self.inner.clone(),
+        };
+        let (_, workflow, sdk_dir) = self.prepare_workflow(&project)?;
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let directory = project.root.join(".praide/runs").join(&run_id);
+        ensure_praide_dir(&project.root)
+            .and_then(|_| fs::create_dir_all(&directory))
+            .map_err(|error| ServiceError::new(ServiceErrorCode::Io, error.to_string()))?;
+        let record = RunRecord {
+            run_id: run_id.clone(),
+            task_id: None,
+            workflow: workflow_source_label(workflow.source),
+            source: workflow.source,
+            script_hash: workflow.script_hash.clone(),
+            started_at: now_ms(),
+            ended_at: None,
+            outcome: None,
+            reason: None,
+            summary: None,
+            steps: Vec::new(),
+            task_snapshot: TaskSnapshot::default(),
+            conversation_summary: None,
+        };
+        write_run_record(&directory, &record)?;
+        let input = files::PatchInput {
+            kind: files::PatchInputKind::Message,
+            text: message,
+            task_rev: 0,
+            task_hash: String::new(),
+            attachments: Vec::new(),
+        };
+        let patch = match files::create_running_patch_for_owner(
+            &project,
+            &run_id,
+            None,
+            1,
+            input,
+            sink.as_ref(),
+        ) {
+            Ok(patch) => patch,
+            Err(error) => {
+                return Err(self.fail_start(
+                    &project,
+                    &directory,
+                    record,
+                    error.message,
+                    error.code,
+                    sink,
+                ));
+            }
+        };
+        self.launch_prepared(
+            project,
+            record,
+            1,
+            patch.attempt,
+            workflow.path,
+            sdk_dir,
+            registry,
+            sink,
+            || Ok(()),
+            || {},
+        )
+    }
+
     fn run_start_with_registry_hooks(
         &self,
         projects: &ProjectState,
@@ -965,60 +1066,7 @@ impl RunManager {
         let feedback = feedback
             .map(|value| files::validate_feedback(&project.root, value))
             .transpose()?;
-        let bundled_dir = self.bundled_workflows_dir();
-        let global_dir = self.inner.global_workflows_dir.clone();
-        let workflow = workflows::resolve_active_with_dirs(
-            &project.root,
-            self.inner.trust_data_dir.as_deref(),
-            global_dir.as_deref(),
-            bundled_dir.as_deref(),
-        )?;
-        workflows::require_trust(&project.root, &workflow)?;
-
-        // Pre-write checks: sdk_dir, uv runtime, and re-verified workflow.
-        // All of these can fail without side effects; a failure leaves the task
-        // revision, status, and event history untouched.
-        let sdk_dir = {
-            let maybe = sdk_dir(
-                cfg!(debug_assertions),
-                &self.inner.manifest_dir,
-                self.inner.resource_dir.as_deref(),
-            );
-            match maybe {
-                Some(dir) if dir.is_dir() => dir,
-                Some(dir) => {
-                    return Err(ServiceError::new(
-                        ServiceErrorCode::RuntimeUnavailable,
-                        format!("Python SDK directory is unavailable: {}", dir.display()),
-                    ));
-                }
-                None => {
-                    return Err(ServiceError::new(
-                        ServiceErrorCode::RuntimeUnavailable,
-                        "Python SDK resource is unavailable",
-                    ));
-                }
-            }
-        };
-        if let Err(error) = self.inner.launcher.locate() {
-            return Err(ServiceError::new(
-                ServiceErrorCode::RuntimeUnavailable,
-                format!("Could not find uv: {error}"),
-            ));
-        }
-        let verified_workflow = workflows::resolve_active_with_dirs(
-            &project.root,
-            self.inner.trust_data_dir.as_deref(),
-            global_dir.as_deref(),
-            bundled_dir.as_deref(),
-        )?;
-        workflows::require_trust(&project.root, &verified_workflow)?;
-        if verified_workflow.source != workflow.source {
-            return Err(ServiceError::new(
-                ServiceErrorCode::Validation,
-                "Active workflow scope changed while starting the run",
-            ));
-        }
+        let (workflow, verified_workflow, sdk_dir) = self.prepare_workflow(&project)?;
 
         let workflow_scope = workflow_source_label(workflow.source);
         let task_hash = ctx.task_hash.clone();
@@ -1150,7 +1198,7 @@ impl RunManager {
         } else {
             RunRecord {
                 run_id: run_id.clone(),
-                task_id: task_id.clone(),
+                task_id: Some(task_id.clone()),
                 workflow: workflow_scope.clone(),
                 source: workflow.source,
                 script_hash: workflow.script_hash.clone(),
@@ -1241,8 +1289,100 @@ impl RunManager {
                 sink,
             ));
         }
+        self.launch_prepared(
+            project,
+            record,
+            patch_index,
+            patch.attempt,
+            verified_workflow.path,
+            sdk_dir,
+            registry,
+            sink,
+            after_spawn,
+            before_active,
+        )
+    }
+
+    fn prepare_workflow(
+        &self,
+        project: &ProjectServices,
+    ) -> Result<(workflows::Workflow, workflows::Workflow, PathBuf), ServiceError> {
+        let bundled_dir = self.bundled_workflows_dir();
+        let global_dir = self.inner.global_workflows_dir.clone();
+        let workflow = workflows::resolve_active_with_dirs(
+            &project.root,
+            self.inner.trust_data_dir.as_deref(),
+            global_dir.as_deref(),
+            bundled_dir.as_deref(),
+        )?;
+        workflows::require_trust(&project.root, &workflow)?;
+
+        // Pre-write checks: sdk_dir, uv runtime, and re-verified workflow.
+        // All of these can fail without side effects; a failure leaves the task
+        // revision, status, and event history untouched.
+        let sdk_dir = {
+            let maybe = sdk_dir(
+                cfg!(debug_assertions),
+                &self.inner.manifest_dir,
+                self.inner.resource_dir.as_deref(),
+            );
+            match maybe {
+                Some(dir) if dir.is_dir() => dir,
+                Some(dir) => {
+                    return Err(ServiceError::new(
+                        ServiceErrorCode::RuntimeUnavailable,
+                        format!("Python SDK directory is unavailable: {}", dir.display()),
+                    ));
+                }
+                None => {
+                    return Err(ServiceError::new(
+                        ServiceErrorCode::RuntimeUnavailable,
+                        "Python SDK resource is unavailable",
+                    ));
+                }
+            }
+        };
+        if let Err(error) = self.inner.launcher.locate() {
+            return Err(ServiceError::new(
+                ServiceErrorCode::RuntimeUnavailable,
+                format!("Could not find uv: {error}"),
+            ));
+        }
+        let verified_workflow = workflows::resolve_active_with_dirs(
+            &project.root,
+            self.inner.trust_data_dir.as_deref(),
+            global_dir.as_deref(),
+            bundled_dir.as_deref(),
+        )?;
+        workflows::require_trust(&project.root, &verified_workflow)?;
+        if verified_workflow.source != workflow.source {
+            return Err(ServiceError::new(
+                ServiceErrorCode::Validation,
+                "Active workflow scope changed while starting the run",
+            ));
+        }
+
+        Ok((workflow, verified_workflow, sdk_dir))
+    }
+
+    fn launch_prepared(
+        &self,
+        project: Arc<ProjectServices>,
+        record: RunRecord,
+        patch_index: usize,
+        attempt: u32,
+        script: PathBuf,
+        sdk_dir: PathBuf,
+        registry: Arc<Registry>,
+        sink: Arc<dyn EventSink>,
+        after_spawn: impl FnOnce() -> Result<(), ServiceError>,
+        before_active: impl FnOnce(),
+    ) -> Result<RunRecord, ServiceError> {
+        let run_id = record.run_id.clone();
+        let workflow_scope = record.workflow.clone();
+        let run_directory = project.root.join(".praide/runs").join(&run_id);
         let launch = LaunchConfig {
-            script: verified_workflow.path,
+            script,
             root: project.root.clone(),
             sdk_dir,
             run_id: run_id.clone(),
@@ -1262,7 +1402,7 @@ impl RunManager {
             }
         };
         let spawn_log_bytes =
-            append_spawn_log_line(&run_directory.join("run.log"), patch_index, patch.attempt);
+            append_spawn_log_line(&run_directory.join("run.log"), patch_index, attempt);
         if let Err(error) = after_spawn() {
             return Err(self.fail_spawned_child(
                 child.as_mut(),
@@ -1347,12 +1487,12 @@ impl RunManager {
         }
         sink.emit(ChangeEvent::RunStarted {
             run_id: run_id.clone(),
-            task_id: task_id.clone(),
+            task_id: record.task_id.clone(),
             workflow: workflow_scope.clone(),
         });
         let rpc_context = Arc::new(rpc::RpcContext {
             run_id: record.run_id.clone(),
-            task_id: task_id.clone(),
+            task_id: record.task_id.clone(),
             workflow: workflow_scope,
             project,
             finish,
@@ -1369,7 +1509,6 @@ impl RunManager {
             stderr,
             run_directory.join("run.log"),
             run_id,
-            task_id,
             sink,
             spawn_log_bytes,
         );
@@ -1391,7 +1530,9 @@ impl RunManager {
         code: ServiceErrorCode,
         sink: Arc<dyn EventSink>,
     ) -> ServiceError {
-        fail_running_task(project, &record.task_id, &reason);
+        if let Some(task_id) = record.task_id.as_deref() {
+            fail_running_task(project, task_id, &reason);
+        }
         record.ended_at = Some(now_ms());
         record.outcome = Some(RunOutcome::Failed);
         record.reason = Some(reason.clone());
@@ -1717,7 +1858,12 @@ impl RunManager {
                 state.last = None;
             }
         }
-        let task_cleanup = project.tasks.remove_run_reference(&record.task_id, run_id);
+        let task_cleanup = record.task_id.as_deref().map_or(Ok(()), |task_id| {
+            project
+                .tasks
+                .remove_run_reference(task_id, run_id)
+                .map(|_| ())
+        });
         sink.emit(ChangeEvent::RunDeleted(run_id.to_owned()));
         task_cleanup
     }
@@ -1792,7 +1938,7 @@ impl RunManager {
                         continue;
                     }
                 };
-                if record.task_id == task_id {
+                if record.task_id.as_deref() == Some(task_id) {
                     patches.extend(crate::services::runs::files::patch_list(&project, &run_id)?);
                 }
             }
@@ -2113,7 +2259,7 @@ fn task_run_record(
     })?;
     let record: RunRecord = serde_json::from_slice(&bytes)
         .map_err(|error| ServiceError::new(ServiceErrorCode::Corrupt, error.to_string()))?;
-    if record.run_id != *run_id || record.task_id != task.id {
+    if record.run_id != *run_id || record.task_id.as_deref() != Some(task.id.as_str()) {
         return Err(ServiceError::new(
             ServiceErrorCode::Corrupt,
             "Task run reference does not match its run record",
@@ -2273,11 +2419,8 @@ fn spawn_rpc_reader(
                                     let _ = terminate(&control, "RPC transport error");
                                 }
                             };
-                            let response = rpc::handle_line_with_progress(
-                                &context,
-                                &line,
-                                &progress_writer,
-                            );
+                            let response =
+                                rpc::handle_line_with_progress(&context, &line, &progress_writer);
                             if let Err(error) = write_rpc_message(&stdin, response) {
                                 tauri_plugin_log::log::error!(
                                     "Workflow RPC response write failed: {error}"
@@ -2339,7 +2482,6 @@ fn spawn_log_reader(
     mut stderr: Box<dyn Read + Send>,
     log_path: PathBuf,
     run_id: String,
-    _task_id: String,
     sink: Arc<dyn EventSink>,
     mut logged_bytes: u64,
 ) {
@@ -2711,6 +2853,68 @@ mod tests {
         harness_with_grace(timeout, DEFAULT_FINISH_GRACE, fail_spawn)
     }
 
+    #[test]
+    fn standalone_run_owns_patch_without_mutating_a_task() {
+        let h = harness(Duration::from_secs(30), false);
+        let project = h.project.services().unwrap();
+        let tasks = &project.tasks;
+        let before = tasks.get(&h.task_id).unwrap();
+        h.sink.take();
+        let run = h
+            .manager
+            .run_start_standalone(
+                &h.project,
+                "Fix the parser".into(),
+                Arc::new(Registry::default()),
+                Arc::new(h.sink.clone()),
+            )
+            .unwrap();
+        assert_eq!(run.task_id, None);
+        let patches = files::patch_records(&project, &run.run_id).unwrap();
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].1.task_id, None);
+        let input = patches[0].1.input.as_ref().unwrap();
+        assert_eq!(input.kind, files::PatchInputKind::Message);
+        assert_eq!(input.text, "Fix the parser");
+        assert_eq!(tasks.get(&h.task_id).unwrap().rev, before.rev);
+        assert!(h
+            .sink
+            .take()
+            .iter()
+            .any(|event| matches!(event, ChangeEvent::RunStarted { task_id: None, .. })));
+        h.fake.exit_code.store(0, Ordering::SeqCst);
+        let finished = wait_outcome(&h.manager);
+        wait_inactive(&h.manager);
+        assert_eq!(finished.outcome, Some(RunOutcome::NeedsReview));
+        assert_eq!(tasks.get(&h.task_id).unwrap().rev, before.rev);
+        h.manager
+            .run_delete(&h.project, &run.run_id, Arc::new(NoopSink))
+            .unwrap();
+        assert_eq!(tasks.get(&h.task_id).unwrap().rev, before.rev);
+    }
+
+    #[test]
+    fn standalone_run_rejects_empty_message_and_spawn_failure_leaves_tasks_untouched() {
+        let h = harness(Duration::from_secs(30), true);
+        let before = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        let start = |message: &str| {
+            h.manager.run_start_standalone(
+                &h.project,
+                message.into(),
+                Arc::new(Registry::default()),
+                Arc::new(h.sink.clone()),
+            )
+        };
+        assert_eq!(start("  ").unwrap_err().code, ServiceErrorCode::Validation);
+        assert_eq!(
+            start("Hello").unwrap_err().code,
+            ServiceErrorCode::RuntimeUnavailable
+        );
+        let after = h.project.services().unwrap().tasks.get(&h.task_id).unwrap();
+        assert_eq!(after.rev, before.rev);
+        assert_eq!(after.status, before.status);
+    }
+
     fn harness_with_grace(timeout: Duration, finish_grace: Duration, fail_spawn: bool) -> Harness {
         harness_with_run_history(timeout, finish_grace, fail_spawn, None)
     }
@@ -2820,7 +3024,7 @@ mod tests {
     fn add_patch_list_run(root: &Path, run_id: &str, task_id: &str, started_at: u64) -> PathBuf {
         let record = RunRecord {
             run_id: run_id.into(),
-            task_id: task_id.into(),
+            task_id: Some(task_id.into()),
             workflow: "default".into(),
             source: workflows::WorkflowSource::Project,
             script_hash: "hash".into(),
@@ -2985,7 +3189,7 @@ mod tests {
         for record in [
             RunRecord {
                 run_id: "older".into(),
-                task_id: "task-1".into(),
+                task_id: Some("task-1".into()),
                 workflow: "default".into(),
                 source: workflows::WorkflowSource::Project,
                 script_hash: "hash".into(),
@@ -3000,7 +3204,7 @@ mod tests {
             },
             RunRecord {
                 run_id: "active".into(),
-                task_id: "task-2".into(),
+                task_id: Some("task-2".into()),
                 workflow: "default".into(),
                 source: workflows::WorkflowSource::Global,
                 script_hash: "global-hash".into(),
@@ -3015,7 +3219,7 @@ mod tests {
             },
             RunRecord {
                 run_id: "middle".into(),
-                task_id: "task-3".into(),
+                task_id: Some("task-3".into()),
                 workflow: "other".into(),
                 source: workflows::WorkflowSource::Project,
                 script_hash: "hash".into(),
@@ -3168,7 +3372,6 @@ mod tests {
             Box::new(Cursor::new(output)),
             log_path.clone(),
             "run-1".into(),
-            "task-1".into(),
             Arc::new(NoopSink),
             second_spawn_bytes,
         );
@@ -3191,7 +3394,7 @@ mod tests {
         let manager = RunManager::default();
         let finished = RunRecord {
             run_id: "finished-run".into(),
-            task_id: "task-1".into(),
+            task_id: Some("task-1".into()),
             workflow: "default".into(),
             source: workflows::WorkflowSource::Project,
             script_hash: "hash".into(),
@@ -3250,7 +3453,7 @@ mod tests {
         let manager = RunManager::default();
         let record = RunRecord {
             run_id: "finished-run".into(),
-            task_id: task.id.clone(),
+            task_id: Some(task.id.clone()),
             workflow: "default".into(),
             source: workflows::WorkflowSource::Project,
             script_hash: "hash".into(),
@@ -3551,7 +3754,7 @@ mod tests {
         );
         let legacy = RunRecord {
             run_id: "legacy-run".into(),
-            task_id: harness.task_id.clone(),
+            task_id: Some(harness.task_id.clone()),
             workflow: "default".into(),
             source: workflows::WorkflowSource::Project,
             script_hash: "legacy".into(),
@@ -4314,7 +4517,11 @@ mod tests {
 
     impl EventSink for StartOnFinishedSink {
         fn emit(&self, event: ChangeEvent) {
-            let ChangeEvent::RunFinished { task_id, .. } = event else {
+            let ChangeEvent::RunFinished {
+                task_id: Some(task_id),
+                ..
+            } = event
+            else {
                 return;
             };
             if self.attempted.swap(true, Ordering::SeqCst) {
@@ -7388,7 +7595,9 @@ fn finalize_after_guard_with_hook(
         .unwrap_or_else(|error| error.into_inner())
         .task_id
         .clone();
-    fail_running_subtasks(control, &task_id);
+    if let Some(task_id) = task_id.as_deref() {
+        fail_running_subtasks(control, task_id);
+    }
     close_open_steps(control);
     let status = match outcome {
         RunOutcome::NeedsReview => crate::types::task::TaskStatus::NeedsReview,
@@ -7399,15 +7608,17 @@ fn finalize_after_guard_with_hook(
         RunOutcome::Failed => Actor::System,
     };
     let mut reason = reason;
-    match finalize_task_status(&control.project, &task_id, status, actor, before_status_set) {
-        Ok(Some(status)) => tauri_plugin_log::log::warn!(
-            "Task {task_id} is {status:?}; run finalization will not overwrite it"
-        ),
-        Ok(None) => {}
-        Err(error) => {
-            let message = format!("could not update task: {error}");
-            tauri_plugin_log::log::error!("Could not finalize run task {task_id}: {error}");
-            reason = Some(message);
+    if let Some(task_id) = task_id.as_deref() {
+        match finalize_task_status(&control.project, task_id, status, actor, before_status_set) {
+            Ok(Some(status)) => tauri_plugin_log::log::warn!(
+                "Task {task_id} is {status:?}; run finalization will not overwrite it"
+            ),
+            Ok(None) => {}
+            Err(error) => {
+                let message = format!("could not update task: {error}");
+                tauri_plugin_log::log::error!("Could not finalize run task {task_id}: {error}");
+                reason = Some(message);
+            }
         }
     }
     let record = {
@@ -7514,14 +7725,16 @@ fn close_open_steps(control: &RunControl) {
             ) {
                 tauri_plugin_log::log::error!("Could not close failed patch step: {error}");
             }
-            events.push(ChangeEvent::RunStep {
-                run_id: record.run_id.clone(),
-                task_id: record.task_id.clone(),
-                subtask_id,
-                status: crate::types::task::TaskStatus::Failed,
-                summary: record.steps[index].summary.clone(),
-                reason: Some("step not finished".into()),
-            });
+            if let Some(task_id) = record.task_id.clone() {
+                events.push(ChangeEvent::RunStep {
+                    run_id: record.run_id.clone(),
+                    task_id,
+                    subtask_id,
+                    status: crate::types::task::TaskStatus::Failed,
+                    summary: record.steps[index].summary.clone(),
+                    reason: Some("step not finished".into()),
+                });
+            }
         }
     }
     for event in events {

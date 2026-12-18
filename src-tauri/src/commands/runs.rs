@@ -45,6 +45,26 @@ pub async fn run_start(
 }
 
 #[tauri::command]
+pub async fn run_start_standalone(
+    message: String,
+    app: AppHandle,
+    projects: State<'_, ProjectState>,
+    runs: State<'_, RunManager>,
+) -> Result<RunRecord, ServiceError> {
+    let registry = app
+        .path()
+        .app_data_dir()
+        .map(|directory| Registry::load(&directory))
+        .unwrap_or_default();
+    runs.run_start_standalone(
+        &projects,
+        message,
+        Arc::new(registry),
+        Arc::new(TauriEventSink(app)),
+    )
+}
+
+#[tauri::command]
 pub async fn run_cancel(runs: State<'_, RunManager>) -> Result<(), ServiceError> {
     runs.run_cancel()
 }

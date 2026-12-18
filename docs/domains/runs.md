@@ -16,6 +16,7 @@ The Tauri commands are:
 | Command | Arguments | Result |
 |---|---|---|
 | `run_start` | `taskId`, `expectedRev`, optional `feedback: { text?, attachments?: [{ path }] }` | run record |
+| `run_start_standalone` | `message` | run record with no task ID |
 | `run_plan` | `taskId` | `{ taskId, taskRev, patchCount, lastPatch?, stale, run, feedback }` |
 | `run_cancel` | — | `null` |
 | `run_get` | optional `runId` | with an id, that run record; without one, active run record, last run record, or `null` |
@@ -28,9 +29,19 @@ The Tauri commands are:
 | `workflow_templates` | — | `[{ id, title, description }]` |
 | `workflow_template_get` | `id` | template source text |
 | `workflow_create` | `scope`, `template` | `{ source, entry, entryPath }` |
+| `workflow_make_global` | optional `replace` | copied workflow details |
 | `workspace_trust_status` | — | current folder hash, file inventory, approval and changes |
 | `workspace_trust` | `hash` | `null` |
 | `workspace_trust_revoke` | — | `null` |
+
+`run_start_standalone` starts a fresh workflow with a nonempty message of at
+most 1,000,000 UTF-8 bytes. It uses the same trust, runtime, cancellation and
+process lifecycle checks as a task run. The run and its patches have a null
+`taskId`; no task is created or updated. `run.context` returns a `message`
+patch input with the text, zero task revision and an empty task hash. Task
+steps require a task and return `InvalidTransition` for a standalone run.
+The bundled workflow still expects a task; standalone workflows must handle
+the message input. Chat UI and a standalone bundled agent are future slices.
 
 `run_list` reads `.praide/runs/*/run.json`, skips and logs unreadable or
 malformed records, and clamps `limit` to 1–50. Active records omit `endedAt`.

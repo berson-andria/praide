@@ -60,6 +60,7 @@ pub enum PatchStatus {
 pub enum PatchInputKind {
     Task,
     Feedback,
+    Message,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +135,7 @@ pub struct PatchViewFile {
 pub struct PatchView {
     pub id: String,
     pub run_id: String,
-    pub task_id: String,
+    pub task_id: Option<String>,
     pub rev: u64,
     pub attempt: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,7 +238,7 @@ pub struct PatchStepResult {
 pub struct Patch {
     pub id: String,
     pub run_id: String,
-    pub task_id: String,
+    pub task_id: Option<String>,
     #[serde(default = "initial_patch_rev")]
     pub rev: u64,
     #[serde(default = "initial_patch_attempt")]
@@ -326,7 +327,7 @@ struct WrittenFileJournal {
 pub struct PatchSummary {
     pub id: String,
     pub run_id: String,
-    pub task_id: String,
+    pub task_id: Option<String>,
     #[serde(default = "initial_patch_rev")]
     pub rev: u64,
     pub title: String,
@@ -345,7 +346,7 @@ pub struct PatchSummary {
 struct PatchListRecord {
     id: String,
     run_id: String,
-    task_id: String,
+    task_id: Option<String>,
     #[serde(default = "initial_patch_rev")]
     rev: u64,
     #[serde(default)]
@@ -892,6 +893,17 @@ pub fn create_running_patch_at(
     input: PatchInput,
     sink: &dyn EventSink,
 ) -> Result<Patch, ServiceError> {
+    create_running_patch_for_owner(project, run_id, Some(&task.id), index, input, sink)
+}
+
+pub fn create_running_patch_for_owner(
+    project: &ProjectServices,
+    run_id: &str,
+    task_id: Option<&str>,
+    index: usize,
+    input: PatchInput,
+    sink: &dyn EventSink,
+) -> Result<Patch, ServiceError> {
     let directory = patch_directory(project, run_id);
     ensure_praide_dir(&project.root)
         .and_then(|_| fs::create_dir_all(&directory))
@@ -911,7 +923,7 @@ pub fn create_running_patch_at(
     let patch = Patch {
         id: uuid::Uuid::new_v4().to_string(),
         run_id: run_id.to_owned(),
-        task_id: task.id.clone(),
+        task_id: task_id.map(str::to_owned),
         rev: initial_patch_rev(),
         attempt: initial_patch_attempt(),
         input: Some(input),
@@ -1389,7 +1401,7 @@ fn create_test_running_patch(
     let patch = Patch {
         id: uuid::Uuid::new_v4().to_string(),
         run_id: run_id.to_owned(),
-        task_id: task_id.to_owned(),
+        task_id: Some(task_id.to_owned()),
         rev: initial_patch_rev(),
         attempt: initial_patch_attempt(),
         input: None,
@@ -1417,6 +1429,28 @@ pub fn propose_patch(
     summary: Option<String>,
     sink: &dyn EventSink,
 ) -> Result<Patch, ServiceError> {
+    propose_patch_for_owner(
+        project,
+        run_id,
+        Some(task_id),
+        _run_directory,
+        edits,
+        title,
+        summary,
+        sink,
+    )
+}
+
+pub fn propose_patch_for_owner(
+    project: &ProjectServices,
+    run_id: &str,
+    task_id: Option<&str>,
+    _run_directory: &Path,
+    edits: Vec<PatchEdit>,
+    title: &str,
+    summary: Option<String>,
+    sink: &dyn EventSink,
+) -> Result<Patch, ServiceError> {
     if edits.is_empty() || edits.len() > MAX_PATCH_EDITS {
         return Err(ServiceError::validation("Patch must contain 1 to 50 edits"));
     }
@@ -1431,7 +1465,7 @@ pub fn propose_patch(
         ));
     }
 
-    if patch.task_id != task_id {
+    if patch.task_id.as_deref() != task_id {
         return Err(ServiceError::new(
             ServiceErrorCode::Corrupt,
             "Running patch does not belong to this task",
@@ -4215,7 +4249,7 @@ mod tests {
     fn write_test_run(root: &Path, run_id: &str, task_id: &str) -> PathBuf {
         let run = crate::services::runs::RunRecord {
             run_id: run_id.into(),
-            task_id: task_id.into(),
+            task_id: Some(task_id.into()),
             workflow: "default".into(),
             source: crate::services::runs::workflows::WorkflowSource::Project,
             script_hash: "test".into(),
@@ -4254,7 +4288,7 @@ mod tests {
         Patch {
             id: id.into(),
             run_id: run_id.into(),
-            task_id: task_id.into(),
+            task_id: Some(task_id.into()),
             rev: 1,
             attempt: 1,
             input: None,
@@ -5394,7 +5428,7 @@ mod tests {
         let patch = Patch {
             id: "empty-create".into(),
             run_id: "run-empty-create".into(),
-            task_id,
+            task_id: Some(task_id),
             rev: 1,
             attempt: 1,
             input: None,
@@ -5439,7 +5473,7 @@ mod tests {
         let mut patch = Patch {
             id: "edit-hash".into(),
             run_id: "run-edit-hash".into(),
-            task_id,
+            task_id: Some(task_id),
             rev: 1,
             attempt: 1,
             input: None,
@@ -5549,7 +5583,7 @@ mod tests {
         let patch = Patch {
             id: "legacy-patch".into(),
             run_id: "run-legacy".into(),
-            task_id,
+            task_id: Some(task_id),
             rev: 1,
             attempt: 1,
             input: None,
@@ -6386,7 +6420,7 @@ mod tests {
         let patch = Patch {
             id: "create-conflict".into(),
             run_id: "run-create-conflict".into(),
-            task_id: task_id.clone(),
+            task_id: Some(task_id.clone()),
             rev: 1,
             attempt: 1,
             input: None,
@@ -6441,7 +6475,7 @@ mod tests {
         let patch = Patch {
             id: "preflight-failure".into(),
             run_id: "run-rollback".into(),
-            task_id,
+            task_id: Some(task_id),
             rev: 1,
             attempt: 1,
             input: None,

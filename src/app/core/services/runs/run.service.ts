@@ -30,7 +30,7 @@ export class RunService {
   readonly isRunning = computed(() => {
     const current = this.current();
     if (!current || current.endedAt || current.outcome) return false;
-    const task = this.tasks.records()[current.taskId];
+    const task = current.taskId ? this.tasks.records()[current.taskId] : undefined;
     return !task || task.status === 'running';
   });
 

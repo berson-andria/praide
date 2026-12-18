@@ -571,7 +571,7 @@ mod tests {
         fs::create_dir_all(&run_directory).unwrap();
         let record = RunRecord {
             run_id: "interrupted-run".into(),
-            task_id: task_ids[0].0.clone(),
+            task_id: Some(task_ids[0].0.clone()),
             workflow: "default".into(),
             source: WorkflowSource::Project,
             script_hash: "hash".into(),
@@ -1075,7 +1075,7 @@ mod tests {
             (
                 ChangeEvent::RunStarted {
                     run_id: "run-id".into(),
-                    task_id: "task-id".into(),
+                    task_id: Some("task-id".into()),
                     workflow: "hello".into(),
                 },
                 "run:started",
@@ -1092,7 +1092,7 @@ mod tests {
             (
                 ChangeEvent::RunFinished {
                     run_id: "run-id".into(),
-                    task_id: "task-id".into(),
+                    task_id: Some("task-id".into()),
                     outcome: crate::services::service_error::RunOutcome::NeedsReview,
                     reason: Some("done".into()),
                 },
@@ -1102,7 +1102,7 @@ mod tests {
             (
                 ChangeEvent::RunFinished {
                     run_id: "run-id".into(),
-                    task_id: "task-id".into(),
+                    task_id: Some("task-id".into()),
                     outcome: crate::services::service_error::RunOutcome::Failed,
                     reason: None,
                 },
@@ -1150,7 +1150,7 @@ mod tests {
                 ChangeEvent::PatchCreated(crate::services::runs::files::PatchSummary {
                     id: "patch-id".into(),
                     run_id: "run-id".into(),
-                    task_id: "task-id".into(),
+                    task_id: Some("task-id".into()),
                     rev: 1,
                     title: "Patch title".into(),
                     summary: Some("Patch summary".into()),
@@ -1166,7 +1166,7 @@ mod tests {
                 ChangeEvent::PatchUpdated(crate::services::runs::files::PatchSummary {
                     id: "patch-id".into(),
                     run_id: "run-id".into(),
-                    task_id: "task-id".into(),
+                    task_id: Some("task-id".into()),
                     rev: 2,
                     title: "Patch title".into(),
                     summary: None,

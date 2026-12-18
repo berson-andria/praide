@@ -187,7 +187,7 @@ mod tests {
             sink,
             RunContext {
                 run_id: "run-context-id".into(),
-                task_id: "source-task-id".into(),
+                task_id: Some("source-task-id".into()),
                 workflow: "trusted-workflow".into(),
             },
         )
@@ -261,7 +261,7 @@ mod tests {
         let proposal = create(&project, &context, payload("follow up"));
         assert_eq!(proposal.status, ProposalStatus::Pending);
         assert_eq!(proposal.run_id, context.run_id);
-        assert_eq!(proposal.task_id.as_deref(), Some(context.task_id.as_str()));
+        assert_eq!(proposal.task_id.as_deref(), context.task_id.as_deref());
         assert_eq!(proposal.workflow, context.workflow);
         assert!(project.tasks.get(&proposal.id).is_err());
         assert!(std::path::Path::new(&project.root)
@@ -1073,7 +1073,7 @@ mod tests {
         );
         let context = RunContext {
             run_id: "run-context-id".into(),
-            task_id: "source-task-id".into(),
+            task_id: Some("source-task-id".into()),
             workflow: "trusted-workflow".into(),
         };
         let proposal = proposals
@@ -1391,7 +1391,7 @@ impl ProposalService {
             kind,
             status: ProposalStatus::Pending,
             run_id: run.run_id.clone(),
-            task_id: Some(run.task_id.clone()),
+            task_id: run.task_id.clone(),
             workflow: run.workflow.clone(),
             payload,
             presentation,

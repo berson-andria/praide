@@ -56,7 +56,7 @@ class PatchInfo(TypedDict):
 
 class RunContext(TypedDict):
     runId: str
-    taskId: str
+    taskId: str | None
     workflow: str
     attempt: int
     patch: PatchInfo

@@ -136,7 +136,8 @@ export class WorkSyncService {
     this.currentLoad = this.open(path, eventsReady);
   }
 
-  private invalidatePlan(taskId: string): void {
+  private invalidatePlan(taskId: string | null): void {
+    if (!taskId) return;
     if (!this.runService.hasPlan(taskId)) return;
     const existing = this.planTimers.get(taskId);
     if (existing) clearTimeout(existing);

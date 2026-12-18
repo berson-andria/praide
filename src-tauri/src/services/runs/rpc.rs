@@ -299,7 +299,7 @@ pub struct FinishRequest {
 
 pub struct RpcContext {
     pub run_id: String,
-    pub task_id: String,
+    pub task_id: Option<String>,
     pub workflow: String,
     pub project: Arc<ProjectServices>,
     pub finish: Arc<Mutex<Option<FinishRequest>>>,
@@ -359,10 +359,10 @@ fn dispatch_with_progress(
         "patch.propose" => serde_json::from_value::<PatchProposeParams>(request.params.clone())
             .map_err(|error| invalid_params(error.to_string()))
             .and_then(|params| {
-                let patch = files::propose_patch(
+                let patch = files::propose_patch_for_owner(
                     &ctx.project,
                     &ctx.run_id,
-                    &ctx.task_id,
+                    ctx.task_id.as_deref(),
                     &ctx.run_directory,
                     params.edits,
                     &params.title,
@@ -422,8 +422,8 @@ fn dispatch_with_progress(
                     .map_err(domain_error)
             }),
         "run.context" => empty_params(&request.params).and_then(|()| {
-            let task = ctx.project.tasks.get(&ctx.task_id).map_err(domain_error)?;
-            let subtasks = task.sub_tasks.unwrap_or_default();
+            let task = ctx.task_id.as_deref().map(|id| ctx.project.tasks.get(id)).transpose().map_err(domain_error)?;
+            let subtasks = task.as_ref().and_then(|task| task.sub_tasks.clone()).unwrap_or_default();
             let done = subtasks
                 .iter()
                 .filter(|item| {
@@ -449,7 +449,7 @@ fn dispatch_with_progress(
                 kind: files::PatchInputKind::Task,
                 text: String::new(),
                 attachments: Vec::new(),
-                task_rev: task.rev,
+                task_rev: task.as_ref().map_or(0, |task| task.rev),
                 task_hash: String::new(),
             });
             let resumed = patch.attempt > 1
@@ -701,11 +701,21 @@ fn parse_step_finish(
     Ok((subtask_id, outcome, summary, reason))
 }
 
+fn require_task(ctx: &RpcContext) -> Result<&str, Value> {
+    ctx.task_id.as_deref().ok_or_else(|| {
+        domain_error(ServiceError::new(
+            ServiceErrorCode::InvalidTransition,
+            "This execution has no task",
+        ))
+    })
+}
+
 fn start_step(ctx: &RpcContext, subtask_id: String) -> Result<Value, Value> {
+    let task_id = require_task(ctx)?;
     let mut record = ctx.record.lock().map_err(|error| {
         domain_error(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
     })?;
-    let task = ctx.project.tasks.get(&ctx.task_id).map_err(domain_error)?;
+    let task = ctx.project.tasks.get(task_id).map_err(domain_error)?;
     let subtask = task
         .sub_tasks
         .as_ref()
@@ -744,12 +754,7 @@ fn start_step(ctx: &RpcContext, subtask_id: String) -> Result<Value, Value> {
 
     ctx.project
         .tasks
-        .set_subtask_status(
-            &ctx.task_id,
-            &subtask_id,
-            TaskStatus::Running,
-            Actor::Script,
-        )
+        .set_subtask_status(task_id, &subtask_id, TaskStatus::Running, Actor::Script)
         .map_err(domain_error)?;
     record.steps.push(super::RunStep {
         subtask_id: subtask_id.clone(),
@@ -772,7 +777,7 @@ fn start_step(ctx: &RpcContext, subtask_id: String) -> Result<Value, Value> {
     .map_err(domain_error)?;
     ctx.sink.emit(ChangeEvent::RunStep {
         run_id: ctx.run_id.clone(),
-        task_id: ctx.task_id.clone(),
+        task_id: task_id.to_owned(),
         subtask_id,
         status: TaskStatus::Running,
         summary: None,
@@ -788,6 +793,7 @@ fn finish_step(
     summary: Option<String>,
     reason: Option<String>,
 ) -> Result<Value, Value> {
+    let task_id = require_task(ctx)?;
     let mut record = ctx.record.lock().map_err(|error| {
         domain_error(ServiceError::new(ServiceErrorCode::Io, error.to_string()))
     })?;
@@ -803,7 +809,7 @@ fn finish_step(
     }
     ctx.project
         .tasks
-        .set_subtask_status(&ctx.task_id, &subtask_id, outcome, Actor::Script)
+        .set_subtask_status(task_id, &subtask_id, outcome, Actor::Script)
         .map_err(domain_error)?;
     let entry = &mut record.steps[step];
     entry.ended_at = Some(now_ms());
@@ -834,7 +840,7 @@ fn finish_step(
     .map_err(domain_error)?;
     ctx.sink.emit(ChangeEvent::RunStep {
         run_id: ctx.run_id.clone(),
-        task_id: ctx.task_id.clone(),
+        task_id: task_id.to_owned(),
         subtask_id,
         status: outcome,
         summary,
@@ -1038,7 +1044,11 @@ pub fn handle_line_with_progress(
 pub fn is_stream_progress_request(line: &str) -> bool {
     parse_request(line).is_ok_and(|request| {
         request.method == "models.complete"
-            && request.params.get("streamProgress").and_then(Value::as_bool) == Some(true)
+            && request
+                .params
+                .get("streamProgress")
+                .and_then(Value::as_bool)
+                == Some(true)
     })
 }
 
@@ -1222,7 +1232,7 @@ mod tests {
         let run_directory = directory.path().join(".praide/runs/run-id");
         let record = super::super::RunRecord {
             run_id: "run-id".into(),
-            task_id: "task-id".into(),
+            task_id: Some("task-id".into()),
             workflow: "hello".into(),
             source: super::super::workflows::WorkflowSource::Project,
             script_hash: "hash".into(),
@@ -1238,7 +1248,7 @@ mod tests {
         super::super::write_run_record(&run_directory, &record).unwrap();
         let context = RpcContext {
             run_id: "run-id".into(),
-            task_id: "task-id".into(),
+            task_id: Some("task-id".into()),
             workflow: "hello".into(),
             project: project_state.services().unwrap(),
             finish: Arc::new(Mutex::new(None)),
@@ -1286,6 +1296,64 @@ mod tests {
             ..context
         };
         (directory, context)
+    }
+
+    #[test]
+    fn standalone_context_can_propose_a_patch_but_cannot_start_task_steps() {
+        let (_directory, mut ctx, _) = context_with_sink();
+        ctx.task_id = None;
+        ctx.run_id = "standalone-run".into();
+        ctx.run_directory = ctx.project.root.join(".praide/runs").join(&ctx.run_id);
+        {
+            let mut record = ctx.record.lock().unwrap();
+            record.run_id = ctx.run_id.clone();
+            record.task_id = None;
+            record.task_snapshot = Default::default();
+        }
+        files::create_running_patch_for_owner(
+            &ctx.project,
+            &ctx.run_id,
+            None,
+            1,
+            files::PatchInput {
+                kind: files::PatchInputKind::Message,
+                text: "Create a file".into(),
+                task_rev: 0,
+                task_hash: String::new(),
+                attachments: Vec::new(),
+            },
+            ctx.sink.as_ref(),
+        )
+        .unwrap();
+        let response = dispatch(&ctx, request(1, "run.context", json!({})));
+        assert_eq!(response["result"]["taskId"], Value::Null);
+        assert_eq!(
+            response["result"]["patch"]["input"]["text"],
+            "Create a file"
+        );
+        let response = dispatch(
+            &ctx,
+            request(
+                2,
+                "patch.propose",
+                json!({
+                    "title": "Create file",
+                    "edits": [{"op": "write", "path": "standalone.txt", "content": "hello"}]
+                }),
+            ),
+        );
+        assert!(response.get("result").is_some(), "{response}");
+        assert_eq!(
+            fs::read_to_string(ctx.project.root.join("standalone.txt")).unwrap(),
+            "hello"
+        );
+        let patches = files::patch_records(&ctx.project, &ctx.run_id).unwrap();
+        assert_eq!(patches[0].1.task_id, None);
+        assert!(
+            dispatch(&ctx, request(3, "step.start", json!({"subtaskId":"x"})))
+                .get("error")
+                .is_some()
+        );
     }
 
     #[test]
@@ -1676,7 +1744,7 @@ mod tests {
     fn run_context_reports_first_and_retry_attempts() {
         let (_directory, mut ctx) = context();
         let mut task = TaskItem::new("task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         task.runs = Some(vec![ctx.run_id.clone()]);
         ctx.project.tasks.create(task.clone()).unwrap();
         let first_context = dispatch(&ctx, request(1, "run.context", json!({})))["result"].clone();
@@ -1754,7 +1822,7 @@ mod tests {
     fn step_rpc_updates_subtasks_persists_steps_and_enforces_step_rules() {
         let (_directory, ctx, sink) = context_with_sink();
         let mut task = TaskItem::new("task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         let first = SubTask::new("first");
         let failed = SubTask::new("failed");
         let reviewed = SubTask::new("reviewed");
@@ -1812,7 +1880,7 @@ mod tests {
         assert_eq!(
             ctx.project
                 .tasks
-                .get(&ctx.task_id)
+                .get(ctx.task_id.as_deref().unwrap())
                 .unwrap()
                 .sub_tasks
                 .unwrap()[0]
@@ -1860,7 +1928,10 @@ mod tests {
             )["error"]["data"]["code"]
                 == "Forbidden"
         );
-        for (field, value) in [("summary", "s".repeat(2001)), ("reason", "r".repeat(501))] {
+        for (field, value) in [
+            ("summary", "s".repeat(MAX_STEP_SUMMARY_CHARS + 1)),
+            ("reason", "r".repeat(MAX_STEP_REASON_CHARS + 1)),
+        ] {
             let mut params = json!({"subtaskId":first.id,"outcome":"failed"});
             params[field] = json!(value);
             let error = dispatch(&ctx, request(4, "step.finish", params))["error"].clone();
@@ -1923,7 +1994,7 @@ mod tests {
         assert_eq!(
             ctx.project
                 .tasks
-                .get(&ctx.task_id)
+                .get(ctx.task_id.as_deref().unwrap())
                 .unwrap()
                 .sub_tasks
                 .unwrap()[0]
@@ -1999,7 +2070,11 @@ mod tests {
         );
         assert_eq!(ctx.record.lock().unwrap().steps.len(), 4);
 
-        let task = ctx.project.tasks.get(&ctx.task_id).unwrap();
+        let task = ctx
+            .project
+            .tasks
+            .get(ctx.task_id.as_deref().unwrap())
+            .unwrap();
         let mut steps_full = ctx.record.lock().unwrap();
         steps_full.steps = (0..200)
             .map(|index| super::super::RunStep {
@@ -2029,7 +2104,7 @@ mod tests {
     fn conversation_rpc_patches_summary_and_thinking() {
         let (_directory, ctx, sink) = context_with_sink();
         let mut task = TaskItem::new("conversation task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         let task = ctx.project.tasks.create(task).unwrap();
         files::finish_running_patch(
             &ctx.project,
@@ -2159,7 +2234,7 @@ mod tests {
     fn run_context_marks_only_journaled_retries_as_resumed() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("retry task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         ctx.project.tasks.create(task).unwrap();
         let (_, patch) = files::patch_records(&ctx.project, &ctx.run_id)
             .unwrap()
@@ -2236,7 +2311,7 @@ mod tests {
     fn run_context_reports_recovered_failed_step_on_journaled_resume() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("recovered task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         task.status = crate::types::task::TaskStatus::Running;
         let mut subtask = SubTask::new("Interrupted step");
         subtask.status = crate::types::task::TaskStatus::Running;
@@ -2335,7 +2410,7 @@ mod tests {
     fn conversation_context_and_pagination_return_exact_redacted_shapes() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("conversation task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         let task = ctx.project.tasks.create(task).unwrap();
 
         let first_path = ctx.run_directory.join("patches/1.json");
@@ -2565,7 +2640,7 @@ mod tests {
     fn conversation_summary_validates_and_survives_a_later_rpc_process() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("summary task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         let task = ctx.project.tasks.create(task).unwrap();
         files::finish_running_patch(
             &ctx.project,
@@ -2653,7 +2728,7 @@ mod tests {
     fn rpc_trace_and_run_log_exclude_feedback_summary_and_thinking_text() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("private conversation task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         let task = ctx.project.tasks.create(task).unwrap();
         let first_path = ctx.run_directory.join("patches/1.json");
         let mut first: files::Patch =
@@ -2723,7 +2798,7 @@ mod tests {
     fn run_context_reports_resume_without_previous_field() {
         let (_directory, ctx) = context();
         let mut task = TaskItem::new("task");
-        task.id = ctx.task_id.clone();
+        task.id = ctx.task_id.clone().unwrap();
         let statuses = [
             TaskStatus::NeedsReview,
             TaskStatus::Failed,
@@ -2773,9 +2848,12 @@ mod tests {
         assert!(result.get("previous").is_none());
 
         let mut empty = TaskItem::new("empty");
-        empty.id = ctx.task_id.clone();
+        empty.id = ctx.task_id.clone().unwrap();
         empty.runs = None;
-        ctx.project.tasks.delete(&ctx.task_id).unwrap();
+        ctx.project
+            .tasks
+            .delete(ctx.task_id.as_deref().unwrap())
+            .unwrap();
         let empty = ctx.project.tasks.create(empty).unwrap();
         files::create_running_patch_at(
             &ctx.project,
@@ -2818,7 +2896,7 @@ mod tests {
     fn workflow_can_propose_each_kind_with_a_presentation_hint() {
         let (_directory, ctx) = context();
         let mut current = TaskItem::new("current");
-        current.id = ctx.task_id.clone();
+        current.id = ctx.task_id.clone().unwrap();
         let current = ctx.project.tasks.create(current).unwrap();
 
         let task = dispatch(
@@ -2912,13 +2990,13 @@ mod tests {
         let mut input = child.stdin.take().unwrap();
         let context = RpcContext {
             run_id: "integration-run".into(),
-            task_id: task.id.clone(),
+            task_id: Some(task.id.clone()),
             workflow: "propose".into(),
             project: project.clone(),
             finish: Arc::new(Mutex::new(None)),
             record: Arc::new(Mutex::new(super::super::RunRecord {
                 run_id: "integration-run".into(),
-                task_id: task.id.clone(),
+                task_id: Some(task.id.clone()),
                 workflow: "propose".into(),
                 source: super::super::workflows::WorkflowSource::Project,
                 script_hash: "hash".into(),
@@ -3011,7 +3089,7 @@ mod tests {
         let run_directory = project.root.join(".praide/runs").join(run_id);
         let record = super::super::RunRecord {
             run_id: run_id.into(),
-            task_id: task.id.clone(),
+            task_id: Some(task.id.clone()),
             workflow: "steps".into(),
             source: super::super::workflows::WorkflowSource::Project,
             script_hash: "test-hash".into(),
@@ -3047,7 +3125,7 @@ mod tests {
         let mut input = child.stdin.take().unwrap();
         let context = RpcContext {
             run_id: run_id.into(),
-            task_id: task.id.clone(),
+            task_id: Some(task.id.clone()),
             workflow: "steps".into(),
             project: project.clone(),
             finish: Arc::new(Mutex::new(None)),
@@ -3131,7 +3209,7 @@ mod tests {
         let retry_dir = project.root.join(".praide/runs").join(retry_id);
         let retry_record = super::super::RunRecord {
             run_id: retry_id.into(),
-            task_id: task.id.clone(),
+            task_id: Some(task.id.clone()),
             workflow: "steps".into(),
             source: super::super::workflows::WorkflowSource::Project,
             script_hash: "test-hash".into(),
@@ -3162,7 +3240,7 @@ mod tests {
         .unwrap();
         let retry_context = RpcContext {
             run_id: retry_id.into(),
-            task_id: task.id,
+            task_id: Some(task.id),
             workflow: "steps".into(),
             project: project.clone(),
             finish: Arc::new(Mutex::new(None)),
@@ -3198,7 +3276,7 @@ mod tests {
     fn edit_file_example_proposes_pending_patch_without_writing() {
         let (directory, context) = context();
         let mut task = TaskItem::new("edit task");
-        task.id = context.task_id.clone();
+        task.id = context.task_id.clone().unwrap();
         context.project.tasks.create(task).unwrap();
         fs::write(context.project.root.join("README.md"), "Praide project").unwrap();
         let sdk_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -3451,7 +3529,7 @@ mod tests {
         let run_directory = project.root.join(".praide/runs").join(run_id);
         let record = super::super::RunRecord {
             run_id: run_id.into(),
-            task_id: task.id.clone(),
+            task_id: Some(task.id.clone()),
             workflow: "bundled".into(),
             source: super::super::workflows::WorkflowSource::Bundled,
             script_hash: "test-hash".into(),
@@ -3487,7 +3565,7 @@ mod tests {
         let mut input = child.stdin.take().unwrap();
         let context = RpcContext {
             run_id: run_id.into(),
-            task_id: task.id.clone(),
+            task_id: Some(task.id.clone()),
             workflow: "bundled".into(),
             project: project.clone(),
             finish: Arc::new(Mutex::new(None)),
