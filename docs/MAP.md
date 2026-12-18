@@ -300,13 +300,6 @@ Last updated: 2026-12-02
 │   │   │   │   └── output.ts
 │   │   │   ├── problems/
 │   │   │   │   └── problems.ts
-│   │   │   ├── run/
-│   │   │   │   ├── run.html
-│   │   │   │   ├── run.scss
-│   │   │   │   ├── run.ts
-│   │   │   │   ├── task-timeline.html
-│   │   │   │   ├── task-timeline.scss
-│   │   │   │   └── task-timeline.ts
 │   │   │   ├── search/
 │   │   │   │   ├── result/
 │   │   │   │   │   ├── result.html
@@ -519,6 +512,7 @@ Last updated: 2026-12-02
 │   │   │   ├── project_lock.rs
 │   │   │   ├── proposal_service.rs
 │   │   │   ├── pty.rs
+│   │   │   ├── search.rs
 │   │   │   ├── service_error.rs
 │   │   │   ├── session_history.rs
 │   │   │   ├── task_service.rs

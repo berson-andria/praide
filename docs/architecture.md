@@ -6,6 +6,28 @@ This document records rationale, not current implementation details. Current
 contracts and status live in [CONTEXT.md](./CONTEXT.md) and
 [MAP.md](./MAP.md).
 
+## Coding-agent direction
+
+Praide hosts programmable Python coding agents. A chat session or a task may
+start an execution. Tasks remain optional, and both origins use the same tools.
+Editing is an agent tool that may be called repeatedly during execution. Task
+proposals are also a tool and remain subject to user acceptance.
+
+The host enforces user permissions and execution boundaries. Tools can be
+allowed, denied or require approval per execution; editing may default to allow.
+Harnesses choose stages, context, optional validation and repair. Project checks
+and task-specific checks can be configured by the user. A harness may narrow
+permissions within user limits. Direct command access and sandbox isolation
+need explicit host enforcement. Remote model hosting is independent of tool
+execution. External documentation and web search should use host-managed tools.
+
+The next slice is task-independent execution and patch ownership, preserving
+existing task runs during migration. Follow with basic tools, a Python agent
+loop, chat and change review. Extract reusable harness components from working
+flows, then expand structured search, task integration and sandboxing.
+API names, storage formats and sandbox mechanisms remain open until designed.
+The BMAD/GSD pipeline is an optional future harness candidate.
+
 ## Ownership and boundaries
 
 - Rust owns Praide's records (tasks, notes, proposals, runs, patches) and host
@@ -79,10 +101,12 @@ contracts and status live in [CONTEXT.md](./CONTEXT.md) and
   approval keeps automated suggestions from becoming project changes without
   review.
 
-## Run as conversation (decided, built slice by slice)
+## Legacy task-run design (current implementation background)
 
-Target design. docs/CONTEXT.md and the domain docs describe what is built and
-win until a slice lands; each slice then moves its contract there.
+The following records the rationale for the task-attached run design. Its
+task-only ownership and patch-as-response model are candidates for replacement
+in the coding-agent migration. Current contracts live in docs/CONTEXT.md and
+the domain docs until each replacement slice lands.
 
 Why: a rerun with identical input repeats the same outcome. A new agent
 response needs either a failure to retry or a changed input.
