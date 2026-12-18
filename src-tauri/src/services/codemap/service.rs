@@ -391,12 +391,23 @@ impl CodeMapService {
     }
 
     pub fn find(&self, query: &str, limit: usize) -> Result<Vec<SymbolBrief>, String> {
-        Ok(self
-            .store
-            .search(query, limit.clamp(1, 50))?
-            .iter()
-            .map(SymbolBrief::from)
-            .collect())
+        let needle = query.to_lowercase();
+        let mut candidates = self.store.search_candidates(query, 500)?;
+        candidates.sort_by_key(|s| {
+            let name = s.name.to_lowercase();
+            let qualified = s.qualified_name.to_lowercase();
+            let rank = if name == needle { 0 }
+                else if qualified == needle || qualified.ends_with(&format!("::{needle}")) { 1 }
+                else if name.starts_with(&needle) { 2 }
+                else if name.contains(&needle) { 3 }
+                else { 4 };
+            let test = s.file.to_lowercase().split('/').any(|part| part == "test" || part == "tests")
+                || s.file.to_lowercase().contains("_test.")
+                || s.file.to_lowercase().contains(".test.")
+                || s.file.to_lowercase().contains(".spec.");
+            (rank, s.name.len(), test, s.file.clone(), s.start_line)
+        });
+        Ok(candidates.iter().take(limit.clamp(1, 50)).map(SymbolBrief::from).collect())
     }
 
     pub fn outline(&self, target: OutlineTarget<'_>) -> Result<Outline, String> {
@@ -445,13 +456,16 @@ impl CodeMapService {
         file: &str,
     ) -> Result<(Vec<Symbol>, Vec<crate::types::codemap::CallRef>), String> {
         let path = Path::new(file);
+        let full = self.root.join(path);
+        if !full.exists() {
+            return Err(format!("not found: {file}"));
+        }
         let Some(lang) = languages::detect(path) else {
             return Err(format!("unsupported language: {file}"));
         };
         if !languages::is_installed(lang) {
             return Err(format!("unsupported language: {lang}"));
         }
-        let full = self.root.join(path);
         let source = fs::read_to_string(&full).map_err(|e| format!("io: {e}"))?;
         let extracted = Extractor::new()
             .extract(lang, file, &source)
@@ -491,6 +505,9 @@ impl CodeMapService {
                 .ok_or_else(|| format!("not found: {file}::{qualified_name}"))?,
         };
         let full = self.root.join(&cached.file);
+        if !full.exists() {
+            return Err(format!("not found: {}", cached.file));
+        }
         let source = fs::read_to_string(full).map_err(|e| format!("io: {e}"))?;
         let Some(lang) = languages::detect(Path::new(&cached.file)) else {
             return Err(format!("unsupported language: {}", cached.file));
@@ -717,6 +734,61 @@ mod tests {
                 &Extracted { symbols, calls },
             )
             .unwrap();
+    }
+
+    #[test]
+    fn symbol_view_and_outline_report_missing_and_unsupported_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        add_record(&mut svc, "gone.ts", vec![stored_symbol("gone.ts", "item", "gone.ts::item")], vec![]);
+        assert!(svc.symbol_view(SymbolTarget::Id("gone.ts::item"), false, false, 1).unwrap_err().starts_with("not found:"));
+        assert!(svc.outline(OutlineTarget::File("gone.ts")).unwrap_err().starts_with("not found:"));
+
+        fs::write(dir.path().join("notes.txt"), "hello").unwrap();
+        add_record(&mut svc, "notes.txt", vec![stored_symbol("notes.txt", "item", "notes.txt::item")], vec![]);
+        assert!(svc.symbol_view(SymbolTarget::Id("notes.txt::item"), false, false, 1).unwrap_err().starts_with("unsupported language:"));
+        assert!(svc.outline(OutlineTarget::File("notes.txt")).unwrap_err().starts_with("unsupported language:"));
+    }
+
+    #[test]
+    fn outline_caps_at_500_and_marks_truncated() {
+        crate::services::codemap::languages::test_support::ensure("typescript");
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let source = (0..501).map(|i| format!("function item{i}() {{}}\n")).collect::<String>();
+        fs::write(dir.path().join("many.ts"), &source).unwrap();
+        let parsed = Extractor::new().extract("typescript", "many.ts", &source).unwrap();
+        add_record(&mut svc, "many.ts", parsed.symbols, parsed.calls);
+        let outline = svc.outline(OutlineTarget::File("many.ts")).unwrap();
+        assert_eq!(outline.symbols.len(), 500);
+        assert!(outline.truncated);
+    }
+
+    #[test]
+    fn find_ranks_matches_and_applies_tie_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = CodeMapService::open(dir.path()).unwrap();
+        let mut exact = stored_symbol("z.ts", "Needle", "1"); exact.qualified_name = "Needle".into();
+        let mut qualified = stored_symbol("a.ts", "other", "2"); qualified.qualified_name = "mod::needle".into();
+        let prefix = stored_symbol("a.ts", "needles", "3");
+        let substring = stored_symbol("a.ts", "xneedle", "4");
+        let mut sig = stored_symbol("a.ts", "other", "5"); sig.signature = "fn needle_arg()".into();
+        let mut qn = stored_symbol("a.ts", "other", "6"); qn.qualified_name = "mod::needle_tail".into();
+        // Exact-name ties prefer shorter name, then production path, then file/line order.
+        let mut tie_short = stored_symbol("tests/z.ts", "Needle", "7"); tie_short.qualified_name = "Needle".into();
+        let mut tie_name = stored_symbol("a.ts", "NeedleLong", "8"); tie_name.qualified_name = "NeedleLong".into();
+        tie_name.name = "Needle".into(); tie_name.qualified_name = "Needle".into(); tie_name.start_line = 2;
+        tie_short.start_line = 1;
+        for s in [sig, qn, substring, prefix, qualified, exact, tie_short, tie_name] {
+            let file = s.file.clone(); add_record(&mut svc, &file, vec![s], vec![]);
+        }
+        let found = svc.find("needle", 50).unwrap();
+        let ids = found.iter().map(|s| s.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(&ids[..3], &["8", "1", "7"]);
+        assert!(ids.iter().position(|id| *id == "2").unwrap() < ids.iter().position(|id| *id == "3").unwrap());
+        assert!(ids.iter().position(|id| *id == "3").unwrap() < ids.iter().position(|id| *id == "4").unwrap());
+        assert!(ids.iter().position(|id| *id == "4").unwrap() < ids.iter().position(|id| *id == "5" || *id == "6").unwrap());
+        assert_eq!(svc.find("needle", 0).unwrap().len(), 1);
     }
 
     #[test]

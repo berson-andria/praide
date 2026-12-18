@@ -235,6 +235,18 @@ impl Store {
         Ok(self.sorted(|_| true))
     }
 
+    /// Search without changing the source-order and limit contract of `search`.
+    pub fn search_candidates(&self, text: &str, limit: usize) -> Result<Vec<Symbol>, String> {
+        let needle = text.to_lowercase();
+        let mut found = self.sorted(|s| {
+            s.name.to_lowercase().contains(&needle)
+                || s.qualified_name.to_lowercase().contains(&needle)
+                || s.signature.to_lowercase().contains(&needle)
+        });
+        found.truncate(limit);
+        Ok(found)
+    }
+
     /// Case-insensitive substring match on name, qualified name and signature.
     pub fn search(&self, text: &str, limit: usize) -> Result<Vec<Symbol>, String> {
         let needle = text.to_lowercase();

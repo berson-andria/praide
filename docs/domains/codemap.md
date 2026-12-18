@@ -72,9 +72,13 @@ totals report the full result counts, and `linksTruncated` reports clipping.
 Unresolved calls are returned as up to 25 deduplicated `externalCalls`.
 
 `outline` extracts a file in source order or returns members whose parent is a
-selected symbol's qualified name. Results are capped at 500. `find` wraps the
-store's case-insensitive name, qualified-name, and signature search and clamps
-the limit to 1–50. These service methods return brief camelCase data shapes;
+selected symbol's qualified name. Results are capped at 500 and report
+`truncated` when clipped. `find` searches up to 500 case-insensitive candidates,
+ranks exact name, exact or `::`-suffixed qualified name, name prefix, name
+substring, then qualified-name or signature substring, and clamps the result
+limit to 1–50. Ties use shorter name, non-test location, then file and line
+order. The existing `Store::search` continues to return source order. These
+service methods return brief camelCase data shapes;
 they are read-only and are not exposed as commands or RPC methods here.
 Query errors use the stable `not found:`, `unsupported language:`, and `io:`
 prefixes.
